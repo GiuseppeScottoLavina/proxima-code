@@ -234,6 +234,12 @@ test('browser approval is explicit, scoped to the turn, and kept out of prompts'
   const {once} = require('node:events');
   let output = '';
   session.on('output', ({stream,text}) => { if (stream === 'stdout') output += text; });
+  // stdout and the stderr Ready marker are separate pipes with no ordering
+  // between them, so wait for the text itself.
+  const printed = async expected => {
+    while (output.length < expected.length) await once(session,'output');
+    assert.equal(output,expected);
+  };
   await session.start({model:'deepseek',launcherDir:dir,cwd,mode:'full'});
   const ready = () => stateWhen(session, state => state.phase === 'ready');
   await ready();
@@ -250,7 +256,7 @@ test('browser approval is explicit, scoped to the turn, and kept out of prompts'
   assert.equal(denied.kind,'browser.start');
   denied.answer(false);
   await ready();
-  assert.equal(output,'browser denied\n');
+  await printed('browser denied\n');
 
   const cancelled = await requestApproval('browser research');
   assert.equal(session.interrupt(),true);
@@ -264,7 +270,7 @@ test('browser approval is explicit, scoped to the turn, and kept out of prompts'
   denied.answer(true);
   allowed.answer(true);
   await ready();
-  assert.equal(output,'browser denied\nbrowser allowed\n');
+  await printed('browser denied\nbrowser allowed\n');
 });
 
 test('session modes map to Seatbelt write and network policies', {skip: process.platform !== 'darwin'}, async t => {
