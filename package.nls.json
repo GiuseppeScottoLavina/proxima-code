@@ -27,7 +27,7 @@
   "dynamicRendering.description": "Unload completed reply blocks far from the viewport and restore them from a temporary disk cache when scrolling.",
   "diffMode.description": "Compare text files before and after each turn. Inside a Git work tree the snapshot is complete and respects .gitignore; elsewhere a bounded scan is used. Off skips the comparison.",
   "nativeSnapshotFrequency.description": "Choose when the panel-enabled agent saves native snapshots. Applied at the next model launch.",
-  "description": "Local coding agent for DwarfStar on Apple silicon.",
+  "description": "Local AI coding agent for VS Code on Apple silicon. Runs DeepSeek V4 Flash and Qwen3.8 offline through DwarfStar: sandboxed, private, no API key.",
   "checkSetup.title": "Check Setup",
   "walkthrough.command": "Get Started",
   "undoTurn.title": "Undo Last Turn Changes",

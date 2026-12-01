@@ -11,9 +11,11 @@
   "extensionKind": [
     "ui"
   ],
+  "keywords": ["ai", "coding agent", "local llm", "offline", "deepseek", "qwen", "apple silicon", "metal", "macos", "privacy", "sandbox", "copilot alternative", "on-device", "gguf", "dwarfstar"],
   "categories": [
+    "AI",
     "Machine Learning",
-    "Other"
+    "Chat"
   ],
   "capabilities": {
     "untrustedWorkspaces": {

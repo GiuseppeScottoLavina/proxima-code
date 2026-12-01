@@ -27,7 +27,7 @@
   "dynamicRendering.description": "Rimuove dalla memoria i blocchi di risposta completati lontani dall’area visibile e li ripristina da una cache temporanea su disco durante lo scorrimento.",
   "diffMode.description": "Confronta i file di testo prima e dopo ogni turno. In un repository Git lo snapshot è completo e rispetta .gitignore; altrove si usa una scansione limitata. Con «off» il confronto viene saltato.",
   "nativeSnapshotFrequency.description": "Scegli quando l’agente companion salva gli snapshot nativi. Si applica al prossimo avvio del modello.",
-  "description": "Agente di programmazione locale per DwarfStar su Apple silicon.",
+  "description": "Agente di coding AI locale per VS Code su Apple silicon. Esegue DeepSeek V4 Flash e Qwen3.8 offline tramite DwarfStar: in sandbox, privato, senza chiave API.",
   "checkSetup.title": "Verifica installazione",
   "walkthrough.command": "Per iniziare",
   "undoTurn.title": "Annulla le modifiche dell’ultimo turno",

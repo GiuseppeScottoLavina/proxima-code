@@ -1,0 +1,33 @@
+name: Pages
+on:
+  push:
+    branches: [main]
+    paths: ['site/**', 'media/icon.svg', 'media/icon.png', 'media/social-preview.png', '.github/workflows/pages.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          mkdir _site
+          cp -R site/. _site/
+          cp media/icon.svg _site/favicon.svg
+          cp media/icon.png _site/icon.png
+          cp media/social-preview.png _site/og.png
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v5

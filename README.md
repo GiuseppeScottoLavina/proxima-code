@@ -1,7 +1,9 @@
+<h1 align="center"><img src="media/icon.png" alt="" width="72"><br>Proxima</h1>
+
 <p align="center"><img src="media/hero.png" alt="Proxima in VS Code: the multi-diff editor shows the three files changed in one turn, and the Proxima panel shows the reply, the list of changes and the engine status" width="880"></p>
 
 <p align="center"><strong>Run a coding agent entirely on your Mac.</strong><br>
-Proxima brings DeepSeek V4 Flash and Qwen3.8 Flash Next to VS Code through DwarfStar. You get a sandboxed agent, changes you can review and live engine metrics. You need no account and no API key, and your code never leaves the machine.</p>
+Proxima is a local AI coding agent for VS Code. It runs DeepSeek V4 Flash and Qwen3.8 Flash Next offline on Apple silicon through DwarfStar. You get a sandboxed agent, changes you can review and live engine metrics. You need no account and no API key, and your code never leaves the machine.</p>
 
 <p align="center">
 <a href="https://github.com/GiuseppeScottoLavina/proxima-code/actions/workflows/check.yml"><img alt="Check" src="https://github.com/GiuseppeScottoLavina/proxima-code/actions/workflows/check.yml/badge.svg"></a>
