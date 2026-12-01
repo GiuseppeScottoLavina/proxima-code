@@ -1,0 +1,871 @@
+'use strict';
+const vscode = require('vscode');
+const {loadHistory,checkpoint,recentTranscript,messageText,removeCheckpoint,placeChat}=require('./history');
+const path = require('node:path');
+const {directProfile} = require('./installation');
+const fs = require('node:fs/promises');
+const { stripVTControlCharacters } = require('node:util');
+const {StreamParser,TurnActivity,visibleText,excerptText,answerText}=require('./activity');
+const {checkSetup,isConfigured}=require('./setup');
+const {watchProcess}=require('./monitor');
+const {fieldsFor,overrides,readSaved,tuningArgs}=require('./tuning');
+const { launchCommand, AgentSession, MODES, PROFILES, resolveLauncher } = require('./runtime');
+const { captureWorkspace, compareWorkspace, lineStats } = require('./diffs');
+const { panelHtml } = require('./panel');
+const {RenderCache} = require('./render-cache');
+const {restoreFile} = require('./revert-file');
+
+const labels = { stopped:'Stopped', loading:'Loading', ready:'Ready', busy:'Working', stopping:'Stopping', error:'Error', terminal:'Native terminal open' };
+const config = () => vscode.workspace.getConfiguration('proxima');
+const {within,resolveReference,referenceIndex} = require('./references');
+const {PromptHistory} = require('./prompt-history');
+let deactivateAgent;
+
+const { resolveLanguage, translator } = require('./localization');
+
+function activate(context) {
+    let language = resolveLanguage(config().get('language','auto'),vscode.env.language);
+    const t = text => translator(language)(text);
+    const session = new AgentSession();
+    const renderCache = new RenderCache();
+    const log = vscode.window.createOutputChannel('Proxima');
+    const statusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 30);
+    statusBar.command = 'proxima.status';
+    const media = vscode.Uri.joinPath(context.extensionUri, 'media');
+    let model = context.workspaceState.get('model', 'qwen');
+    if (!Object.hasOwn(PROFILES, model)) model = 'qwen';
+    let mode = context.workspaceState.get('sessionMode','edit');
+    if (!MODES.includes(mode)) mode='edit';
+    let view, viewReady = false, terminal, termState, turn, diffTask = Promise.resolve();
+    let messages = [], nextId = 0, assistantId, changes = [], partial = false, changesRoot, engineRoot;
+    let interruptDraft, sendingFollowUp=false, launchStarted;
+    let sequence = Promise.resolve(), capturing = false, diffVersion = 0, disposed = false;
+    let chatId = require('node:crypto').randomUUID(), resumeText = '', nativeSession, archivedCwd = '', voice;
+    const historyDir=context.storageUri && path.join(context.storageUri.fsPath,'history');
+    const legacy=context.workspaceState.get('chatHistory',[]);
+    const history=loadHistory(historyDir,legacy);
+    // Newest first. Seed existing workspaces from their archived user messages.
+    const savedPrompts = context.workspaceState.get('promptHistory');
+    const prompts = new PromptHistory();
+    const promptHistory = prompts.items;
+    const rememberPrompt = text => prompts.remember(text);
+    if (Array.isArray(savedPrompts)) prompts.load(savedPrompts);
+    else {
+        for (const chat of [...history].reverse())
+            for (const message of chat.messages) if (message.role==='user') rememberPrompt(messageText(historyDir,chat.id,message));
+    }
+    const readMessage = message => messageText(historyDir,chatId,message);
+    const liveTranscript = () => messages.map(message=>({id:message.id,role:message.role,text:readMessage(message)}));
+    const resumeExcerpt = () => recentTranscript(messages,6000,message=>excerptText(readMessage(message)));
+    let checkpointTimer;
+    function saveChat() {
+        clearTimeout(checkpointTimer); checkpointTimer=undefined;
+        const previous=history.find(h=>h.id===chatId);
+        const first=messages.find(m=>m.role==='user');
+        if (!messages.length || (!first && !previous)) return;
+        const current={id:chatId,model,cwd:archivedCwd || session.state.cwd,title:previous?.title || readMessage(first).slice(0,90),messages:messages.map(m=>({...m})),nativeSession,time:Date.now()};
+        if(historyDir) {
+            current.messages=checkpoint(historyDir,current);
+            messages=current.messages.map(message=>({...message,text:''}));
+        }
+        placeChat(history,current,previous);
+        const evicted=history.splice(30);
+        if(historyDir) for(const old of evicted){
+            removeCheckpoint(historyDir,old.id);
+        }
+        if(!historyDir || evicted.some(old=>legacy.some(h=>h.id===old.id))) return context.workspaceState.update('chatHistory',history.slice());
+    }
+    function scheduleCheckpoint() {
+        if(checkpointTimer || disposed) return;
+        checkpointTimer=setTimeout(()=>{
+            try { saveChat(); } catch(e) { showNotice(t('Could not save history: ')+e.message); }
+        },750);
+    }
+    async function historyAction(id) {
+        await saveChat();
+        if (!id) {
+            post({type:'historyList',items:history.map(({id,title,time,model})=>({id,title,time,model}))});
+            return;
+        }
+        const h=history.find(item=>item.id===id);
+        if(!h) return;
+        if(!(await allowInterrupt())) return;
+        await stop(); await saveChat();
+
+        model=h.model; chatId=h.id; archivedCwd=h.cwd;
+        messages=h.messages.map(m=>({...m})); nextId=Math.max(nextId,...messages.map(m=>m.id));
+        assistantId=undefined;
+        resumeText=resumeExcerpt();
+        nativeSession=/^[a-f0-9]{40}$/.test(h.nativeSession || '') ? h.nativeSession : undefined;
+        clearDiffs();sync(true);showNotice(t('Chat reopened. Start the model to continue this conversation.'));
+    }
+    async function toggleVoice() {
+        if(voice){voice.stdin.end('\n');return;}
+        const child=require('node:child_process').spawn(path.join(context.extensionPath,'voice','dictate'),[language],{stdio:'pipe'});
+        voice=child;post({type:'voice',active:true});
+        let text='',err='';
+        child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');
+        child.stdout.on('data',v=>text+=v);child.stderr.on('data',v=>err+=v);
+        child.stdin.on('error',()=>{});
+        child.on('error',e=>showNotice(e.message));
+        child.on('close',guarded(async code=>{
+            if(voice===child) voice=undefined;
+            post({type:'voice',active:false});if(disposed)return;
+            if(code!==0) return showNotice(err.trim() || t('Dictation interrupted.'));
+            const phrase=text.trim();if(!phrase)return;
+            const command=phrase.toLowerCase().replace(/[.!?]+$/,'');
+            const spoken={'agent stop':actions.stop,'agent history':()=>queue(historyAction),'agent status':actions.status, 'agente stop':actions.stop, 'agente storico':()=>queue(historyAction), 'agente stato':actions.status};
+            if(Object.hasOwn(spoken,command)) await spoken[command](); else insert(phrase);
+        }));
+        showNotice(t('Speak in English, then select Finish dictation. Voice commands include “agent stop”, “agent history” and “agent status”.'));
+    }
+    const inserts = [], docs = new Map();
+    const post = m => { if (viewReady && view && !disposed) void view.webview.postMessage(m); };
+    const state = () => ({ ...(termState || session.state), selectedMode:mode, pending: Boolean(capturing || turn?.finishing), followUpPending:Boolean(interruptDraft || sendingFollowUp) });
+    const shortChanges = () => changes.map(({ relativePath, kind, added, removed }) => ({ relativePath, kind, added, removed }));
+    const sync = (scrollToEnd=false) => post({ type:'sync', activity:currentActivity(), system, configured:isConfigured(config()), scrollToEnd, dynamicRendering:config().get('dynamicRendering',true), maxResponseCharacters:config().get('maxResponseCharacters',0), state:state(), model, messages:liveTranscript(), changes:shortChanges(), partial });
+    context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(event=>{
+        if (['maxResponseCharacters','dynamicRendering','agentPath','launcherDirectory'].some(key=>event.affectsConfiguration('proxima.'+key))) sync();
+    }));
+    const showNotice = text => { log.appendLine(text); post({ type:'notice', text }); };
+    // Live activity: what the agent is doing now, shown in the panel and status bar.
+    let stdoutParser = new StreamParser();
+    const activity = new TurnActivity();
+    // Memory and SSD activity of the agent process (monitor/monitor helper).
+    const monitorHelper = path.join(context.extensionPath,'monitor','monitor');
+    let system, stopMonitor, monitoredPid, turnSystem;
+    function watchAgent(s) {
+        const pid = ['loading','ready','busy'].includes(s.phase) ? s.pid : undefined;
+        if (pid===monitoredPid) return;
+        stopMonitor?.(); stopMonitor = undefined; monitoredPid = pid; system = undefined;
+        post({type:'system', system});
+        if (!pid || !require('node:fs').existsSync(monitorHelper)) return;
+        stopMonitor = watchProcess(monitorHelper, pid, sample => {
+            if (monitoredPid!==pid || disposed) return;
+            if (system?.pressure!==sample.pressure && sample.pressure!=='normal') log.appendLine('Memory pressure: '+sample.pressure);
+            system = {...sample, ram: require('node:os').totalmem()};
+            if (turnSystem) turnSystem.peak = Math.max(turnSystem.peak, sample.footprint);
+            post({type:'system', system});
+        });
+    }
+    let lastSummary, savingSince = 0, launchWall = 0, loadLine = '', postedActivity = '', loadTimer;
+    const activityNames = {
+        loading:'Loading model', saving:'Saving session', waitingSave:'Waiting for the session save', prefill:'Reading prompt',
+        thinking:'Thinking', preparing:'Preparing', tool:'Running', results:'Reading tool results', writing:'Writing',
+        compacting:'Compacting context', finalizing:'Comparing files'
+    };
+    function currentActivity() {
+        const phase = session.state.phase;
+        if (phase==='loading') return {kind:'loading', label:loadLine, since:launchWall};
+        if (turn && !turn.finishing && activity.current) return {...activity.current, turnStarted:activity.stats.started};
+        if (turn?.finishing) return {kind:'finalizing', since:turn.finalizingWall};
+        if (savingSince && phase==='ready') return {kind:'saving', since:savingSince, summary:lastSummary};
+        if (phase==='ready' && lastSummary) return {kind:'idle', summary:lastSummary};
+        return undefined;
+    }
+    function describeActivity(a) {
+        if (!a || !activityNames[a.kind]) return '';
+        return t(activityNames[a.kind]) + (a.label && a.kind!=='loading' ? ': ' + a.label : '');
+    }
+    function publishActivity() {
+        const a = currentActivity();
+        const key = JSON.stringify(a || null);
+        if (key===postedActivity) return;
+        postedActivity = key;
+        post({type:'activity', activity:a});
+        updateStatusBar(a);
+    }
+    function updateStatusBar(a = currentActivity()) {
+        const s = state();
+        const label = PROFILES[s.model || model]?.label || model;
+        const doing = describeActivity(a);
+        statusBar.text = (doing ? '$(loading~spin) ' : '$(hubot) ') + label + ' · ' + (doing || t(labels[s.phase] || s.phase));
+    }
+    function updateState() {
+        const s = state();
+        updateStatusBar();
+        statusBar.tooltip = ['Proxima', s.cwd, s.pid && 'PID ' + s.pid, s.detail].filter(Boolean).join('\n');
+        statusBar.show();
+        post({ type:'state', state:s, model });
+        publishActivity();
+    }
+    function append(role,text,id) {
+        if (!text) return id;
+        let item = messages.at(-1);
+        if (id === undefined || item?.id !== id) {
+            item = {id:++nextId,role,text:''};
+            messages.push(item);
+        }
+        item.text = (item.text || '') + text;
+        post({type:'append', id:item.id, role, text});
+        return item.id;
+    }
+    function queue(action) {
+        const result = sequence.then(action);
+        sequence = result.catch(()=>{});
+        return result;
+    }
+    async function folderForLaunch(key) {
+        const folders = vscode.workspace.workspaceFolders || [];
+        if (!vscode.workspace.isTrusted || !folders.length || vscode.env.remoteName)
+            throw Error(t('Open a trusted local folder in VS Code to start Proxima.'));
+        let folder = folders.length === 1 ? folders[0] : vscode.window.activeTextEditor && vscode.workspace.getWorkspaceFolder(vscode.window.activeTextEditor.document.uri);
+        if (!folder) folder = await vscode.window.showWorkspaceFolderPick({placeHolder:t('Choose a project for Proxima')});
+        if (!folder) return;
+        if (folder.uri.scheme !== 'file') throw Error(t('Choose a folder on local disk for this model.'));
+        const dir = config().get('launcherDirectory');
+        /** @type {{launcher: string, runtime: string, baseArgs: string[], env?: Record<string,string>}} */
+        let profile;
+        if (config().get('agentPath')) {
+            profile = await directProfile(config(),key);
+        } else {
+            if (!dir) throw Error(t('Run Proxima: Configure Paths and set the executable and GGUF model.'));
+            const launcher = await fs.realpath(resolveLauncher(dir,key)).catch(()=>{ throw Error('Launcher missing. Check proxima.launcherDirectory.'); });
+            await fs.access(launcher, require('node:fs').constants.X_OK);
+            profile = {launcher, runtime:path.dirname(path.dirname(launcher)), baseArgs:PROFILES[key].args};
+        }
+        const cwd = await fs.realpath(folder.uri.fsPath);
+        const runtime = profile.runtime;
+        const isEngine = await fs.access(path.join(runtime,'ds4_agent.c')).then(()=>true,()=>false);
+        const protectedRoot = isEngine && (within(runtime,cwd) || within(cwd,runtime)) ? runtime : undefined;
+        if (!(await fs.stat(cwd)).isDirectory()) throw Error(t('The working directory is unavailable.'));
+        return { model:key, launcherDir:dir, ...profile, cwd, protectedRoot };
+    }
+    function diffUris(index) {
+        const { relativePath, before, after } = changes[index];
+        const scope = '/'+diffVersion+'/'+index+'/';
+        const make = side => vscode.Uri.from({scheme:'proxima-diff',path:scope+side+'/'+relativePath});
+        const a=make('before'), b=make('after');
+        docs.set(a.toString(),before);
+        docs.set(b.toString(),after);
+        return [a,b];
+    }
+    function openDiff(relativePath) {
+        const index = changes.findIndex(a => a.relativePath === relativePath);
+        if (index < 0) return;
+        const [a,b] = diffUris(index);
+        return vscode.commands.executeCommand('vscode.diff',a,b,relativePath+' · Proxima',{preview:true,preserveFocus:true});
+    }
+    // One multi-diff editor for the whole turn.
+    function openAllDiffs() {
+        if (!changes.length || !changesRoot) return;
+        const entries = changes.map((change,index)=>[vscode.Uri.file(path.join(changesRoot,change.relativePath)),...diffUris(index)]);
+        return vscode.commands.executeCommand('vscode.changes',t('Changes in last turn')+' · Proxima',entries);
+    }
+    const docProvider = vscode.workspace.registerTextDocumentContentProvider('proxima-diff',{
+        provideTextDocumentContent:uri=>docs.get(uri.toString()) || ''
+    });
+    function clearDiffs() {
+        // Keep the virtual documents already open in an editor readable.
+        const open = new Set(vscode.workspace.textDocuments.map(d=>d.uri.toString()));
+        for (const key of docs.keys()) if (!open.has(key)) docs.delete(key);
+        changes=[]; partial=false; changesRoot=undefined; diffVersion++;
+        post({type:'changes',changes:[],partial:false});
+    }
+    function finishTurn() {
+        if (!turn || turn.finishing) return diffTask;
+        const current = turn; current.finishing = true; current.finalizingAt = performance.now(); current.finalizingWall = Date.now();
+        lastSummary = activity.summary();
+        const cpu = turnSystem && system && system.cpu > turnSystem.cpu ? (system.throttledCpu-turnSystem.throttledCpu)/(system.cpu-turnSystem.cpu) : 0;
+        const io = turnSystem && system ? ', SSD read '+((system.read-turnSystem.read)/1e9).toFixed(1)+' GB, peak memory '+(turnSystem.peak/1e9).toFixed(1)+' GB, CPU at background priority '+Math.round(cpu*100)+'%' : '';
+        if (cpu > 0.05) showNotice(t('macOS ran the agent at background priority for part of this turn, which slows generation. Keep VS Code in the foreground or check Low Power Mode.'));
+        turnSystem = undefined;
+        if (lastSummary) log.appendLine('Turn: '+(lastSummary.duration/1000).toFixed(1)+' s, first output '+(lastSummary.firstOutput===undefined ? '-' : (lastSummary.firstOutput/1000).toFixed(1)+' s')+', '+lastSummary.tools+' tools, '+lastSummary.tokens+' tokens'+io);
+        updateState();
+        diffTask = (async()=>{
+            try {
+                const result = current.snapshot
+                    ? await compareWorkspace(vscode, current.uri, current.snapshot)
+                    : {changes:[],partial:false};
+                changes = result.changes; partial = result.partial; changesRoot=current.uri.fsPath;
+                for (const change of changes) Object.assign(change, lineStats(change.before, change.after));
+                post({type:'changes',changes:shortChanges(),partial});
+                log.appendLine('Diff finalization: '+Math.round(performance.now()-current.finalizingAt)+' ms');
+                if (!disposed && changes.length===1 && config().get('autoOpenDiff')) await openDiff(changes[0].relativePath);
+            } catch(e) { showNotice(t('File comparison: ')+e.message); }
+            finally { await saveChat(); if (turn===current) turn=undefined; if (!disposed) { updateState(); notifyDone(current); } }
+        })();
+        return diffTask;
+    }
+    // Long local turns: tell the user when one ends while they work elsewhere.
+    function notifyDone(current) {
+        const summary = lastSummary;
+        if (!summary || vscode.window.state.focused || !config().get('notifyWhenDone',true) || summary.duration < 15000) return;
+        const files = changes.length ? ' · '+changes.length+' '+t(changes.length===1 ? 'file changed' : 'files changed') : '';
+        const text = (current.cancelRequested ? t('Turn interrupted') : t('Turn finished'))+' · '+Math.round(summary.duration/1000)+' s'+files;
+        void vscode.window.showInformationMessage('Proxima · '+text, t('Show')).then(choice=>{ if (choice) void actions.open(); });
+    }
+    session.on('nativeSaving', ()=>{ savingSince = Date.now(); publishActivity(); });
+    session.on('nativeSaved', sha=>{
+        if (savingSince) log.appendLine('Session save: '+(Date.now()-savingSince)+' ms');
+        savingSince = 0;
+        if (turn && activity.current?.kind==='waitingSave') activity.set({kind:'prefill'});
+        publishActivity();
+        nativeSession = sha;
+        scheduleCheckpoint();
+    });
+    session.on('nativeRestore', restored=>{
+        if (restored) resumeText = '';
+        else {
+            nativeSession = undefined;
+            showNotice(t('Native session unavailable. Continuing with recent chat text.'));
+        }
+    });
+    session.on('nativeSaveFailed', ()=>{
+        savingSince = 0;
+        if (turn && activity.current?.kind==='waitingSave') activity.set({kind:'prefill'});
+        publishActivity();
+        showNotice(t('Native session could not be saved. The chat transcript is still available.'));
+    });
+    session.on('prefill', progress=>post({type:'prefill', progress:{...progress, at:Date.now()}}));
+    session.on('usage', usage=>{
+        post({type:'usage',usage});
+        if (turn && !turn.finishing) { activity.usage(usage.metrics); publishActivity(); }
+    });
+    session.on('output', ({stream,text}) => {
+        if (stream==='stderr') {
+            const clean = stripVTControlCharacters(text);
+            log.append(clean);
+            // While the model loads, show the engine's latest progress line.
+            const line = session.state.phase==='loading' && clean.split(/[\r\n]/).map(part=>part.trim()).filter(Boolean).pop();
+            if (line) {
+                loadLine = line.replace(/^ds4(?:-agent)?:\s*/,'').slice(0,160);
+                if (!loadTimer) loadTimer = setTimeout(()=>{ loadTimer = undefined; publishActivity(); },250);
+            }
+            return;
+        }
+        const parsed = stdoutParser.feed(text);
+        if (turn || assistantId !== undefined) {
+            if (turn && visibleText(parsed.text).trim()) {
+                const now = performance.now();
+                if (!turn.firstOutput) log.appendLine('Submit to first output: '+Math.round(now-turn.submittedAt)+' ms');
+                turn.firstOutput ||= now;
+                turn.lastOutput = now;
+            }
+            if (turn && !turn.finishing) {
+                for (const line of activity.feed(parsed)) log.appendLine(line);
+                publishActivity();
+            }
+            // Tell the renderer this reply carries live events, also when it is reopened later.
+            const opening = assistantId===undefined && session.state.canEvents ? '\x1b]7770;events\x07' : '';
+            assistantId=append('assistant',opening+parsed.text,assistantId);scheduleCheckpoint();
+        }
+        else log.append(visibleText(parsed.text));
+    });
+    session.on('approval', guarded(async ({kind, message, answer, signal}) => {
+        const cancellation = new vscode.CancellationTokenSource();
+        const cancel = () => cancellation.cancel();
+        signal.addEventListener('abort', cancel, {once:true});
+        let allow = false;
+        try {
+            const browser = kind === 'browser.start';
+            const question = browser
+                ? t('Allow ds4-agent to open Chrome for web research?')
+                : message.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,' ').trim();
+            if (!question) return;
+            if (!vscode.window.state.focused) void vscode.window.showWarningMessage('Proxima · '+t('The agent is waiting for your permission.'));
+            const options = [
+                {label:t('Deny'), allow:false},
+                {label:browser ? t('Allow Chrome') : t('Allow'), allow:true}
+            ];
+            const selection = await vscode.window.showQuickPick(options,{
+                title:browser ? t('Proxima · Browser permission') : t('Proxima · Agent permission'),
+                placeHolder:question,
+                ignoreFocusOut:true
+            },cancellation.token);
+            allow = selection?.allow === true;
+        } finally {
+            signal.removeEventListener('abort', cancel);
+            cancellation.dispose();
+            answer(allow);
+        }
+    }));
+    session.on('state', s => {
+        watchAgent(s);
+        if (s.phase==='loading' && !launchWall) { launchWall = Date.now(); loadLine = ''; stdoutParser = new StreamParser(); }
+        if (s.phase!=='loading') launchWall = 0;
+        if (['stopped','error','stopping'].includes(s.phase)) { savingSince = 0; if (!turn) lastSummary = undefined; }
+        if (s.phase==='ready' && launchStarted) {
+            log.appendLine('Launch to ready: '+Math.round(performance.now()-launchStarted)+' ms');
+            launchStarted=undefined;
+        }
+        if (s.phase==='ready' && turn?.lastOutput && !turn.finishing)
+            log.appendLine('Last output to ready: '+Math.round(performance.now()-turn.lastOutput)+' ms');
+        if (s.phase==='ready' && interruptDraft) {
+            const text=interruptDraft; interruptDraft=undefined; sendingFollowUp=true;
+            void guarded(()=>queue(async()=>{
+                try { await send(text); }
+                finally { sendingFollowUp=false;updateState(); }
+            }))();
+        }
+        if (['stopped','error','stopping'].includes(s.phase) && interruptDraft) {
+            interruptDraft=undefined;
+            showNotice(t('The follow-up was not sent. Your draft is still in the composer.'));
+        }
+        if (s.phase==='ready' && turn?.cancelRequested && !sendingFollowUp) showNotice(t('Turn interrupted. Model ready.'));
+        if (s.phase==='error') log.appendLine(s.detail || 'Process error Proxima.');
+        if (!disposed && turn && ['ready','error','stopped'].includes(s.phase)) void finishTurn();
+        if (!disposed) updateState();
+    });
+    async function stopTerminal() {
+        if (!terminal) return;
+        const old=terminal;
+        /** @type {Promise<void>} */
+        const closed=new Promise((resolve,reject)=>{
+            const subscription=vscode.window.onDidCloseTerminal(t=>{
+                if(t!==old) return;
+                clearTimeout(timer); subscription.dispose(); resolve();
+            });
+            const timer=setTimeout(()=>{subscription.dispose();reject(Error(t('The previous terminal is still open.')));},10000);
+        });
+        old.dispose();
+        await closed;
+    }
+    async function allowInterrupt() {
+        if (session.state.phase!=='busy' && !terminal) return true;
+        return await vscode.window.showWarningMessage(t('End this session and stop the agent process?'),t('End Session')) === t('End Session');
+    }
+    async function stop() {
+        await stopTerminal();
+        await session.stop();
+        if (turn) await finishTurn();
+        await diffTask;
+    }
+    async function launch(key, native=false, restart=false) {
+        if (!key) {
+            const choice=await vscode.window.showQuickPick(Object.entries(PROFILES).map(([id,p])=>({id,label:p.label,description:id==='qwen'?t('Fast Code · MTP · 8K context'):t('SSD · 24 GiB expert cache · 16K context')})),{placeHolder:t('Choose a local model')});
+            key=choice?.id;
+            if (!key) return;
+        }
+        if (!Object.hasOwn(PROFILES,key)) throw Error(t('Unknown model.'));
+        if (native && !['edit','full'].includes(mode)) throw Error(t('Switch to Edit mode to open the native terminal.'));
+        if (!restart && terminal && native && key===model) { terminal.show(); return; }
+        const opt=await folderForLaunch(key);
+        if (!opt) return;
+        if (!restart && !native && !terminal && session.state.model===key && session.state.mode===mode && session.state.cwd===opt.cwd && ['ready','busy','loading'].includes(session.state.phase)) return;
+        if (!(await allowInterrupt())) return;
+        await stop();
+        await saveChat();
+        const restoring=messages.length > 0 && key===model && opt.cwd===archivedCwd && !native && !restart;
+        if(restoring) resumeText=resumeExcerpt();
+        model=key; await context.workspaceState.update('model',key);
+        if(!restoring){nativeSession=undefined;chatId=require("node:crypto").randomUUID();resumeText="";messages=[];}
+        if (disposed) return;
+        archivedCwd=opt.cwd;engineRoot=opt.protectedRoot;assistantId=undefined; clearDiffs(); sync();
+        log.appendLine('\n'+PROFILES[key].label+' · '+opt.cwd);
+        if (opt.protectedRoot) showNotice(t("Read-only ds4 checkout · outbound network disabled for this session."));
+        const tuning=context.workspaceState.get('tuning.'+key,{});
+        if (native) {
+            const cmd=launchCommand(opt.launcher,[...opt.baseArgs,...tuningArgs(key,tuning)],{protectedRoot:opt.protectedRoot,mode,cwd:opt.cwd});
+            const nativeTerminal = vscode.window.createTerminal({name:'Proxima · '+PROFILES[key].label,cwd:opt.cwd,shellPath:cmd.executable,shellArgs:cmd.args,env:opt.env,isTransient:true});
+            terminal=nativeTerminal; termState={phase:'terminal',model:key,cwd:opt.cwd,pid:null,detail:t('Interactive session in the integrated terminal')};
+            nativeTerminal.show(); updateState();
+            void nativeTerminal.processId.then(pid=>{if (nativeTerminal===terminal) {termState.pid=pid;updateState();}});
+        } else {
+            launchStarted=performance.now();
+            await session.start({...opt, tuning, nativeSession, mode, snapshotFrequency:config().get('nativeSnapshotFrequency'), measureContext:true});
+        }
+    }
+    let cancelCapture=false;
+    async function recordPrompt(text) {
+        append('user',text);
+        rememberPrompt(text);
+        post({type:'promptRecorded',text:promptHistory[0],length:promptHistory.length});
+        post({type:'sent',text});
+        await saveChat();
+        await context.workspaceState.update('promptHistory',promptHistory.slice());
+    }
+    function validatePrompt(text) {
+        if (typeof text!=='string' || !text.trim() || text.length>256*1024 || /[\0\x03\x1e\x1f]/.test(text))
+            throw Error(t('Enter a prompt between 1 and 262,144 characters.'));
+    }
+    async function followUp(text, interrupt) {
+        validatePrompt(text);
+        if (session.state.phase==='ready') return send(text);
+        if (interrupt) {
+            if (interruptDraft || session.state.queued) throw Error(t('A follow-up is already queued.'));
+            interruptDraft=text;
+            try {
+                if (!session.interrupt()) throw Error(t('The turn is already stopping.'));
+            } catch(error) {
+                interruptDraft=undefined;
+                throw error;
+            }
+            if(turn) turn.cancelRequested=true;
+            updateState();
+            showNotice(t('Interrupting the turn, then sending your draft.'));
+        } else {
+            session.enqueue(modePrompt(text));
+            nativeSession=undefined;
+            assistantId=undefined;
+            await recordPrompt(text);
+        }
+    }
+    function modePrompt(text) {
+        if (mode==='plan') return 'Plan mode: inspect the project and return a proposed implementation plan. Wait for approval before changes.\n\n'+text;
+        if (mode==='read') return 'Read mode: answer using read-only project inspection.\n\n'+text;
+        return text;
+    }
+    async function chooseMode(value) {
+        if (!MODES.includes(value) || value===mode) return;
+        const activeMode = session.state.mode;
+        if (terminal || state().pending || ['busy','loading','stopping'].includes(session.state.phase)) {
+            showNotice(t('Finish the current activity before switching mode.'));
+            return;
+        }
+        const rank={read:0,plan:0,edit:1,full:2};
+        if (rank[value]>Math.max(rank[mode],rank[activeMode] ?? 0)) {
+            const approve=value==='full' ? t('Allow full access') : t('Enable editing');
+            const question=value==='full'
+                ? t('Allow the agent to write anywhere your account can, use the network and open Chrome?')
+                : t('Allow the agent to edit files and run shell commands in this project? Writes outside the project and network access stay blocked.');
+            if (await vscode.window.showWarningMessage(question,{modal:true},approve)!==approve) return;
+        }
+        const wasRunning=session.state.phase==='ready';
+        mode=value;
+        await context.workspaceState.update('sessionMode',value);
+        updateState();
+        if (wasRunning) await launch(model);
+    }
+    async function send(text) {
+        const started=performance.now();
+        await diffTask;
+        validatePrompt(text);
+        if (session.state.phase!=='ready' || terminal || session.state.mode!==mode) throw Error(t('Start a model in the chat and wait for Ready.'));
+        cancelCapture=false; capturing=true; updateState();
+        try {
+            const uri=vscode.Uri.file(session.state.cwd);
+            const snapshot=config().get('diffMode','full')==='full' ? await captureWorkspace(vscode,uri) : undefined;
+            if(cancelCapture){showNotice(t("Send canceled."));return;}
+            if (session.state.phase!=='ready') throw Error(t('The session closed during preparation.'));
+            log.appendLine('Prompt preparation: '+Math.round(performance.now()-started)+' ms');
+            clearDiffs(); turn={uri,snapshot,submittedAt:performance.now()}; assistantId=undefined;
+            lastSummary = undefined; activity.begin(savingSince ? 'waitingSave' : 'prefill'); publishActivity();
+            turnSystem = system ? {read:system.read, peak:system.footprint, cpu:system.cpu, throttledCpu:system.throttledCpu} : undefined;
+            try {session.send(resumeText ? "Previous conversation (recent excerpt):\n"+resumeText+"\n\nCurrent request:\n"+modePrompt(text) : modePrompt(text)); resumeText=""; nativeSession=undefined;} catch(e) {turn=undefined;throw e;}
+            await recordPrompt(text);
+        } finally {capturing=false;updateState();}
+    }
+    async function searchChat() {
+        const query = await vscode.window.showInputBox({prompt:t('Search the current chat')});
+        if (!query?.trim()) return;
+        const escaped = query.replace(/[.*+?^${}()|[\]\\]/g,'\\$&');
+        const expression = new RegExp(escaped,'giu');
+        /** @type {(import('vscode').QuickPickItem & {id:number, offset:number})[]} */
+        const matches = [];
+        const searchedChat = chatId;
+        for (const message of messages) {
+            const text = visibleText(readMessage(message));
+            for (const match of text.matchAll(expression)) {
+                const start = Math.max(0,match.index-40);
+                const end = Math.min(text.length,match.index+query.length+65);
+                matches.push({label:text.slice(start,end).replace(/\s+/g,' '),description:message.role,id:message.id,offset:match.index});
+                if (matches.length===100) break;
+            }
+            if (matches.length===100) break;
+        }
+        if (!matches.length) { showNotice(t('No matches in this chat.'));return; }
+        const selected=await vscode.window.showQuickPick(matches,{placeHolder:t('Choose a match to reveal in the chat')});
+        if (selected && chatId===searchedChat) post({type:'revealMatch',id:selected.id,offset:selected.offset});
+    }
+    async function revertChange(relativePath) {
+        await diffTask;
+        if (['busy','loading','stopping'].includes(session.state.phase) || terminal)
+            throw Error(t('Finish the current activity before restoring a file.'));
+        const change=changes.find(item=>item.relativePath===relativePath);
+        if (!change || !changesRoot) return;
+        const confirm=t('Restore file');
+        const prompt=change.kind==='created' ? t('Move this newly created file to the Trash?') : t('Restore this file to its state before the turn?');
+        if (await vscode.window.showWarningMessage(relativePath,{modal:true,detail:prompt},confirm)!==confirm) return;
+        await restoreChange(change);
+        changes=changes.filter(item=>item!==change);
+        post({type:'changes',changes:shortChanges(),partial});
+        showNotice(t('File restored.'));
+    }
+    // Undo the whole turn: restore every file, keeping the ones that changed since.
+    async function revertAll() {
+        await diffTask;
+        if (['busy','loading','stopping'].includes(session.state.phase) || terminal)
+            throw Error(t('Finish the current activity before restoring a file.'));
+        if (!changes.length || !changesRoot) return;
+        const confirm=t('Undo changes');
+        const detail=t('Restore the files this turn changed and move the files it created to the Trash?')+'\n\n'+changes.slice(0,12).map(c=>c.relativePath).join('\n')+(changes.length>12 ? '\n…' : '');
+        if (await vscode.window.showWarningMessage(t('Undo all changes from the last turn?'),{modal:true,detail},confirm)!==confirm) return;
+        const failed=[];
+        for (const change of changes.slice()) {
+            try { await restoreChange(change); changes=changes.filter(item=>item!==change); }
+            catch(error) { failed.push(change.relativePath+': '+error.message); }
+        }
+        post({type:'changes',changes:shortChanges(),partial});
+        if (failed.length) { log.appendLine(failed.join('\n')); throw Error(t('Some files were not restored because they changed after the turn: ')+failed.map(f=>f.split(':')[0]).join(', ')); }
+        showNotice(t('Changes undone.'));
+    }
+    async function restoreChange(change) {
+        try { await restoreFile(changesRoot,change,
+            filename=>vscode.workspace.fs.delete(vscode.Uri.file(filename),{useTrash:true}),
+            filename=>{
+                if ((engineRoot && within(engineRoot,filename)) ||
+                    vscode.workspace.textDocuments.some(doc=>doc.uri.scheme==='file' && doc.uri.fsPath===filename && doc.isDirty))
+                    throw Error(t('Save unsaved edits before restoring. Engine checkout files are protected.'));
+            }); } catch(error) { throw Error(t(error.message)); }
+    }
+    // Plan mode: switch to Edit, keep the conversation and ask the agent to proceed.
+    async function implementPlan() {
+        if (mode!=='plan' || session.state.phase!=='ready' || terminal) return;
+        await queue(()=>chooseMode('edit'));
+        if (mode!=='edit') return;
+        await waitForReady();
+        await queue(()=>handleInput(t('Implement the plan above.')));
+    }
+    function waitForReady() {
+        if (session.state.phase==='ready' && session.state.mode===mode) return Promise.resolve();
+        /** @type {Promise<void>} */
+        const ready = new Promise((resolve,reject)=>{
+            const check=s=>{
+                if (s.phase==='ready') { session.off('state',check); resolve(); }
+                else if (['stopped','error'].includes(s.phase)) { session.off('state',check); reject(Error(t('The model stopped before the plan could be sent.'))); }
+            };
+            session.on('state',check);
+        });
+        return ready;
+    }
+    async function copyMessage(id) {
+        const message=messages.find(item=>item.id===id);
+        if (!message) return;
+        const text=answerText(readMessage(message));
+        await vscode.env.clipboard.writeText(text);
+        showNotice(text ? t('Reply copied.') : t('This reply has no text to copy.'));
+    }
+    async function resendLast() {
+        const last=[...messages].reverse().find(item=>item.role==='user');
+        if (!last) return;
+        await handleInput(readMessage(last));
+    }
+    // Setup check: show each requirement and open the setting to fix it.
+    async function setupCheck() {
+        const items=await checkSetup(config());
+        const icons={ok:'$(pass)',warn:'$(warning)',error:'$(error)'};
+        const problems=items.filter(item=>item.status==='error').length, warnings=items.filter(item=>item.status==='warn').length;
+        log.appendLine('Setup check: '+problems+' problems, '+warnings+' warnings');
+        for (const item of items) log.appendLine('  '+item.status.padEnd(5)+' '+item.label+' · '+item.detail);
+        const title=problems ? t('Proxima setup · problems to fix: ')+problems : warnings ? t('Proxima setup · ready, with notes') : t('Proxima setup · ready');
+        const picked=await vscode.window.showQuickPick(items.map(item=>({label:icons[item.status]+' '+t(item.label),detail:item.detail,setting:item.setting})),
+            {title,placeHolder:t('Select an item to open its setting'),matchOnDetail:true});
+        if (picked?.setting) await vscode.commands.executeCommand('workbench.action.openSettings','proxima.'+picked.setting);
+        post({type:'setupChecked'});
+    }
+    async function showChanges(which) {
+        await diffTask;
+        if(which===false) return changes.map(c=>({...c}));
+        if(which==='*') return openAllDiffs();
+        if(typeof which==='string') return openDiff(which);
+        if(!changes.length) return vscode.window.showInformationMessage(partial?t('No changes found in the captured text files.'):t('No text files changed during this turn.'));
+        const all={label:'$(diff-multiple) '+t('Review all changes'),all:true};
+        const item=await vscode.window.showQuickPick([...(changes.length>1?[all]:[]),...changes.map(c=>({label:c.relativePath,description:c.kind}))],{placeHolder:t('Project changes during this turn')});
+        if(item && 'all' in item) await openAllDiffs(); else if(item) await openDiff(item.label);
+    }
+    function report(show) {
+        const s=state();
+        if(show!==false) void vscode.window.showInformationMessage([PROFILES[s.model || model]?.label,t(labels[s.phase] || s.phase),s.pid && 'PID '+s.pid,s.cwd,s.detail].filter(Boolean).join(' · '));
+        return {...s, sidebarReady:viewReady};
+    }
+    function insert(text) { if(viewReady) post({type:'insert',text}); else inserts.push(text); }
+    const suggestFiles = referenceIndex(vscode);
+    async function suggestReferences(query, request) {
+        if(typeof query!=='string' || query.length>256 || !Number.isSafeInteger(request)) return;
+        const folder = session.state.cwd
+            ? vscode.Uri.file(session.state.cwd)
+            : vscode.window.activeTextEditor && vscode.workspace.getWorkspaceFolder(vscode.window.activeTextEditor.document.uri)?.uri
+                || vscode.workspace.workspaceFolders?.[0]?.uri;
+        if (!folder || folder.scheme!=='file' || !vscode.workspace.isTrusted) return;
+        post({type:'referenceSuggestions',request,items:await suggestFiles(folder,query)});
+    }
+    async function openReference(reference, line) {
+        if (!Number.isSafeInteger(line)) return;
+        const base = session.state.cwd || archivedCwd || vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+        if (!base || !vscode.workspace.isTrusted) return;
+        const roots = [base,...(vscode.workspace.workspaceFolders || []).filter(f=>f.uri.scheme==='file').map(f=>f.uri.fsPath)];
+        const file = await resolveReference(base,roots,reference);
+        if (!file) { showNotice(t('File not found in the project: ')+String(reference).slice(0,200)); return; }
+        const document = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
+        const position = new vscode.Position(Math.max(0,Math.min(line-1,document.lineCount-1)),0);
+        await vscode.window.showTextDocument(document,{selection:new vscode.Range(position,position),preview:true});
+    }
+    async function attach(withContent) {
+        const editor=vscode.window.activeTextEditor;
+        if(!editor || editor.document.uri.scheme!=='file') throw Error(t('Open a project file to attach a selection. You can start chatting with no files open.'));
+        const folder=vscode.workspace.getWorkspaceFolder(editor.document.uri);
+        if(!folder) throw Error(t('Choose a file in the open project.'));
+        const cwd=state().cwd;
+        const file=await fs.realpath(editor.document.uri.fsPath);
+        if(cwd && !within(cwd,file)) throw Error(t('This file belongs to a different project from the active session.'));
+        const p=path.relative(cwd || folder.uri.fsPath,file);
+        const sel=editor.selection;
+        const range=sel.isEmpty?'': ' (lines '+(sel.start.line+1)+'–'+(sel.end.line+1)+')';
+        let text=p+range;
+        if(withContent && !sel.isEmpty) {
+            const selected=editor.document.getText(sel);
+            if(selected.length>65536) throw Error(t('Select up to 65,536 characters.'));
+            text+='\n'+selected+'\n';
+        }
+        await vscode.commands.executeCommand('proximaView.focus');
+        insert(text);
+    }
+    async function handleInput(text) {
+        const slash=text.trim();
+        const actions={
+            '/status':()=>report(), '/diff':()=>showChanges(), '/file':()=>attach(false),
+            '/reset':()=>launch(model,false,true), '/clear':()=>{nativeSession=undefined;messages=[];assistantId=undefined;sync();},
+            '/help':()=>append('system',t('/status · /diff · /file · /clear · /reset. Use the native terminal for /compact, /save and /switch.'))
+        };
+        if(Object.hasOwn(actions,slash)) { await actions[slash](); post({type:'sent',text}); return; }
+        if(/^\/(compact|save|list|quit|exit|new|power|think|steer|hints|switch|del|strip|history)(?:\s|$)/.test(slash)) {
+            showNotice(t('This command requires the terminal UI. Choose New native terminal to open an interactive session.')); return;
+        }
+        return send(text);
+    }
+    function guarded(fn) {
+        return (...args)=>Promise.resolve().then(()=>fn(...args)).catch(e=>{
+            const msg=e?.message || String(e); log.appendLine(msg);
+            if(viewReady && view?.visible) post({type:'issue',text:msg});
+            else void vscode.window.showErrorMessage('Proxima · '+msg);
+            return undefined;
+        });
+    }
+    const actions={
+        configure:()=>vscode.commands.executeCommand('workbench.action.openSettings','@ext:proxima.proxima-code'),
+        open:()=>vscode.commands.executeCommand("proximaView.focus"),
+        selectModel:key=>queue(()=>launch(key)), qwen:()=>queue(()=>launch('qwen')), deepseek:()=>queue(()=>launch('deepseek')),
+        restart:()=>queue(()=>launch(model,Boolean(terminal),true)),
+        stop:()=>queue(async()=>{await stop();await saveChat();resumeText=resumeExcerpt();}),
+        native:(key=model)=>queue(()=>launch(key,true)), status:show=>report(show),
+        changes:which=>showChanges(which), logs:()=>log.show(true),
+        sendSelection:()=>attach(true), attachFile:()=>attach(false),
+        prompt:async text=>{if(typeof text!=='string') text=await vscode.window.showInputBox({prompt:t('Prompt for Proxima')});if(text) return queue(()=>handleInput(text));},
+        transcript:liveTranscript,
+        checkSetup:()=>setupCheck(),
+        walkthrough:()=>vscode.commands.executeCommand('workbench.action.openWalkthrough','proxima.proxima-code#proxima.start',false),
+        undoTurn:()=>queue(()=>revertAll())
+    };
+    for (const [name,fn] of Object.entries(actions))
+        context.subscriptions.push(vscode.commands.registerCommand('proxima.'+name,guarded(fn)));
+    function renderView(v) {
+        const preference = config().get('language','auto');
+        language = resolveLanguage(preference,vscode.env.language);
+        viewReady = false;
+        v.webview.html = panelHtml(vscode,v.webview,media,language,preference);
+    }
+    const provider=vscode.window.registerWebviewViewProvider('proximaView',{
+        resolveWebviewView(v) {
+            view=v;viewReady=false;
+            v.webview.options={enableScripts:true,localResourceRoots:[media]};
+            v.webview.onDidReceiveMessage(guarded(async m=>{
+                if(!m || typeof m.type!=='string') return;
+                switch(m.type) {
+                case 'renderCacheRecover': if(view===v) sync();break;
+                case 'renderCacheReset':
+                    if(view===v) await renderCache.reset();
+                    break;
+                case 'renderCacheStore':
+                case 'renderCacheRead': {
+                    if (view!==v || typeof m.id!=='string' || !/^render-[0-9]+-[0-9]+-[0-9]+$/.test(m.id)) break;
+                    const storing = m.type==='renderCacheStore';
+                    try {
+                        if (storing && typeof m.html!=='string') break;
+                        const html = storing ? await renderCache.store(m.id,m.html) : await renderCache.read(m.id);
+                        if (view===v) post({type:'renderCacheResult',id:m.id,storing,html});
+                    } catch {
+                        if (view===v) post({type:'renderCacheResult',id:m.id,storing,failed:true});
+                    }
+                    break;
+                }
+                case 'ready': viewReady=true;post({type:'promptHistory',items:promptHistory});sync();for(const text of inserts.splice(0)) insert(text);break;
+                case 'searchChat': await searchChat();break;
+                case 'history': await queue(()=>historyAction(m.id));break;
+                case 'fresh': await queue(async()=>{if(!(await allowInterrupt()))return; await stop();await saveChat();chatId=require('node:crypto').randomUUID();resumeText='';nativeSession=undefined;archivedCwd='';messages=[];assistantId=undefined;clearDiffs();sync();});break;
+                case 'language':
+                    await queue(async()=>{
+                        if (!['auto','en','it'].includes(m.value)) return;
+                        if (voice || state().pending || !['stopped','ready','error','terminal'].includes(state().phase)) {
+                            showNotice(t('Finish the current activity before changing language.'));
+                            return;
+                        }
+                        const settings = config();
+                        const target = settings.inspect('language')?.workspaceValue !== undefined
+                            ? vscode.ConfigurationTarget.Workspace : vscode.ConfigurationTarget.Global;
+                        await settings.update('language',m.value,target);
+                        if (view===v && !disposed) {
+                            renderView(v);
+                            updateState();
+                        }
+                    });
+                    break;
+                case 'voice': await toggleVoice();break;
+                case 'referenceSuggestions': await suggestReferences(m.query,m.request);break;
+                case 'openFile': await openReference(m.path,m.line);break;
+                case 'files': {
+                    const files=await vscode.window.showOpenDialog({canSelectMany:true,canSelectFiles:true,canSelectFolders:false,openLabel:t('Attach to chat')});
+                    if(files?.length) post({type:'files',paths:files.map(f=>f.fsPath)});
+                    break;
+                }
+                case 'openTuning': {
+                    const key=m.model;
+                    post({type:'tuning',model:key,fields:fieldsFor(key),values:readSaved(key,context.workspaceState.get('tuning.'+key,{}))});
+                    break;
+                }
+                case 'saveTuning': {
+                    const key=m.model, values=overrides(key,m.values);
+                    await context.workspaceState.update('tuning.'+key,values);
+                    post({type:'tuningSaved',model:key});
+                    break;
+                }
+                case 'sessionMode': await queue(()=>chooseMode(m.value)); updateState();break;
+                case 'selectModel':
+                    try { await actions.selectModel(m.model); }
+                    finally { post({type:'launchSettled'}); }
+                    break;
+                case 'followUp': await queue(()=>followUp(m.text,m.interrupt===true));break;
+                case 'send': if(typeof m.text==='string') await actions.prompt(m.text);break;
+                case 'native': await actions.native(m.model || model);break;
+                case 'status': report();break;
+                case 'revertChange': await queue(()=>revertChange(m.path));break;
+                case 'revertAll': await queue(()=>revertAll());break;
+                case 'keepChanges': await diffTask; clearDiffs(); break;
+                case 'copyMessage': if(Number.isSafeInteger(m.id)) await copyMessage(m.id);break;
+                case 'resend': await queue(()=>resendLast());break;
+                case 'implementPlan': await implementPlan();break;
+                case 'checkSetup': await setupCheck();break;
+                case 'configure': case 'walkthrough': await actions[m.type]();break;
+                case 'diff': await showChanges(m.path);break;
+                case 'logs': actions.logs();break;
+                case 'clear': await queue(()=>handleInput('/clear'));break;
+                case 'attach': {const ed=vscode.window.activeTextEditor;await attach(Boolean(ed && !ed.selection.isEmpty));break;}
+                case 'interrupt':
+                    if(capturing) cancelCapture=true;
+                    if(session.interrupt()) { if(turn) turn.cancelRequested=true; showNotice(t('Requesting turn interruption…')); }
+                    break;
+                case 'stop': case 'restart': await actions[m.type]();break;
+                }
+            }));
+            v.onDidDispose(()=>{if(view===v) {view=undefined;viewReady=false;void renderCache.reset().catch(()=>{});}});
+            renderView(v);
+        }
+    },{webviewOptions:{retainContextWhenHidden:true}});
+    const termClose=vscode.window.onDidCloseTerminal(t=>{if(t===terminal) {terminal=undefined;termState=undefined;updateState();}});
+    context.subscriptions.push(provider,docProvider,termClose,log,statusBar);
+    deactivateAgent=async()=>{
+        disposed=true;
+        if(voice) voice.kill();
+        stopMonitor?.();
+        if(terminal) terminal.dispose();
+        const shutdown=session.stop({quick:true});
+        try { saveChat(); } finally { await Promise.allSettled([shutdown,diffTask,renderCache.reset()]); saveChat(); }
+    };
+    updateState();
+    if (!isConfigured(config()) && !context.globalState.get('walkthroughShown')) {
+        void context.globalState.update('walkthroughShown',true);
+        void actions.walkthrough();
+    }
+}
+async function deactivate(){if(deactivateAgent) await deactivateAgent();}
+module.exports={activate,deactivate};

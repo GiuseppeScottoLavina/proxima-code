@@ -1,0 +1,430 @@
+'use strict';
+
+const {tuningArgs}=require('./tuning');
+const { spawn, execFile } = require('node:child_process');
+const { EventEmitter } = require('node:events');
+const os = require('node:os');
+const path = require('node:path');
+
+const PROFILES = Object.freeze({
+  qwen: { label: 'Qwen3.8 Flash Next', filename: 'agent-qwen', args: ['--fast-code'] },
+  deepseek: { label: 'DeepSeek V4 Flash', filename: 'agent-deepseek', args: [] },
+});
+
+function resolveLauncher(launcherDir, model) {
+  if (!Object.hasOwn(PROFILES, model)) throw new Error('Unknown model.');
+  if (!launcherDir) throw Error('Configure the launcher directory.');
+  let dir = launcherDir;
+  if (dir === '~') dir = os.homedir();
+  if (dir.startsWith('~/')) dir = path.join(os.homedir(), dir.slice(2));
+  if (!path.isAbsolute(dir)) throw new Error('The launcher directory requires an absolute path.');
+  return path.join(dir, PROFILES[model].filename);
+}
+
+const WAITING = '+DWARFSTAR_WAITING';
+const QUEUED = '+DWARFSTAR_QUEUED';
+
+const CANCEL_SUPPORTED = '+PROXIMA_CANCEL_SUPPORTED';
+const CANCEL_ACK = '+PROXIMA_CANCEL_ACK';
+const RESTORED = '+PROXIMA_RESTORED';
+const RESTORE_FAILED = '+PROXIMA_RESTORE_FAILED';
+const SAVE_FAILED = '+PROXIMA_SAVE_FAILED';
+const MODE_SUPPORTED = '+PROXIMA_MODE_SUPPORTED';
+const QUEUE_SUPPORTED = '+PROXIMA_QUEUE_SUPPORTED';
+const EVENTS_SUPPORTED = '+PROXIMA_EVENTS_SUPPORTED';
+const SUBMIT_SUPPORTED = '+PROXIMA_SUBMIT_SUPPORTED';
+const SAVING = '+PROXIMA_SAVING';
+const LEGACY_WEB_APPROVAL = '+PROXIMA_WEB_APPROVAL';
+const APPROVAL = '+PROXIMA_APPROVAL ';
+const APPROVAL_PAYLOAD = /^[a-z][a-z0-9.-]{0,47} (?:[a-f0-9]{2}){1,255}$/;
+const APPROVAL_PREFIX = /^[a-z][a-z0-9.-]{0,47}(?: [a-f0-9]{0,510}\r?)?$/;
+const INVALID_INPUT = /[\0\x03\x1d\x1e\x1f]/;
+const SAVED = '+PROXIMA_SAVED ';
+const PREFILL = '+PROXIMA_PREFILL ';
+const PREFILL_PAYLOAD = /^\d{1,9} \d{1,9} \d{1,9}$/;
+const markers = [WAITING, QUEUED, CANCEL_SUPPORTED, CANCEL_ACK, RESTORED, RESTORE_FAILED, SAVE_FAILED, SAVING, QUEUE_SUPPORTED, MODE_SUPPORTED, EVENTS_SUPPORTED, SUBMIT_SUPPORTED, LEGACY_WEB_APPROVAL];
+
+// Preserve diagnostic chunks, including unterminated progress lines. Only buffer
+// a possible control marker at the beginning of a stderr line.
+function readProtocol(stream, marker, diagnostic) {
+  let prefix = '';
+  let inDiagnostic = false;
+  stream.setEncoding('utf8');
+  stream.on('data', chunk => {
+    for (const part of chunk.match(/[^\n]*\n|[^\n]+$/g) || []) {
+      const line = prefix + part;
+      prefix = '';
+      if (!inDiagnostic && part.endsWith('\n')) {
+        const token = line.replace(/\r?\n$/, '');
+        if (markers.includes(token) ||
+            (token.startsWith(SAVED) && /^[a-f0-9]{40}$/.test(token.slice(SAVED.length))) ||
+            (token.startsWith(APPROVAL) && APPROVAL_PAYLOAD.test(token.slice(APPROVAL.length))) ||
+            (token.startsWith(PREFILL) && PREFILL_PAYLOAD.test(token.slice(PREFILL.length)))) {
+          marker(token);
+          continue;
+        }
+      }
+      if (!inDiagnostic && !part.endsWith('\n') &&
+          (markers.some(token => (token + '\r\n').startsWith(line)) ||
+            APPROVAL.startsWith(line) ||
+            (line.startsWith(APPROVAL) && APPROVAL_PREFIX.test(line.slice(APPROVAL.length))) ||
+            SAVED.startsWith(line) || (line.startsWith(SAVED) && /^[a-f0-9]{0,40}\r?$/.test(line.slice(SAVED.length))) ||
+            PREFILL.startsWith(line) || (line.startsWith(PREFILL) && /^[\d ]{0,29}\r?$/.test(line.slice(PREFILL.length))))) {
+        prefix = line;
+      } else {
+        diagnostic(line);
+        inDiagnostic = !part.endsWith('\n');
+      }
+    }
+  });
+  stream.on('end', () => { if (prefix) diagnostic(prefix); });
+}
+
+function delay(ms) {
+  let timer;
+  return {
+    promise: new Promise(resolve => { timer = setTimeout(resolve, ms); }),
+    cancel: () => clearTimeout(timer),
+  };
+}
+
+async function closesWithin(record, ms) {
+  const timeout = delay(ms);
+  try {
+    return await Promise.race([record.closed.then(() => true), timeout.promise.then(() => false)]);
+  } finally {
+    timeout.cancel();
+  }
+}
+
+// Native bash creates its own process group for every shell tool. Remember
+// groups reached through our child's process tree before terminating the host.
+// Only signal a surviving group while a previously identified PID belongs to it.
+function sessionGroups(record) {
+  if (process.platform === 'win32' || !record.child.pid) return Promise.resolve([]);
+  return new Promise(resolve => {
+    execFile('/bin/ps', ['-axo', 'pid=,ppid=,pgid='],
+      { timeout: 1000, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
+        if (error) return resolve([]);
+        const rows = stdout.trim().split('\n').map(row => row.trim().split(/\s+/).map(Number));
+        const children = new Map();
+        for (const [pid, ppid, group] of rows) {
+          const list = children.get(ppid) || [];
+          list.push([pid, group]);
+          children.set(ppid, list);
+        }
+        const rootPid = record.child.pid;
+        const tree = new Set();
+        if (!record.exited && rows.some(([pid,, group]) => pid === rootPid && group === pid)) {
+          const pending = [rootPid];
+          while (pending.length) {
+            const pid = pending.pop();
+            if (tree.has(pid)) continue;
+            tree.add(pid);
+            for (const [child] of children.get(pid) || []) pending.push(child);
+          }
+        }
+        const selected = new Set();
+        for (const [pid,, group] of rows) {
+          if (tree.has(pid) && tree.has(group)) record.groupMembers.set(pid, group);
+          if (group > 1 && record.groupMembers.get(pid) === group) selected.add(group);
+        }
+        resolve([...selected]);
+      });
+  }).catch(() => []);
+}
+
+async function signalSession(record, signal) {
+  const child = record.child;
+  if (process.platform === 'win32') {
+    if (!record.exited) child.kill(signal);
+    return;
+  }
+  const groups = await sessionGroups(record);
+  // A failed ps still lets us terminate our own detached process group safely.
+  if (!record.exited && child.pid && !groups.includes(child.pid)) groups.push(child.pid);
+  for (const group of groups) {
+    try { process.kill(-group, signal); }
+    // macOS reports EPERM, not ESRCH, for a group whose members are all zombies.
+    catch (err) { if (err.code !== 'ESRCH' && err.code !== 'EPERM') throw err; }
+  }
+}
+
+const MODES = Object.freeze(['read', 'plan', 'edit', 'full']);
+
+function realHome() {
+  try { return require('node:fs').realpathSync(os.homedir()); } catch { return os.homedir(); }
+}
+
+// In Seatbelt a later matching rule takes precedence: each allow re-opens a
+// subpath after the blanket deny, and the final protectedRoot deny wins.
+// read/plan: no writes outside scratch space. edit: the project too.
+// full: unrestricted, except an overlapping engine checkout.
+const TASKPOLICY = '/usr/sbin/taskpolicy';
+
+/**
+ * System text for the agent (ds4-agent -sys), so the model knows what the
+ * sandbox allows. Without it a blocked connection reads as a network outage.
+ * @param {string} mode
+ * @param {boolean} protectedRoot
+ */
+function sessionBrief(mode, protectedRoot) {
+  const intro = 'You are a helpful coding assistant running inside ds4-agent, driven by the Proxima panel in VS Code.';
+  const offline = ' The macOS sandbox blocks all outbound network access in this session: connections fail with errors such as "Operation not permitted" or "Could not resolve host", and web tools cannot work. This is the sandbox, not a network outage.';
+  if (mode === 'full' && !protectedRoot)
+    return intro + ' Session mode: Full access. The user approved network access and writes anywhere their account can.';
+  if (mode === 'full')
+    return intro + ' Session mode: Full access, but this folder is a DwarfStar checkout, which stays read-only.' + offline + ' Do not retry network steps; tell the user they need another project folder.';
+  if (mode === 'read' || mode === 'plan')
+    return intro + ' Session mode: ' + (mode === 'plan' ? 'Plan' : 'Read') + '. Only read, more, list and search work; other tools are refused and writes are blocked.' + offline + ' If a task needs more, say so and ask the user to switch Session mode.';
+  return intro + ' Session mode: Edit. You can write only inside the project and temporary folders.' + offline + ' Do not retry network steps or diagnose the network: say what needs the network or files outside the project and ask the user to switch Session mode to Full access.';
+}
+/** @param {string} executable @param {string[]} args @param {{protectedRoot?: string, mode?: string, cwd?: string, home?: string}} [options] */
+function launchCommand(executable, args, { protectedRoot, mode = 'full', cwd, home = realHome() } = {}) {
+  const quote = value => JSON.stringify(value);
+  let profile = '(version 1)(allow default)';
+  if (mode !== 'full') {
+    const writable = ['/dev', '/private/tmp', '/private/var/folders', path.join(home, '.ds4')];
+    if (mode === 'edit' && cwd) writable.unshift(cwd);
+    profile += '(deny file-write*)(allow file-write*' + writable.map(dir => ' (subpath ' + quote(dir) + ')').join('') + ')';
+  }
+  if (protectedRoot) profile += '(deny file-write* (subpath ' + quote(protectedRoot) + '))';
+  // taskpolicy execs in place (same PID) with the highest disk I/O tier, so
+  // SSD expert streaming is never throttled by a policy inherited from VS Code.
+  const prioritized = (program, rest) => require('node:fs').existsSync(TASKPOLICY) && require('node:fs').existsSync(program)
+    ? { executable: TASKPOLICY, args: ['-d', 'important', program, ...rest] }
+    : { executable: program, args: rest };
+  if (mode === 'full' && !protectedRoot) return prioritized(executable, args);
+  profile += '(deny network-outbound)';
+  return prioritized('/usr/bin/sandbox-exec', ['-p', profile, executable, ...args]);
+}
+
+class AgentSession extends EventEmitter {
+  constructor() {
+    super();
+    this.state = { phase: 'stopped', model: null, pid: null, cwd: null };
+    this.record = null;
+    this.lifecycle = Promise.resolve();
+  }
+
+  _serialize(operation) {
+    const result = this.lifecycle.then(operation);
+    this.lifecycle = result.catch(() => {});
+    return result;
+  }
+
+  _phase(phase, detail) {
+    const { model, cwd, mode } = this.state;
+    const pid = this.record?.child.pid || null;
+    this.state = { model, cwd, mode, pid, phase, canCancel:Boolean(this.record?.canCancel), canQueue:Boolean(this.record?.canQueue), canEvents:Boolean(this.record?.canEvents), queued:Boolean(this.record?.queued), ...(this.record?.usage ? {usage:this.record.usage} : {}), ...(detail ? { detail } : {}) };
+    this.emit('state', this.state);
+  }
+
+  _requestApproval(record, kind, message) {
+    if (record.approval || record.cancelRequested) return;
+    const controller = new AbortController();
+    const clear = () => {
+      clearTimeout(timer);
+      record.approval = undefined;
+      controller.abort();
+    };
+    const answer = allow => {
+      if (record.approval !== clear || this.record !== record || record.stopping ||
+          record.exited || record.cancelRequested) return;
+      clear();
+      if (record.child.stdin.writable) record.child.stdin.write(allow === true ? '\x1f' : '\x1e');
+    };
+    const timer = setTimeout(() => answer(false), 30000);
+    record.approval = clear;
+    if (!record.approvalsAllowed || !this.emit('approval', {kind, message, answer, signal: controller.signal})) answer(false);
+  }
+
+  /**
+   * @param {{model: string, launcherDir?: string, launcher?: string, baseArgs?: string[], env?: Record<string,string>,
+   *   cwd: string, protectedRoot?: string, tuning?: object, nativeSession?: string, snapshotFrequency?: string,
+   *   mode?: string, measureContext?: boolean}} options
+   */
+  start({ model, launcherDir, launcher, baseArgs, env, cwd, protectedRoot, tuning, nativeSession, snapshotFrequency, mode = 'edit', measureContext = false }) {
+    return this._serialize(async () => {
+      const executable = launcher || resolveLauncher(launcherDir, model);
+      if (!cwd || !path.isAbsolute(cwd)) throw new Error('Open a local folder to start ds4-agent.');
+      await this._stop();
+      this.state = { phase: 'loading', model, cwd, mode, pid: null };
+      if (!MODES.includes(mode)) throw new Error('Unknown session mode.');
+      const approvalsAllowed = mode === 'full' && !protectedRoot;
+      const nativeMode = mode === 'full' ? 'edit' : mode;
+      let child;
+      try {
+        const args = [...(baseArgs || PROFILES[model].args), ...tuningArgs(model,tuning), '--non-interactive'];
+        if (measureContext) args.push('--trace', '/dev/fd/3');
+        args.push('-sys', sessionBrief(mode, Boolean(protectedRoot)));
+        const cmd = launchCommand(executable, args, { protectedRoot, mode, cwd });
+        child = spawn(cmd.executable, cmd.args, {
+          cwd, stdio: measureContext ? ['pipe','pipe','pipe','pipe'] : ['pipe','pipe','pipe'], detached: process.platform !== 'win32',
+          env: { ...process.env, ...env, PROXIMA_MODE:nativeMode, PROXIMA_APPROVALS:approvalsAllowed ? '1' : '', PROXIMA_WEB_APPROVAL:approvalsAllowed ? '1' : '', PROXIMA_SESSIONS:'1', PROXIMA_SNAPSHOT_CADENCE:String(({everyTurn:1,everyThreeTurns:3,onStop:0,off:-1})[snapshotFrequency] ?? 1), PROXIMA_RESTORE_SHA:nativeSession || '', TERM: 'dumb', NO_COLOR: '1' },
+        });
+      } catch (err) {
+        this._phase('error', err.message);
+        throw err;
+      }
+      let resolveClosed;
+      const record = {
+        child, approvalsAllowed, stopping: false, exited: false, failure: '', stderrTail: '', groupMembers: new Map(),
+        closed: new Promise(resolve => { resolveClosed = resolve; }),
+      };
+      this.record = record;
+      if (measureContext) record.beginTurn=require('./context-usage').observeContext(child.stdio[3], usage => {
+        if (this.record === record && !record.stopping) {
+          record.usage = usage;
+          this.state = {...this.state, usage};
+          this.emit('usage', usage);
+        }
+      });
+      this._phase('loading');
+      const spawned = new Promise((resolve, reject) => {
+        child.once('spawn', resolve);
+        child.once('error', err => {
+          record.failure = err.message;
+          if (this.record === record && !record.stopping) this._phase('error', err.message);
+          reject(err);
+        });
+      });
+      child.stdout.setEncoding('utf8');
+      child.stdout.on('data', text => this.emit('output', { stream: 'stdout', text }));
+      readProtocol(child.stderr, token => {
+        if (this.record !== record || record.failure) return;
+        if (token.startsWith(SAVED)) { this.emit('nativeSaved',token.slice(SAVED.length)); return; }
+        if (token === SAVING) { this.emit('nativeSaving'); return; }
+        if (token.startsWith(PREFILL)) {
+          const [done, total, rate] = token.slice(PREFILL.length).split(' ').map(Number);
+          if (!record.stopping) this.emit('prefill', { done, total, rate });
+          return;
+        }
+        if (record.stopping) return;
+        if (token === LEGACY_WEB_APPROVAL) {
+          this._requestApproval(record, 'browser.start');
+          return;
+        }
+        if (token.startsWith(APPROVAL)) {
+          const [kind, encoded] = token.slice(APPROVAL.length).split(' ');
+          const message = Buffer.from(encoded, 'hex').toString('utf8');
+          this._requestApproval(record, kind, message);
+          return;
+        }
+        if (token === MODE_SUPPORTED) { record.supportsModes = true; return; }
+        if (token === QUEUE_SUPPORTED) { record.canQueue = true; return; }
+        if (token === EVENTS_SUPPORTED) { record.canEvents = true; return; }
+        if (token === SUBMIT_SUPPORTED) { record.canSubmit = true; return; }
+        if (token === RESTORED) { this.emit('nativeRestore',true); return; }
+        if (token === RESTORE_FAILED) { this.emit('nativeRestore',false); return; }
+        if (token === SAVE_FAILED) { this.emit('nativeSaveFailed'); return; }
+        if (token === CANCEL_SUPPORTED) { record.canCancel = true; return; }
+        if (token === CANCEL_ACK) { record.awaitingCancelAck = false; record.awaitingQueue = false; return; }
+        if (record.awaitingCancelAck) return;
+        if (token===QUEUED) record.awaitingQueue = false;
+        if (token===WAITING) {
+          if (['read','plan'].includes(mode) && !record.supportsModes) {
+            record.failure = 'Read and Plan modes require the updated panel-enabled ds4-agent.';
+            this._phase('error',record.failure);
+            child.stdin.end();
+            return;
+          }
+          if (record.awaitingQueue) return;
+          record.approval?.();
+          record.cancelRequested = false;
+          record.queued = false;
+        }
+        this._phase(token === WAITING ? 'ready' : 'busy');
+      }, text => {
+        record.stderrTail = (record.stderrTail + text).slice(-1500);
+        this.emit('output', { stream: 'stderr', text });
+      });
+      child.stdin.on('error', err => {
+        if (record.stopping || record.exited || this.record !== record) return;
+        record.failure = err.message;
+        record.approval?.();
+        this._phase('error', err.message);
+      });
+      child.once('exit', () => { record.exited = true; record.approval?.(); });
+      child.once('close', (code, signal) => {
+        record.exited = true;
+        record.approval?.();
+        if (this.record === record) {
+          this.record = null;
+          if (record.stopping || (code === 0 && !record.failure)) {
+            this._phase('stopped');
+          } else {
+            const reason = record.failure || (signal ? 'Signal ' + signal : 'Exit code ' + code);
+            const lastLine = record.stderrTail.trim().split(/[\r\n]/).pop();
+            this._phase('error', lastLine ? reason + ' · ' + lastLine : reason);
+          }
+        }
+        resolveClosed();
+      });
+      await spawned;
+    });
+  }
+
+  send(text) {
+    if (this.state.phase !== 'ready' || !this.record) throw new Error('Wait for ds4-agent to be ready.');
+    if (typeof text !== 'string' || !text.trim() || INVALID_INPUT.test(text)) throw new Error('Invalid message.');
+    const input = this.record.child.stdin;
+    if (!input.writable || input.destroyed) throw new Error('The session is closing.');
+    this.record.beginTurn?.();
+    this._phase('busy');
+    input.write(text + '\n' + (this.record.canSubmit ? '\x1d' : ''), 'utf8');
+  }
+
+  enqueue(text) {
+    const record = this.record;
+    if (this.state.phase!=='busy' || !record?.canQueue || record.queued || record.cancelRequested)
+      throw Error('The agent cannot accept another queued prompt.');
+    if (typeof text !== 'string' || !text.trim() || INVALID_INPUT.test(text)) throw Error('Invalid message.');
+    record.queued = true;
+    record.awaitingQueue = true;
+    record.child.stdin.write(text + '\n' + (record.canSubmit ? '\x1d' : ''), 'utf8');
+    this._phase('busy');
+  }
+
+  interrupt() {
+    const record = this.record;
+    if (!record || this.state.phase !== 'busy' || record.cancelRequested) return false;
+    if (!record.canCancel) throw Error('The selected launcher does not support turn interruption.');
+    record.cancelRequested = true;
+    record.awaitingCancelAck = true;
+    record.approval?.();
+    record.child.stdin.write('\x03');
+    return true;
+  }
+
+  // quick: VS Code allows deactivate() only a few seconds. Skip the long
+  // graceful wait for a queue-capable agent and finish within that window.
+  stop({ quick = false } = {}) {
+    return this._serialize(() => this._stop(quick));
+  }
+
+  async _stop(quick = false) {
+    const record = this.record;
+    if (!record) {
+      if (this.state.phase !== 'stopped') this._phase('stopped');
+      return;
+    }
+    const wasReady = this.state.phase === 'ready';
+    record.stopping = true;
+    record.approval?.();
+    this._phase('stopping');
+    await sessionGroups(record); // Capture tool groups before EOF can orphan them.
+    record.child.stdin.end();
+    // At the prompt, EOF releases native sessions, tools and caches normally.
+    const closed = wasReady && await closesWithin(record, record.canQueue ? (quick ? 2500 : 8000) : 450);
+    if (!closed || record.groupMembers.size > 1) {
+      await signalSession(record, 'SIGTERM');
+      await closesWithin(record, 500);
+    }
+    // Tools in their own groups may survive their parent closing its stdio.
+    if (record.groupMembers.size || !record.exited) await signalSession(record, 'SIGKILL');
+    if (!await closesWithin(record, quick ? 1000 : 3000)) throw new Error('ds4-agent did not finish shutting down.');
+  }
+}
+
+module.exports = { launchCommand, AgentSession, MODES, PROFILES, resolveLauncher, sessionBrief, readProtocol };

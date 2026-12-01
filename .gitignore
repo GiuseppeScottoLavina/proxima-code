@@ -1,0 +1,14 @@
+.DS_Store
+node_modules/
+dist/
+native/
+voice/dictate
+*.gguf
+*.vsix
+__pycache__/
+.env
+.env.*
+
+# Local editor workspace
+/media/ds4.code-workspace
+.vscode-test/

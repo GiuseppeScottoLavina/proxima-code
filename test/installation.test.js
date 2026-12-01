@@ -1,0 +1,38 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const path = require('node:path');
+const os = require('node:os');
+const {directProfile} = require('../src/installation');
+const {AgentSession} = require('../src/runtime');
+
+test('a configured binary receives the selected GGUF and shader paths in the project cwd', async t => {
+    const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'proxima config ')));
+    const runtime = path.join(dir,'engine');
+    const shader = path.join(runtime,'metal','example.metal');
+    const weights = path.join(dir,'local weights.gguf');
+    const agentPath = path.join(dir,'agent');
+    const session = new AgentSession();
+    t.after(async()=>{ await session.stop(); await fs.rm(dir,{recursive:true,force:true}); });
+    await fs.mkdir(path.dirname(shader),{recursive:true});
+    await fs.writeFile(shader,''); await fs.writeFile(weights,'');
+    await fs.writeFile(agentPath,'#!/bin/sh\nprintf "%s\\n" "$PWD" "$DS4_METAL_EXAMPLE_SOURCE" "$@"\nprintf "+DWARFSTAR_WAITING\\n" >&2\ncat >/dev/null\n',{mode:0o700});
+    const settings = {agentPath,engineDirectory:runtime,modelsDirectory:dir,qwenModel:path.basename(weights),deepseekModel:weights};
+    const config = {get:key=>settings[key]};
+    const deep = await directProfile(config,'deepseek');
+    assert.ok(deep.baseArgs.includes('--ssd-streaming'));
+    assert.ok(deep.baseArgs.includes('24GB'));
+    const profile = await directProfile(config,'qwen');
+    let output = '';
+    session.on('output',e=>{if(e.stream==='stdout') output+=e.text;});
+    const ready = new Promise(resolve=>session.on('state',s=>{if(s.phase==='ready') resolve();}));
+    await session.start({...profile,model:'qwen',cwd:dir});
+    await ready;
+    await session.stop();
+    const args=output.trim().split('\n');
+    assert.deepEqual(args.slice(0,14),[dir,shader,'--metal','--model',weights,'--ctx','8192','--prefill-chunk','1024','--temp','0','--mtp','--non-interactive','-sys']);
+    assert.match(args[14],/Session mode: Edit/);
+    settings.qwenModel='missing.gguf';
+    await assert.rejects(directProfile(config,'qwen'),/qwenModel/);
+});

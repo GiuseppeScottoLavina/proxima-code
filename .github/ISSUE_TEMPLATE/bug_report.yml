@@ -1,0 +1,49 @@
+name: Bug report
+description: Something in Proxima does not work as described.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Leave model weights, private code and full prompts out of the report. For security issues use **Report a vulnerability** in the Security tab instead.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected and what happened instead.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Proxima version
+      placeholder: "1.0.0"
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Mac and macOS
+      placeholder: "M3 Max, 128 GB, macOS 26.1"
+    validations:
+      required: true
+  - type: input
+    id: engine
+    attributes:
+      label: DwarfStar revision and agent
+      description: Output of `git rev-parse HEAD` in the ds4 checkout, and whether you use the stock ds4-agent or proxima-agent.
+  - type: dropdown
+    id: profile
+    attributes:
+      label: Profile
+      options: [Qwen3.8 Flash Next, DeepSeek V4 Flash]
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Session mode
+      options: [Read, Plan, Edit, Full access]
+  - type: textarea
+    id: logs
+    attributes:
+      label: Diagnostics
+      description: Relevant lines from **Proxima → Session options → Diagnostics**.
+      render: text

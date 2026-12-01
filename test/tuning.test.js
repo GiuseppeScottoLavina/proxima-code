@@ -1,0 +1,34 @@
+const test=require('node:test'),assert=require('node:assert/strict');
+const {fieldsFor,overrides,tuningArgs}=require('../src/tuning');
+test('the original launchers own all defaults',()=>{
+ for(const key of ['qwen','deepseek']){
+  const defaults=Object.fromEntries(fieldsFor(key).map(f=>[f.key,f.initial]));
+  assert.deepEqual(tuningArgs(key,defaults),[]);
+ }
+});
+test('profile overrides produce only supported native flags',()=>{
+ assert.deepEqual(tuningArgs('qwen',{context:12288}),['--ctx','12288']);
+ assert.deepEqual(tuningArgs('deepseek',{context:24576,cache:20,prefill:1024,power:75}),['--ctx','24576','--ssd-streaming-cache-experts','20GB','--prefill-chunk','1024','--power','75']);
+ assert.throws(()=>overrides('qwen',{cache:20}));assert.throws(()=>overrides('qwen',{context:'123'}));
+});
+test('legacy Qwen power override preserves the selected context and prefill',()=>{
+ const saved={context:12288,power:90,prefill:512};
+ assert.deepEqual(tuningArgs('qwen',saved),['--ctx','12288','--prefill-chunk','512']);
+ assert.deepEqual(fieldsFor('qwen').find(f=>f.key==='power').choices,[100]);
+ assert.throws(()=>overrides('qwen',saved));
+});
+
+test('SSD streaming is opt-in for Qwen and already enabled by the DeepSeek launcher',()=>{
+ assert.deepEqual(tuningArgs('qwen',{context:65536,streaming:1}),['--ctx','65536','--ssd-streaming']);
+ assert.deepEqual(tuningArgs('deepseek',{context:131072,streaming:1}),['--ctx','131072']);
+ assert.throws(()=>overrides('deepseek',{streaming:0}));
+});
+
+test('explicit SSD budgets use GiB flags and preserve existing DeepSeek overrides',()=>{
+ for(const gib of [12,16,20,24,28,32]){
+  assert.deepEqual(tuningArgs('qwen',{streaming:gib}),['--ssd-streaming','--ssd-streaming-cache-experts',gib+'GB']);
+  assert.deepEqual(tuningArgs('deepseek',{streaming:1,cache:gib}),gib===24?[]:['--ssd-streaming-cache-experts',gib+'GB']);
+ }
+ assert.deepEqual(tuningArgs('qwen',{streaming:0}),[]);
+ assert.throws(()=>overrides('qwen',{streaming:7}));
+});

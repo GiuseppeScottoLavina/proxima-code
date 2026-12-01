@@ -1,0 +1,418 @@
+--- a/ds4_agent.c
++++ b/ds4_agent.c
+@@ -2527,6 +2527,100 @@
+     else agent_publish(r->worker, s, n);
+ }
+ 
++static void agent_panel_event(agent_worker *w, const char *event) {
++    static int enabled = -1;
++    if (enabled < 0) enabled = getenv("PROXIMA_SESSIONS") != NULL;
++    if (!enabled || !w) return;
++    char marker[96];
++    int size = snprintf(marker, sizeof(marker), "\x1b]7770;%s\x07", event);
++    if (size > 0 && (size_t)size < sizeof(marker)) agent_publish(w, marker, (size_t)size);
++}
++
++/* Reasoning opens on its first visible character, so a round that goes
++ * straight to an answer or a tool call leaves no empty reasoning block. */
++static agent_worker *panel_think_worker;
++static void agent_panel_think_open(agent_worker *w) { panel_think_worker = w; }
++static void agent_panel_think_close(agent_worker *w) {
++    if (panel_think_worker) { panel_think_worker = NULL; return; }
++    agent_panel_event(w, "/think");
++}
++static void agent_panel_think_char(char c) {
++    if (!panel_think_worker || isspace((unsigned char)c)) return;
++    agent_worker *w = panel_think_worker;
++    panel_think_worker = NULL;
++    agent_panel_event(w, "think");
++}
++
++/* "done N" plus a measure of the result the model received: its size, an
++ * error flag, the lines a read returned, the entries a list found or the
++ * matches a search found. */
++static void agent_panel_result(char *event, size_t size, int index, const char *name, const char *res) {
++    const char *text = res ? res : "";
++    int used = snprintf(event, size, "done %d b=%zu", index, strlen(text));
++    if (used < 0 || (size_t)used >= size) return;
++    char *end = event + used;
++    size_t left = size - (size_t)used;
++    if (!strncmp(text, "Tool error", 10)) {
++        /* The reason, so the panel can say why: the text after "failed: ",
++         * else after "Tool error:", first line, at most 48 bytes. */
++        const char *why = strstr(text, "failed: ");
++        why = why ? why + 8 : text + 10;
++        while (*why == ':' || *why == ' ') why++;
++        size_t len = strcspn(why, "\n");
++        if (len > 48) {
++            len = 48;
++            while (len > 0 && ((unsigned char)why[len] & 0xC0) == 0x80) len--;
++        }
++        char reason[49];
++        for (size_t k = 0; k < len; k++) {
++            unsigned char byte = (unsigned char)why[k];
++            reason[k] = byte < 0x20 || byte == 0x7f ? '?' : (char)byte;
++        }
++        reason[len] = 0;
++        if (len) snprintf(end, left, " err why=%s", reason);
++        else snprintf(end, left, " err");
++        return;
++    }
++    if (!name) return;
++    if (!strcmp(name, "read") || !strcmp(name, "more")) {
++        const char *newline = strchr(text, '\n');
++        const char *mark = strstr(text, ": lines ");
++        int first = 0, last = 0;
++        if (mark && (!newline || mark < newline) && sscanf(mark + 8, "%d-%d", &first, &last) == 2) {
++            const char *partial = strstr(mark, "(partial read)");
++            int wrote = snprintf(end, left, " read=%d-%d%s", first, last, partial && (!newline || partial < newline) ? " part" : "");
++            /* A continued read names no file in its call: add the file's name, taken
++             * from the result header, without control bytes or a split character. */
++            if (!strcmp(name, "more") && wrote > 0 && (size_t)wrote < left) {
++                const char *base = text;
++                for (const char *p = text; p < mark; p++) if (*p == '/') base = p + 1;
++                size_t len = (size_t)(mark - base);
++                if (len > 32) {
++                    len = 32;
++                    while (len > 0 && ((unsigned char)base[len] & 0xC0) == 0x80) len--;
++                }
++                char file[33];
++                for (size_t k = 0; k < len; k++) {
++                    unsigned char byte = (unsigned char)base[k];
++                    file[k] = byte < 0x20 || byte == 0x7f ? '?' : (char)byte;
++                }
++                file[len] = 0;
++                if (len) snprintf(end + wrote, left - (size_t)wrote, " file=%s", file);
++            }
++        }
++    } else if (!strcmp(name, "list")) {
++        int entries = -1;
++        for (const char *p = text; *p; p++) if (*p == '\n') entries++;
++        bool more = strstr(text, "... more entries omitted ...") != NULL;
++        if (more) entries--;
++        if (entries >= 0) snprintf(end, left, " entries=%d%s", entries, more ? " more" : "");
++    } else if (!strcmp(name, "search")) {
++        int matches = 0;
++        if (sscanf(text, "%d match", &matches) == 1 || !strncmp(text, "No matches", 10))
++            snprintf(end, left, " matches=%d", matches);
++    }
++}
++
+ static void renderer_set_grey(agent_token_renderer *r) {
+     if (r->use_color) renderer_write(r, "\x1b[38;5;245m", 11);
+ }
+@@ -3559,6 +3653,7 @@
+ }
+ 
+ static void renderer_write_char(agent_token_renderer *r, char c) {
++    if (r->in_think) agent_panel_think_char(c);
+     if (!r->format_markdown || r->in_think) {
+         renderer_markdown_emit_pending_literals(r);
+         renderer_hint_end(r);
+@@ -4237,6 +4332,7 @@
+     sr->dsml_active = true;
+     sr->dsml_ignored = ignored;
+     if (ignored) sr->dsml_in_think = true;
++    if (ignored) agent_panel_event(sr->renderer->worker, "think-tool");
+     sr->dsml_start_len = 0;
+     sr->post_think_gap = false;
+     agent_trace(sr->renderer->worker, "%s tool start detected%s",
+@@ -4460,6 +4556,7 @@
+             sr->post_think_gap = false;
+             sr->in_think = true;
+             sr->renderer->in_think = true;
++            agent_panel_think_open(sr->renderer->worker);
+             i += strlen(think_open);
+             continue;
+         }
+@@ -4468,6 +4565,7 @@
+             renderer_hint_end(sr->renderer);
+             sr->in_think = false;
+             sr->renderer->in_think = false;
++            agent_panel_think_close(sr->renderer->worker);
+             renderer_reset_color(sr->renderer);
+             if (!sr->renderer->last_output_newline)
+                 renderer_write(sr->renderer, "\n", 1);
+@@ -4540,6 +4638,8 @@
+  * ============================================================================
+  */
+ 
++static void agent_noninteractive_marker(const char *msg);
++
+ static void worker_progress_cb(void *ud, const char *event, int current, int total) {
+     agent_worker *w = ud;
+     if (!w || !event) return;
+@@ -4572,8 +4672,18 @@
+     double elapsed = now_sec() - w->progress_started_at;
+     w->status.prefill_tps =
+         done > 0 && elapsed > 0.0 ? (double)done / elapsed : 0.0;
++    double panel_tps = w->status.prefill_tps;
+     agent_wake_locked(w);
+     pthread_mutex_unlock(&w->mu);
++    static double panel_progress_at;
++    double panel_now = now_sec();
++    if (getenv("PROXIMA_SESSIONS") && progress_total > 0 &&
++        (done == progress_total || panel_now - panel_progress_at >= 0.25)) {
++        panel_progress_at = panel_now;
++        char marker[80];
++        snprintf(marker, sizeof(marker), "+PROXIMA_PREFILL %d %d %.0f", done, progress_total, panel_tps);
++        agent_noninteractive_marker(marker);
++    }
+ }
+ 
+ static bool worker_should_interrupt(agent_worker *w) {
+@@ -5171,7 +5281,9 @@
+ static int agent_web_confirm(void *privdata, const char *message,
+                              char *err, size_t err_len) {
+     agent_worker *w = privdata;
+-    if (!w || w->cfg->non_interactive) {
++    if (!w || (w->cfg->non_interactive &&
++        (w->cfg->gen.prompt || !getenv("PROXIMA_WEB_APPROVAL") ||
++         strcmp(getenv("PROXIMA_WEB_APPROVAL"), "1") != 0))) {
+         snprintf(err, err_len,
+                  "visible Chrome browser startup requires interactive approval");
+         return 0;
+@@ -9455,6 +9567,12 @@
+     agent_buf result = {0};
+     if (!call->name) return xstrdup("Tool error: missing tool name\n");
+ 
++    const char *panel_mode = getenv("PROXIMA_MODE");
++    if (panel_mode && (strcmp(panel_mode, "read") == 0 || strcmp(panel_mode, "plan") == 0) &&
++        strcmp(call->name, "read") && strcmp(call->name, "more") &&
++        strcmp(call->name, "list") && strcmp(call->name, "search"))
++        return xstrdup("Tool unavailable in this panel mode. Only read-only local inspection is allowed.\n");
++
+     if (!strcmp(call->name, "read")) return agent_tool_read(w, call);
+     if (!strcmp(call->name, "more")) return agent_tool_more(w, call);
+     if (!strcmp(call->name, "write")) return agent_tool_write(w, call);
+@@ -9525,7 +9643,13 @@
+             agent_tool_view_image(w, &calls->v[i], &obs);
+             continue;
+         }
++        char panel_event[96];
++        snprintf(panel_event, sizeof(panel_event), "run %d %s", i + 1,
++                 calls->v[i].name ? calls->v[i].name : "tool");
++        agent_panel_event(w, panel_event);
+         char *res = agent_execute_tool_call(w, &calls->v[i]);
++        agent_panel_result(panel_event, sizeof(panel_event), i + 1, calls->v[i].name, res);
++        agent_panel_event(w, panel_event);
+         agent_tool_observation_puts(&obs, res);
+         if (res[0] && res[strlen(res) - 1] != '\n')
+             agent_tool_observation_puts(&obs, "\n");
+@@ -10292,7 +10416,6 @@
+     agent_config *cfg = w->cfg;
+     ds4_think_mode think_mode = effective_think_mode(cfg);
+     pthread_mutex_lock(&w->mu);
+-    w->interrupt = false;
+     w->status.error[0] = '\0';
+     agent_wake_locked(w);
+     pthread_mutex_unlock(&w->mu);
+@@ -10459,6 +10582,7 @@
+             .syntax = tool_syntax,
+             .in_think = in_think,
+         };
++        if (in_think) agent_panel_think_open(w);
+         agent_edit_upto_forcer upto_forcer = {0};
+         bool got_tool = false;
+         bool malformed_tool = false;
+@@ -11250,6 +11374,7 @@
+     bool ok = w->initialized && w->status.state == AGENT_WORKER_IDLE &&
+               !w->cmd_text && !w->think_requested;
+     if (ok) {
++        w->interrupt = false;
+         w->cmd_text = xstrdup(text);
+         /* A submitted turn is no longer idle, even if the worker thread has
+          * not yet reached its real prefill accounting.  Non-interactive mode
+@@ -12858,6 +12983,22 @@
+     write_all(STDERR_FILENO, "\n", 1);
+ }
+ 
++static void agent_panel_approval_marker(const char *kind, const char *message) {
++    static const char hex[] = "0123456789abcdef";
++    char encoded[2 * 255 + 1];
++    size_t len = strnlen(message, 255);
++    for (size_t i = 0; i < len; i++) {
++        unsigned char byte = (unsigned char)message[i];
++        encoded[2 * i] = hex[byte >> 4];
++        encoded[2 * i + 1] = hex[byte & 15];
++    }
++    encoded[2 * len] = 0;
++    char marker[sizeof(encoded) + 80];
++    int size = snprintf(marker, sizeof(marker), "+PROXIMA_APPROVAL %s %s\n", kind, encoded);
++    if (size > 0 && (size_t)size < sizeof(marker))
++        write_all(STDERR_FILENO, marker, (size_t)size);
++}
++
+ static int agent_read_stdin_available(agent_input_buf *in, bool *eof) {
+     char buf[4096];
+     for (;;) {
+@@ -12882,11 +13023,40 @@
+  * stdin protocol: announce readiness on stderr, collect bytes until stdin has
+  * been quiet for 200 ms, submit that buffer as one prompt, and keep reading so
+  * later input can be queued while the model is still working. */
++static void agent_panel_save(agent_worker *worker) {
++    char sha[41], err[512] = {0}, marker[80];
++    const double started = now_sec();
++    if (agent_worker_save_session_now(worker, sha, NULL, err, sizeof(err))) {
++        fprintf(stderr, "ds4-agent: native snapshot saved in %.0f ms\n", (now_sec() - started) * 1000.0);
++        snprintf(marker, sizeof(marker), "+PROXIMA_SAVED %s", sha);
++        agent_noninteractive_marker(marker);
++    } else {
++        fprintf(stderr, "ds4-agent: session save failed: %s\n", err);
++        agent_noninteractive_marker("+PROXIMA_SAVE_FAILED");
++    }
++}
++
+ static int run_agent_non_interactive(ds4_engine *engine, agent_config *cfg) {
+     agent_worker worker;
+     if (agent_worker_init(&worker, engine, cfg) != 0) return 1;
+ 
++    agent_noninteractive_marker("+PROXIMA_CANCEL_SUPPORTED");
+     const bool one_shot = cfg->gen.prompt != NULL;
++    const bool panel_sessions = !one_shot && getenv("PROXIMA_SESSIONS") != NULL;
++    const char *panel_cadence_value = getenv("PROXIMA_SNAPSHOT_CADENCE");
++    const int panel_cadence = panel_cadence_value ? atoi(panel_cadence_value) : 1;
++    unsigned int panel_turns_since_save = 0;
++    bool panel_restore_pending = panel_sessions;
++    bool approval_pending = false;
++    bool panel_submit_now = false;
++    const char *approval_protocol = getenv("PROXIMA_APPROVALS");
++    const bool structured_approvals = approval_protocol && !strcmp(approval_protocol, "1");
++    if (panel_sessions) {
++        agent_noninteractive_marker("+PROXIMA_QUEUE_SUPPORTED");
++        agent_noninteractive_marker("+PROXIMA_MODE_SUPPORTED");
++        agent_noninteractive_marker("+PROXIMA_EVENTS_SUPPORTED");
++        agent_noninteractive_marker("+PROXIMA_SUBMIT_SUPPORTED");
++    }
+     bool one_shot_submitted = false;
+     bool stdin_eof = false;
+     bool waiting_announced = false;
+@@ -12910,6 +13080,20 @@
+         bool initialized = worker_is_initialized(&worker, NULL);
+         bool idle = worker_is_idle(&worker);
+ 
++        if (panel_restore_pending && initialized && idle) {
++            panel_restore_pending = false;
++            const char *sha = getenv("PROXIMA_RESTORE_SHA");
++            if (sha && sha[0]) {
++                char err[512] = {0};
++                if (agent_worker_switch_session(&worker, sha, 0, err, sizeof(err))) {
++                    agent_noninteractive_marker("+PROXIMA_RESTORED");
++                } else {
++                    fprintf(stderr, "ds4-agent: session restore failed: %s\n", err);
++                    agent_noninteractive_marker("+PROXIMA_RESTORE_FAILED");
++                }
++            }
++        }
++
+         if (one_shot && !one_shot_submitted && initialized) {
+             if (worker_submit(&worker, cfg->gen.prompt))
+                 one_shot_submitted = true;
+@@ -12931,6 +13115,17 @@
+             input.len == 0 && !stdin_eof && !waiting_announced)
+         {
+             agent_noninteractive_marker("+DWARFSTAR_WAITING");
++            /* Announce readiness first: the snapshot is written while the user
++             * types, and a prompt sent meanwhile waits in the pipe. */
++            agent_status status = {0};
++            worker_get_status(&worker, &status);
++            if (panel_sessions && panel_cadence > 0 && status.state == AGENT_WORKER_IDLE &&
++                agent_worker_needs_save(&worker) && ++panel_turns_since_save >= (unsigned)panel_cadence)
++            {
++                panel_turns_since_save = 0;
++                agent_noninteractive_marker("+PROXIMA_SAVING");
++                agent_panel_save(&worker);
++            }
+             waiting_announced = true;
+         }
+ 
+@@ -12964,10 +13159,41 @@
+                 rc = 1;
+                 break;
+             }
++
++            if (input.len > old_len && memchr(input.ptr + old_len, 3, input.len - old_len)) {
++                agent_input_buf_free(&input);
++                agent_prompt_queue_free(&queue);
++                if (!worker_is_idle(&worker)) worker_interrupt(&worker);
++                if (approval_pending) {
++                    worker_answer_web_approval(&worker, false, "interrupted");
++                    approval_pending = false;
++                }
++                agent_noninteractive_marker("+PROXIMA_CANCEL_ACK");
++                waiting_announced = false;
++            } else {
++                size_t write_pos = old_len;
++                for (size_t i = old_len; i < input.len; i++) {
++                    unsigned char byte = (unsigned char)input.ptr[i];
++                    if (byte == 0x1e || byte == 0x1f) {
++                        if (approval_pending) {
++                            worker_answer_web_approval(&worker, byte == 0x1f, NULL);
++                            approval_pending = false;
++                        }
++                    } else if (byte == 0x1d && panel_sessions) {
++                        panel_submit_now = true;
++                    } else {
++                        input.ptr[write_pos++] = input.ptr[i];
++                    }
++                }
++                input.len = write_pos;
++                if (input.ptr) input.ptr[input.len] = 0;
++            }
+             if (input.len != old_len) {
+                 quiet_deadline = now_sec() + 0.200;
+                 waiting_announced = false;
+             }
++            if (panel_submit_now && input.len > 0) quiet_deadline = now_sec();
++            panel_submit_now = false;
+         }
+ 
+         char *out = NULL;
+@@ -12980,6 +13206,23 @@
+         }
+         free(out);
+ 
++        char web_message[256];
++        if (worker_take_web_approval_request(&worker, web_message, sizeof(web_message))) {
++            if (worker_should_interrupt(&worker)) {
++                worker_answer_web_approval(&worker, false, "interrupted");
++            } else {
++                approval_pending = true;
++                if (!stdin_eof) {
++                    if (structured_approvals) agent_panel_approval_marker("browser.start", web_message);
++                    else agent_noninteractive_marker("+PROXIMA_WEB_APPROVAL");
++                }
++            }
++        }
++        if (stdin_eof && approval_pending) {
++            worker_answer_web_approval(&worker, false, "editor input closed");
++            approval_pending = false;
++        }
++
+         if (worker_take_queued_user_drain_request(&worker)) {
+             char *queued = agent_prompt_queue_take_all(&queue);
+             worker_answer_queued_user_drain(&worker, queued);
+@@ -12997,7 +13240,9 @@
+         {
+             char *prompt = agent_input_buf_take(&input);
+             if (worker_is_idle(&worker) && queue.len == 0) {
+-                if (!worker_submit(&worker, prompt)) {
++                if (worker_submit(&worker, prompt)) {
++                    if (panel_sessions) agent_noninteractive_marker("+DWARFSTAR_QUEUED");
++                } else {
+                     agent_prompt_queue_push(&queue, prompt);
+                     agent_noninteractive_marker("+DWARFSTAR_QUEUED");
+                 }
+@@ -13011,8 +13256,11 @@
+ 
+         if (one_shot && one_shot_submitted && worker_is_idle(&worker)) break;
+         if (!one_shot && stdin_eof && input.len == 0 &&
+-            queue.len == 0 && worker_is_idle(&worker))
++            queue.len == 0 && worker_is_idle(&worker)) {
++            if (panel_sessions && panel_cadence >= 0 && agent_worker_needs_save(&worker))
++                agent_panel_save(&worker);
+             break;
++        }
+     }
+ 
+     /* Drain anything published between the final status transition and the

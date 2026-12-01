@@ -1,0 +1,317 @@
+'use strict';
+
+const { test } = require('node:test');
+const assert = require('node:assert/strict');
+const { mkdtemp, mkdir, writeFile, rm, realpath } = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const { AgentSession, resolveLauncher } = require('../src/runtime');
+
+function stateWhen(session, predicate) {
+  if (predicate(session.state)) return Promise.resolve(session.state);
+  return new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => {
+      session.off('state', onState);
+      reject(new Error('Unexpected state: ' + JSON.stringify(session.state)));
+    }, 5000);
+    function onState(state) {
+      if (!predicate(state)) return;
+      clearTimeout(timeout);
+      session.off('state', onState);
+      resolve(state);
+    }
+    session.on('state', onState);
+  });
+}
+
+const fixture = String.raw`#!/usr/bin/env node
+'use strict';
+const args = process.argv.slice(2);
+const { stdout, stderr } = process;
+const WAITING = '+DWARFSTAR_WAITING';
+stderr.write('cwd=' + process.cwd() + '\nargs=' + JSON.stringify(args) + '\n');
+stderr.write('info: ' + WAITING + '\n');
+stderr.write('+PROXIMA_CANCEL_SUPPORTED\n+PROXIMA_QUEUE_SUPPORTED\n+PROXIMA_SUBMIT_SUPPORTED\n');
+if (process.env.PROXIMA_RESTORE_SHA) {
+  stderr.write(process.env.PROXIMA_RESTORE_SHA === 'a'.repeat(40)
+    ? '+PROXIMA_RESTORED\n' : '+PROXIMA_RESTORE_FAILED\n');
+}
+stderr.write('+DWARF');
+setTimeout(() => stderr.write('STAR_WAITING\r\n'), 15);
+process.stdin.setEncoding('utf8');
+process.stdin.on('data', text => {
+  if (text.includes('\x1d')) { stderr.write('submit-now\n'); text = text.replace(/\x1d/g, ''); }
+  if (text.includes('\x03')) {
+    stderr.write(WAITING+'\n+PROXIMA_CANCEL_ACK\n'+WAITING+'\n');
+    return;
+  }
+  if (text.startsWith('browser')) {
+    stderr.write('+PROXIMA_WEB');
+    setTimeout(() => stderr.write('_APPROVAL\n'), 15);
+    return;
+  }
+  if (text.startsWith('other permission')) {
+    const payload = Buffer.from('Confermi questa operazione? È richiesta una scelta.').toString('hex');
+    stderr.write('+PROXIMA_APPROVAL fixture.operation ' + payload.slice(0, 13));
+    setTimeout(() => stderr.write(payload.slice(13) + '\r\n'), 15);
+    return;
+  }
+  if (text === '\x1e' || text === '\x1f') {
+    stdout.write(text === '\x1f' ? 'browser allowed\n' : 'browser denied\n');
+    stderr.write(WAITING+'\n');
+    return;
+  }
+  if (text.startsWith('hold')) { stderr.write('holding\n'); return; }
+  if (text.startsWith('fail')) {
+    stderr.write('model unavailable\n');
+    process.exitCode = 6;
+    process.stdin.destroy();
+    return;
+  }
+  stderr.write('+DWARFSTAR_QUEUED\n');
+  const bytes = Buffer.from('résumé of ' + text);
+  const mid = bytes.indexOf(0xc3) + 1;
+  stdout.write(bytes.subarray(0, mid));
+  setTimeout(() => {
+    stdout.write(bytes.subarray(mid));
+    if (text.startsWith('save checkpoint')) {
+      stderr.write('+PROXIMA_SAVED '+ 'a'.repeat(20));
+      setTimeout(() => stderr.write('a'.repeat(20)+'\n'+WAITING+'\n'),15);
+    } else setTimeout(() => stderr.write(WAITING + '\n'), 15);
+  }, 15);
+});
+`;
+
+async function setup(t) {
+  const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), 'ds4-runtime-test-')));
+  const cwd = path.join(dir, 'project with spaces');
+  await mkdir(cwd);
+  for (const file of ['agent-qwen', 'agent-deepseek']) {
+    await writeFile(path.join(dir, file), fixture, { mode: 0o700 });
+  }
+  const session = new AgentSession();
+  t.after(async () => {
+    await session.stop();
+    await rm(dir, { recursive: true, force: true });
+  });
+  return { dir, cwd, session };
+}
+
+test('paths use local launchers and preserve spaces', () => {
+  assert.throws(()=>resolveLauncher('', 'qwen'));
+  assert.equal(resolveLauncher('~/with space', 'deepseek'), path.join(os.homedir(), 'with space/agent-deepseek'));
+  assert.throws(() => resolveLauncher('relative', 'qwen'));
+  assert.throws(() => resolveLauncher('', 'constructor'));
+});
+
+test('reading fragmented UTF-8 and marker lines, input and diagnostics are distinct', async t => {
+  const { session, dir, cwd } = await setup(t);
+  const out = { stdout: '', stderr: '' };
+  session.on('output', event => { out[event.stream] += event.text; });
+  await session.start({ model: 'qwen', launcherDir: dir, cwd });
+  assert.equal(session.state.phase, 'loading');
+  assert.throws(() => session.send('too early'));
+  await stateWhen(session, s => s.phase === 'ready');
+  assert.ok(Number.isSafeInteger(session.state.pid));
+  assert.equal(session.state.cwd, cwd);
+  assert.match(out.stderr, /args=\["--fast-code","--non-interactive","-sys","[^"]*Session mode: Edit/);
+  assert.ok(out.stderr.includes('info: +DWARFSTAR_WAITING'));
+  assert.throws(() => session.send(' '));
+  session.send('first\nline');
+  assert.equal(session.state.phase, 'busy');
+  assert.throws(() => session.send('duplicate'));
+  await stateWhen(session, s => s.phase === 'ready');
+  assert.equal(out.stdout, 'résumé of first\nline\n');
+  assert.doesNotMatch(out.stderr, /^\+DWARF/m);
+  assert.ok(out.stderr.includes('cwd=' + cwd));
+  await session.stop();
+  assert.equal(session.state.phase, 'stopped');
+  assert.equal(session.state.pid, null);
+});
+
+test('switches session in order without stale close events', async t => {
+  const { session, dir, cwd } = await setup(t);
+  const output = [];
+  session.on('output', event => output.push(event.text));
+  const start = model => session.start({ model, launcherDir: dir, cwd });
+  await start('qwen');
+  await stateWhen(session, s => s.phase === 'ready');
+  const firstPid = session.state.pid;
+  await Promise.all([session.stop(), start('deepseek')]);
+  await stateWhen(session, s => s.phase === 'ready' && s.model === 'deepseek');
+  assert.notEqual(session.state.pid, firstPid);
+  assert.ok(output.join('').includes('args=["--non-interactive","-sys",'));
+  assert.throws(() => process.kill(firstPid, 0), { code: 'ESRCH' });
+  session.send('fail');
+  const failed = await stateWhen(session, s => s.phase === 'error');
+  assert.match(failed.detail, /6.*model unavailable/);
+  await start('qwen');
+  await stateWhen(session, s => s.phase === 'ready');
+});
+
+test('spawn failure can be recovered without leaving a phantom process', async t => {
+  const { session, dir, cwd } = await setup(t);
+  await assert.rejects(session.start({ model: 'qwen', launcherDir: cwd, cwd, mode: 'full' }), { code: 'ENOENT' });
+  await session.start({ model: 'qwen', launcherDir: dir, cwd });
+  await stateWhen(session, s => s.phase === 'ready');
+  await session.stop();
+  assert.equal(session.state.phase, 'stopped');
+});
+
+test('stopping an active turn closes the old PID before a new session starts', async t => {
+  const { session, dir, cwd } = await setup(t);
+  const start = model => session.start({ model, launcherDir: dir, cwd });
+  await start('qwen');
+  await stateWhen(session, s => s.phase === 'ready');
+  session.send('active');
+  const firstPid = session.state.pid;
+  await start('deepseek');
+  await stateWhen(session, s => s.phase === 'ready');
+  assert.equal(session.state.model, 'deepseek');
+  assert.throws(() => process.kill(firstPid, 0), { code: 'ESRCH' });
+});
+
+test('interrupt returns to ready and accepts another turn in the same process', async t => {
+  const {session,dir,cwd} = await setup(t);
+  await session.start({model:'qwen',launcherDir:dir,cwd});
+  const {pid} = await stateWhen(session,s=>s.phase==='ready');
+  session.send('hold');
+  assert.ok(session.interrupt());
+  assert.equal(session.interrupt(),false);
+  await stateWhen(session,s=>s.phase==='ready');
+  session.send('second');
+  assert.equal((await stateWhen(session,s=>s.phase==='ready')).pid,pid);
+});
+
+test('native session markers survive fragmented stderr and report restore failures', async t => {
+  const {session,dir,cwd} = await setup(t);
+  const opts = {model:'qwen', launcherDir:dir, cwd};
+  const events = [];
+  session.on('nativeSaved',sha=>events.push(sha));
+  session.on('nativeRestore',restored=>events.push(restored));
+  await session.start(opts);
+  await stateWhen(session,s=>s.phase==='ready');
+  session.send('save checkpoint');
+  await stateWhen(session,s=>s.phase==='ready');
+  assert.deepEqual(events,['a'.repeat(40)]);
+  await session.start({...opts,nativeSession:events[0]});
+  await stateWhen(session,s=>s.phase==='ready');
+  await session.start({...opts,nativeSession:'b'.repeat(40)});
+  await stateWhen(session,s=>s.phase==='ready');
+  assert.deepEqual(events,['a'.repeat(40),true,false]);
+});
+
+test('a busy session forwards one queued prompt and keeps the process alive', async t => {
+  const {session,dir,cwd} = await setup(t);
+  await session.start({model:'qwen',launcherDir:dir,cwd,snapshotFrequency:'everyThreeTurns'});
+  const ready = await stateWhen(session,s=>s.phase==='ready');
+  assert.equal(ready.canQueue,true);
+  const held = new Promise(resolve=>session.on('output',e=>{if(e.text.includes('holding')) resolve();}));
+  session.send('hold');
+  await held;
+  session.enqueue('follow-up');
+  assert.equal(session.state.queued,true);
+  assert.throws(()=>session.enqueue('duplicate'),/queued prompt/);
+  const next = await stateWhen(session,s=>s.phase==='ready');
+  assert.equal(next.queued,false);
+  assert.equal(next.pid,ready.pid);
+});
+
+test('prompts end with the immediate-submit byte when the agent supports it', {timeout:10000}, async t => {
+  const {dir, cwd, session} = await setup(t);
+  let stderr = '';
+  session.on('output', ({stream,text}) => { if (stream === 'stderr') stderr += text; });
+  await session.start({model:'deepseek',launcherDir:dir,cwd,mode:'full'});
+  await stateWhen(session, state => state.phase === 'ready');
+  assert.throws(() => session.send('prompt\x1d'), /Invalid message/);
+  session.send('hello');
+  await stateWhen(session, state => state.phase === 'ready');
+  assert.match(stderr, /submit-now/);
+});
+
+test('browser approval is explicit, scoped to the turn, and kept out of prompts', {timeout:10000}, async t => {
+  const {dir, cwd, session} = await setup(t);
+  const {once} = require('node:events');
+  let output = '';
+  session.on('output', ({stream,text}) => { if (stream === 'stdout') output += text; });
+  await session.start({model:'deepseek',launcherDir:dir,cwd,mode:'full'});
+  const ready = () => stateWhen(session, state => state.phase === 'ready');
+  await ready();
+  assert.throws(() => session.send('prompt\x1f'), /Invalid message/);
+
+  async function requestApproval(prompt) {
+    const request = once(session,'approval');
+    session.send(prompt);
+    const [approval] = await request;
+    return approval;
+  }
+
+  const denied = await requestApproval('browser research');
+  assert.equal(denied.kind,'browser.start');
+  denied.answer(false);
+  await ready();
+  assert.equal(output,'browser denied\n');
+
+  const cancelled = await requestApproval('browser research');
+  assert.equal(session.interrupt(),true);
+  assert.equal(cancelled.signal.aborted,true);
+  await ready();
+
+  const allowed = await requestApproval('other permission');
+  assert.equal(allowed.kind,'fixture.operation');
+  assert.equal(allowed.message,'Confermi questa operazione? È richiesta una scelta.');
+  cancelled.answer(true);
+  denied.answer(true);
+  allowed.answer(true);
+  await ready();
+  assert.equal(output,'browser denied\nbrowser allowed\n');
+});
+
+test('session modes map to Seatbelt write and network policies', {skip: process.platform !== 'darwin'}, async t => {
+  const { launchCommand } = require('../src/runtime');
+  const { execFile } = require('node:child_process');
+  const { mkdtemp, rm, realpath } = require('node:fs/promises');
+  const os = require('node:os');
+  // The agent runs at the highest disk I/O tier, through taskpolicy, in every mode.
+  assert.deepEqual(launchCommand('/usr/bin/true', ['-a'], { mode: 'full' }), { executable: '/usr/sbin/taskpolicy', args: ['-d', 'important', '/usr/bin/true', '-a'] });
+  assert.deepEqual(launchCommand('/missing/x', [], { mode: 'full' }), { executable: '/missing/x', args: [] });
+  const base = await realpath(await mkdtemp(path.join(os.homedir(), '.proxima-sandbox-test-')));
+  t.after(() => rm(base, { recursive: true, force: true }));
+  const project = path.join(base, 'project');
+  await require('node:fs/promises').mkdir(project);
+  const run = (mode, target) => new Promise(resolve => {
+    const cmd = launchCommand('/usr/bin/touch', [target], { mode, cwd: project });
+    execFile(cmd.executable, cmd.args, error => resolve(!error));
+  });
+  assert.equal(await run('edit', path.join(project, 'inside')), true);
+  assert.equal(await run('edit', path.join(base, 'outside')), false);
+  assert.equal(await run('read', path.join(project, 'inside-read')), false);
+  assert.equal(await run('full', path.join(base, 'outside-full')), true);
+  const engine = launchCommand('/usr/bin/touch', [], { mode: 'full', protectedRoot: project });
+  assert.equal(engine.args[2], '/usr/bin/sandbox-exec');
+  assert.match(engine.args[4], /deny network-outbound/);
+});
+
+test('the agent is told what the sandbox blocks in each mode', () => {
+  const { sessionBrief } = require('../src/runtime');
+  assert.match(sessionBrief('edit', false), /blocks all outbound network access[\s\S]*not a network outage[\s\S]*Full access/);
+  assert.match(sessionBrief('read', false), /Session mode: Read[\s\S]*network/);
+  assert.match(sessionBrief('plan', false), /Session mode: Plan/);
+  assert.doesNotMatch(sessionBrief('full', false), /blocks all outbound network/);
+  assert.match(sessionBrief('full', true), /read-only[\s\S]*blocks all outbound network/);
+});
+
+test('prefill progress markers become events and stay out of diagnostics', async () => {
+  const { PassThrough } = require('node:stream');
+  const runtime = require('../src/runtime');
+  assert.ok(runtime.readProtocol, 'readProtocol is exported');
+  const stream = new PassThrough();
+  const markers = [], diagnostics = [];
+  runtime.readProtocol(stream, token => markers.push(token), text => diagnostics.push(text));
+  stream.write('+PROXIMA_PREF');
+  stream.write('ILL 512 8112 310\nloading weights\n+PROXIMA_PREFILL x\n');
+  stream.end();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(markers, ['+PROXIMA_PREFILL 512 8112 310']);
+  assert.deepEqual(diagnostics.join(''), 'loading weights\n+PROXIMA_PREFILL x\n');
+});

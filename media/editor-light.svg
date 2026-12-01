@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">
+  <defs>
+    <mask id="gap" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24">
+      <rect width="24" height="24" fill="#fff"/><circle cx="15.9" cy="5.1" r="2.7" fill="#000"/>
+    </mask>
+  </defs>
+  <path d="M7 4.2 V20.6 M12.2 4.2 a4.9 4.9 0 1 1 0 9.8 a4.9 4.9 0 1 1 0 -9.8" fill="none" stroke="#424242" stroke-width="2" stroke-linecap="round" mask="url(#gap)"/>
+  <circle cx="12.2" cy="9.1" r="1.45" fill="#424242"/>
+  <circle cx="15.9" cy="5.1" r="1.45" fill="#424242"/>
+</svg>

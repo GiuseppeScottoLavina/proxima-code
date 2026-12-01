@@ -1,0 +1,63 @@
+'use strict';
+
+function fieldsFor(model) {
+    if (!['qwen','deepseek'].includes(model)) throw Error('Unknown profile.');
+    const qwen = model === 'qwen';
+    const fields = [
+        {key:'context', title:'Context window · tokens', flag:'--ctx', initial:qwen?8192:16384, choices:[8192,12288,16384,24576,32768,65536,131072]},
+        {key:'prefill', title:'Prefill chunk · tokens', flag:'--prefill-chunk', initial:qwen?1024:512, choices:[256,512,1024,2048]},
+        {key:'power', title:'GPU power · %', flag:'--power', initial:100, choices:qwen?[100]:[50,75,90,100]}
+    ];
+    const budgets = [12,16,20,24,28,32];
+    const labels = Object.fromEntries(budgets.map(gib => [gib, gib+' GiB']));
+    fields.splice(1,0,{
+        key:qwen?'streaming':'cache', title:'SSD streaming · expert cache in RAM',
+        flag:'--ssd-streaming-cache-experts', initial:qwen?0:24,
+        choices:qwen?[0,1,...budgets]:budgets,
+        labels:{0:'Disabled',1:'Automatic',...labels}
+    });
+    return fields;
+}
+
+function overrides(model, values={}) {
+    const fields=fieldsFor(model);
+    if (!values || typeof values!=='object' || Array.isArray(values) ||
+        Object.keys(values).some(key=>!fields.some(f=>f.key===key))) throw Error('Invalid model settings.');
+    const result={};
+    for(const f of fields) {
+        if(!Object.hasOwn(values,f.key)) continue;
+        if(!f.choices.includes(values[f.key])) throw Error('Invalid value for '+f.title);
+        if(values[f.key]!==f.initial) result[f.key]=values[f.key];
+    }
+    return result;
+}
+
+// Version 1.6.0 offered throttling for Qwen. Discard only that obsolete override.
+function readSaved(model,values={}) {
+    if (model==='deepseek' && values?.streaming===1) {
+        const {streaming,...compatible}=values;
+        return overrides(model,compatible);
+    }
+    if (model==='qwen' && Object.hasOwn(values,'power')) {
+        const {power,...compatible}=values;
+        return overrides(model,compatible);
+    }
+    return overrides(model,values);
+}
+
+function tuningArgs(model,values) {
+    const saved=readSaved(model,values);
+    const args = [];
+    for (const field of fieldsFor(model)) {
+        if (!Object.hasOwn(saved,field.key)) continue;
+        const value = saved[field.key];
+        if (field.key === 'streaming') {
+            args.push('--ssd-streaming');
+            if (value === 1) continue; // Existing Qwen "on" means automatic sizing.
+        }
+        const budget = field.key === 'streaming' || field.key === 'cache';
+        args.push(field.flag, budget ? value+'GB' : String(value));
+    }
+    return args;
+}
+module.exports={fieldsFor,overrides,readSaved,tuningArgs};

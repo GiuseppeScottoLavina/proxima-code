@@ -1,0 +1,33 @@
+name: Release
+# Push a tag such as v1.0.1 to build the VSIX on macOS and publish it as a
+# GitHub release. The tag must match the version in package.json.
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  vsix:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci
+      - run: test "v$(node -p 'require("./package.json").version')" = "$GITHUB_REF_NAME"
+      - run: npm run typecheck
+      - run: npm test
+      - run: python3 scripts/package.py
+      - run: unzip -q dist/*.vsix -d "$RUNNER_TEMP/vsix"
+      - run: npm run smoke
+        env:
+          PROXIMA_EXTENSION_PATH: ${{ runner.temp }}/vsix/extension
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="## $version" '$0==v{on=1;next} /^## /{on=0} on' CHANGELOG.md > notes.md
+          gh release create "$GITHUB_REF_NAME" "dist/proxima-code-$version.vsix" --title "Proxima $version" --notes-file notes.md --verify-tag

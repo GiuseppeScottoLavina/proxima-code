@@ -1,0 +1,24 @@
+{
+  "compilerOptions": {
+    "module": "commonjs",
+    "target": "es2023",
+    "lib": [
+      "es2023"
+    ],
+    "checkJs": true,
+    "noEmit": true,
+    "strict": false,
+    "skipLibCheck": true,
+    "types": [
+      "node",
+      "vscode"
+    ],
+    "maxNodeModuleJsDepth": 0
+  },
+  "include": [
+    "src/*.js"
+  ],
+  "exclude": [
+    "node_modules"
+  ]
+}

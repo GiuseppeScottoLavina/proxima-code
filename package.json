@@ -1,0 +1,363 @@
+{
+  "name": "proxima-code",
+  "publisher": "proxima",
+  "version": "1.0.0",
+  "displayName": "Proxima",
+  "description": "%description%",
+  "engines": {
+    "vscode": "^1.147.0"
+  },
+  "main": "./src/extension.js",
+  "extensionKind": [
+    "ui"
+  ],
+  "categories": [
+    "Machine Learning",
+    "Other"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": false
+    },
+    "virtualWorkspaces": {
+      "supported": false
+    }
+  },
+  "contributes": {
+    "viewsContainers": {
+      "secondarySidebar": [
+        {
+          "id": "proxima",
+          "title": "Proxima",
+          "icon": "media/sidebar.svg"
+        }
+      ]
+    },
+    "views": {
+      "proxima": [
+        {
+          "id": "proximaView",
+          "name": "Proxima",
+          "type": "webview"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "proxima.open",
+        "title": "%open.title%",
+        "category": "%category%",
+        "icon": {
+          "light": "media/editor-light.svg",
+          "dark": "media/editor-dark.svg"
+        }
+      },
+      {
+        "command": "proxima.selectModel",
+        "title": "%selectModel.title%",
+        "category": "%category%",
+        "icon": "$(server)"
+      },
+      {
+        "command": "proxima.qwen",
+        "title": "%qwen.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "proxima.deepseek",
+        "title": "%deepseek.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "proxima.status",
+        "title": "%status.title%",
+        "category": "%category%",
+        "icon": "$(pulse)"
+      },
+      {
+        "command": "proxima.prompt",
+        "title": "%prompt.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "proxima.restart",
+        "title": "%restart.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "proxima.stop",
+        "title": "%stop.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "proxima.native",
+        "title": "%native.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "proxima.sendSelection",
+        "title": "%sendSelection.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "proxima.attachFile",
+        "title": "%attachFile.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "proxima.changes",
+        "title": "%changes.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "proxima.logs",
+        "title": "%logs.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "proxima.configure",
+        "title": "%configure.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "proxima.checkSetup",
+        "title": "%checkSetup.title%",
+        "category": "%category%",
+        "icon": "$(checklist)"
+      },
+      {
+        "command": "proxima.walkthrough",
+        "title": "%walkthrough.command%",
+        "category": "%category%"
+      },
+      {
+        "command": "proxima.undoTurn",
+        "title": "%undoTurn.title%",
+        "category": "%category%"
+      }
+    ],
+    "menus": {
+      "editor/context": [
+        {
+          "command": "proxima.sendSelection",
+          "when": "editorHasSelection && isWorkspaceTrusted",
+          "group": "navigation@9"
+        }
+      ],
+      "editor/title": [
+        {
+          "command": "proxima.open",
+          "group": "navigation",
+          "when": "isWorkspaceTrusted"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "%category%",
+      "properties": {
+        "proxima.launcherDirectory": {
+          "type": "string",
+          "scope": "machine",
+          "default": "",
+          "description": "%launcherDirectory.description%"
+        },
+        "proxima.autoOpenDiff": {
+          "type": "boolean",
+          "scope": "window",
+          "default": true,
+          "description": "%autoOpenDiff.description%"
+        },
+        "proxima.agentPath": {
+          "type": "string",
+          "scope": "machine",
+          "default": "",
+          "description": "%agentPath.description%"
+        },
+        "proxima.engineDirectory": {
+          "type": "string",
+          "scope": "machine",
+          "default": "",
+          "description": "%engineDirectory.description%"
+        },
+        "proxima.modelsDirectory": {
+          "type": "string",
+          "scope": "machine",
+          "default": "",
+          "description": "%modelsDirectory.description%"
+        },
+        "proxima.qwenModel": {
+          "type": "string",
+          "scope": "machine",
+          "default": "",
+          "description": "%qwenModel.description%"
+        },
+        "proxima.deepseekModel": {
+          "type": "string",
+          "scope": "machine",
+          "default": "",
+          "description": "%deepseekModel.description%"
+        },
+        "proxima.maxResponseCharacters": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0,
+          "scope": "window",
+          "markdownDescription": "%maxResponseCharacters.markdownDescription%"
+        },
+        "proxima.language": {
+          "type": "string",
+          "enum": [
+            "auto",
+            "en",
+            "it"
+          ],
+          "enumItemLabels": [
+            "%language.auto%",
+            "English",
+            "Italiano"
+          ],
+          "default": "auto",
+          "scope": "window",
+          "description": "%language.description%"
+        },
+        "proxima.dynamicRendering": {
+          "type": "boolean",
+          "default": true,
+          "scope": "window",
+          "description": "%dynamicRendering.description%"
+        },
+        "proxima.diffMode": {
+          "type": "string",
+          "enum": [
+            "full",
+            "off"
+          ],
+          "default": "full",
+          "scope": "window",
+          "description": "%diffMode.description%"
+        },
+        "proxima.nativeSnapshotFrequency": {
+          "type": "string",
+          "enum": [
+            "everyTurn",
+            "everyThreeTurns",
+            "onStop",
+            "off"
+          ],
+          "default": "everyTurn",
+          "scope": "window",
+          "description": "%nativeSnapshotFrequency.description%"
+        },
+        "proxima.notifyWhenDone": {
+          "type": "boolean",
+          "default": true,
+          "scope": "window",
+          "description": "%notifyWhenDone.description%"
+        }
+      }
+    },
+    "walkthroughs": [
+      {
+        "id": "proxima.start",
+        "title": "%walkthrough.title%",
+        "description": "%walkthrough.description%",
+        "steps": [
+          {
+            "id": "engine",
+            "title": "%walkthrough.engine.title%",
+            "description": "%walkthrough.engine.description%",
+            "media": {
+              "markdown": "docs/walkthrough/engine.md"
+            }
+          },
+          {
+            "id": "configure",
+            "title": "%walkthrough.configure.title%",
+            "description": "%walkthrough.configure.description%",
+            "media": {
+              "markdown": "docs/walkthrough/configure.md"
+            },
+            "completionEvents": [
+              "onSettingChanged:proxima.agentPath",
+              "onSettingChanged:proxima.launcherDirectory"
+            ]
+          },
+          {
+            "id": "check",
+            "title": "%walkthrough.check.title%",
+            "description": "%walkthrough.check.description%",
+            "media": {
+              "markdown": "docs/walkthrough/configure.md"
+            },
+            "completionEvents": [
+              "onCommand:proxima.checkSetup"
+            ]
+          },
+          {
+            "id": "companion",
+            "title": "%walkthrough.companion.title%",
+            "description": "%walkthrough.companion.description%",
+            "media": {
+              "markdown": "docs/walkthrough/companion.md"
+            }
+          },
+          {
+            "id": "open",
+            "title": "%walkthrough.open.title%",
+            "description": "%walkthrough.open.description%",
+            "media": {
+              "image": "media/icon.png",
+              "altText": "Proxima"
+            },
+            "completionEvents": [
+              "onCommand:proxima.open",
+              "onView:proximaView"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "scripts": {
+    "test": "node --test --test-concurrency=1 test/*.test.js",
+    "typecheck": "tsc -p jsconfig.json",
+    "smoke": "node test/run-smoke.js",
+    "package": "python3 scripts/package.py"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/GiuseppeScottoLavina/proxima-code.git"
+  },
+  "icon": "media/icon.png",
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "@types/vscode": "1.146",
+    "@vscode/test-electron": "^3.1.0",
+    "typescript": "^7.0.2"
+  },
+  "keywords": [
+    "ai",
+    "agent",
+    "coding agent",
+    "local llm",
+    "offline",
+    "privacy",
+    "apple silicon",
+    "metal",
+    "deepseek",
+    "qwen",
+    "gguf",
+    "dwarfstar",
+    "ds4"
+  ],
+  "homepage": "https://github.com/GiuseppeScottoLavina/proxima-code#readme",
+  "bugs": {
+    "url": "https://github.com/GiuseppeScottoLavina/proxima-code/issues"
+  },
+  "galleryBanner": {
+    "color": "#0b0814",
+    "theme": "dark"
+  },
+  "pricing": "Free"
+}

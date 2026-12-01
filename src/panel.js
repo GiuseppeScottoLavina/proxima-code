@@ -1,0 +1,129 @@
+'use strict';
+
+const {randomBytes} = require('node:crypto');
+
+function attribute(value) {
+    return String(value).replace(/[&"<>]/g, char => ({
+        '&': '&amp;', '"': '&quot;', '<': '&lt;', '>': '&gt;'
+    })[char]);
+}
+
+function icon(path) {
+    return '<svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="'+path+'"/></svg>';
+}
+
+const { translations, translator } = require('./localization');
+
+function panelHtml(vscode, webview, mediaUri, language = 'en', preference = 'auto') {
+    const t = translator(language);
+    const resource = name => attribute(webview.asWebviewUri(vscode.Uri.joinPath(mediaUri, name)));
+    const nonce = randomBytes(24).toString('hex');
+    return `<!doctype html>
+<html lang="${language}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${attribute(webview.cspSource)}; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'">
+<link rel="stylesheet" href="${resource('panel.css')}">
+<title>Proxima</title>
+</head>
+<body data-translations="${attribute(JSON.stringify(translations(language)))}">
+<header>
+    <div class="toolbar"><strong id="thread-title">${attribute(t("New chat"))}</strong>
+    <span id="turn-spinner" role="img" aria-label="${attribute(t("Working"))}" title="${attribute(t("Working"))}" hidden></span>
+    <button id="history" title="${attribute(t("Chat history"))}" aria-label="${attribute(t("Chat history"))}" aria-expanded="false">${icon('M3.5 10a8.5 8.5 0 1 1 1.4 7 M3.5 4.5v5.6h5.6 M12 7.3v5l3.3 2')}</button>
+    <button id="fresh" title="${attribute(t("New chat"))}" aria-label="${attribute(t("New chat"))}"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="M12 4.5H7a3 3 0 0 0-3 3v9.5a3 3 0 0 0 3 3h9.5a3 3 0 0 0 3-3v-5"/><path class="pencil" d="m10 14 .8-3.5 7.8-7.8a1.5 1.5 0 0 1 2.1 2.1l-7.8 7.8L10 14z"/></svg></button>
+    <button id="tune" title="${attribute(t("Model settings"))}" aria-haspopup="dialog" aria-label="${attribute(t("Model settings"))}">${icon('M4 7h7m4 0h5M4 17h2m4 0h10 M15 7a2 2 0 1 1-4 0 2 2 0 0 1 4 0 M10 17a2 2 0 1 1-4 0 2 2 0 0 1 4 0')}</button>
+    <details id="tools"><summary title="${attribute(t("Session options"))}" aria-label="${attribute(t("Session options"))}">${icon('M4 12h.01 M12 12h.01 M20 12h.01')}</summary>
+        <div class="actions">
+            <button id="native" type="button" title="${attribute(t("Open an interactive terminal for native commands such as /compact"))}">${attribute(t("New native terminal"))}</button>
+            <button id="stop" type="button" title="${attribute(t("Stop the agent and release memory"))}" hidden>${attribute(t("Stop model"))}</button>
+            <button id="restart" type="button" title="${attribute(t("Close this session and restart the model"))}">${attribute(t("Restart"))}</button>
+
+            <button id="search-chat" type="button">${attribute(t('Search chat'))}</button>
+            <button id="logs" type="button">${attribute(t("Diagnostics"))}</button>
+            <button id="check-setup" type="button">${attribute(t("Check setup"))}</button>
+            <button id="clear" type="button" title="${attribute(t("Clear the messages in this view"))}">${attribute(t("Clear chat"))}</button>
+            <button id="attach" title="${attribute(t("Insert the active file or selection"))}">${attribute(t("Attach from editor"))}</button>
+            <button type="button" id="status">${attribute(t("Status and diagnostics"))}</button>
+            <label for="session-mode">${attribute(t('Session mode'))}</label>
+            <select id="session-mode">
+                <option value="read">${attribute(t('Read'))}</option>
+                <option value="plan">${attribute(t('Plan'))}</option>
+                <option value="edit" selected>${attribute(t('Edit'))}</option>
+                <option value="full">${attribute(t('Full access'))}</option>
+            </select>
+            <label for="panel-language">${attribute(t('Language'))}</label>
+            <select id="panel-language">
+                <option value="auto"${preference==='auto' ? ' selected' : ''}>${attribute(t('Auto (VS Code)'))}</option>
+                <option value="en"${preference==='en' ? ' selected' : ''}>English</option>
+                <option value="it"${preference==='it' ? ' selected' : ''}>Italiano</option>
+            </select>
+            <span id="phase" role="status"></span><span id="dot" hidden></span>
+            <small id="project" hidden></small><small id="detail" hidden></small>
+        </div>
+    </details></div>
+    <section id="history-pop" aria-label="${attribute(t("Chat history"))}" hidden><input id="history-search" type="search" placeholder="${attribute(t("Search chats…"))}" aria-label="${attribute(t("Search chat history"))}"><div id="history-list"></div></section>
+</header>
+<dialog id="tuning-dialog" aria-labelledby="tuning-title">
+    <form id="tuning-form"><div class="toolbar"><strong id="tuning-title">${attribute(t("Model settings"))}</strong><button id="tuning-close" type="button" aria-label="${attribute(t("Close"))}">×</button></div>
+    <label>${attribute(t("Profile to configure"))}<select id="tuning-model"><option value="qwen">Qwen3.8 Flash Next</option><option value="deepseek">DeepSeek V4 Flash</option></select></label>
+    <div id="tuning-fields"></div><p id="tuning-note"></p>
+    <p>${attribute(t("Settings for this project take effect the next time you start the model."))}</p>
+    <div class="actions"><button type="button" id="tuning-reset">${attribute(t("Restore defaults"))}</button><button type="submit" class="primary">${attribute(t("Save"))}</button></div>
+    </form></dialog>
+<main id="conversation" tabindex="0" aria-label="${attribute(t("Conversation"))}">
+    <div id="empty">${attribute(t("Start a model to work in this folder."))}</div>
+    <div id="messages" role="log" aria-live="off" aria-label="${attribute(t("Messages"))}"></div>
+    <div id="notice" role="status" hidden></div>
+    <section id="issue" aria-labelledby="issue-title" hidden>
+        <div class="issue-heading"><span aria-hidden="true">ⓘ</span><strong id="issue-title"></strong><button id="issue-close" title="${attribute(t("Dismiss alert"))}" aria-label="${attribute(t("Dismiss alert"))}">×</button></div>
+        <p id="issue-message" role="status"></p>
+        <div class="issue-actions"><button id="issue-retry" hidden>${attribute(t("Retry"))}</button><button id="issue-logs">${attribute(t("Open Diagnostics"))}</button></div>
+    </section>
+</main>
+<section id="review" hidden>
+    <div class="changes-head">
+        <button id="changes-toggle" type="button" aria-expanded="false" aria-controls="change-list"><span class="chev" aria-hidden="true"></span><span id="change-title"></span><span id="change-stats" class="diffbar"></span></button>
+        <div class="change-actions">
+            <button id="review-all" type="button" class="icon" title="${attribute(t('Review every change in one multi-diff editor'))}" aria-label="${attribute(t('Review changes'))}">${icon('M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z')}</button>
+            <button id="undo-all" type="button" class="icon" title="${attribute(t('Undo the turn: restore every file to its state before it'))}" aria-label="${attribute(t('Undo the turn'))}">${icon('M9 14 4 9l5-5 M4 9h10.5a5.5 5.5 0 0 1 0 11H11')}</button>
+            <button id="keep-all" type="button" title="${attribute(t('Keep the changes and hide this list'))}">${icon('M5 12.5l4.5 4.5L19 7')}<span>${attribute(t('Keep'))}</span></button>
+        </div>
+    </div>
+    <div id="change-list" hidden>
+        <ul id="change-files"></ul>
+        <small id="partial" hidden>${attribute(t("The comparison covers only the text files captured for this turn."))}</small>
+    </div>
+</section>
+<div id="turn-actions" hidden><button id="implement-plan" type="button" class="primary">${attribute(t("Implement plan"))}</button><small>${attribute(t("Switches to Edit mode and asks the agent to proceed."))}</small></div>
+<div id="turn-stats" tabindex="0" aria-label="${attribute(t("Agent statistics"))}" hidden></div>
+<div id="announcer" class="sr-only" role="status" aria-live="polite"></div>
+<div id="launch-progress" role="status" aria-live="polite" hidden></div>
+<footer>
+
+    <div id="attachments" aria-label="${attribute(t("Attachments"))}"></div><label class="sr-only" for="draft">${attribute(t("Message for Proxima"))}</label>
+    <div id="reference-suggestions" role="listbox" aria-label="${attribute(t('Project file and folder suggestions'))}" hidden></div>
+    <textarea id="draft" rows="1" placeholder="${attribute(t("Ask Proxima…"))}" maxlength="250000" spellcheck="false" aria-describedby="keys" aria-controls="reference-suggestions" aria-autocomplete="list"></textarea>
+    <div class="compose-actions"><button id="files" title="${attribute(t("Attach files from your Mac"))}" aria-label="${attribute(t("Attach files"))}">${icon('M12 5v14 M5 12h14')}</button>
+    <div class="profile-row"><span id="engine-dot" role="img"></span><select id="model" aria-label="${attribute(t("Model"))}">
+        <option value="qwen">Qwen3.8 Flash Next</option>
+        <option value="deepseek">DeepSeek V4 Flash</option>
+    </select><button id="start" class="primary" type="button">${icon('M7 4l13 8-13 8z')}</button></div>
+    <button type="button" id="context-meter" aria-label="${attribute(t("Context window"))}"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20"><circle class="track" cx="10" cy="10" r="7.5"/><circle id="context-fill" cx="10" cy="10" r="7.5" pathLength="100" stroke-dasharray="0 100" transform="rotate(-90 10 10)"/></svg></button>
+    <button id="voice" title="${attribute(t("Dictate a message or speak a command"))}" aria-label="${attribute(t("Dictation"))}">${icon('M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0z M5 11a7 7 0 0 0 14 0 M12 18v4 M8 22h8')}</button>
+
+    <button id="queue-follow-up" type="button" hidden title="${attribute(t('Queue message'))}" aria-label="${attribute(t('Queue message'))}">${icon('M6 6h12M6 12h12M6 18h5m5 0h6m-3-3v6')}</button>
+    <button id="interrupt-follow-up" type="button" hidden title="${attribute(t('Interrupt and send'))}" aria-label="${attribute(t('Interrupt and send'))}">${icon('M11 3 4 13h7l-1 8 10-11h-8l1-7z')}</button>
+    <button id="interrupt" hidden title="${attribute(t("Interrupt this turn"))}" aria-label="${attribute(t("Interrupt turn"))}">${icon('M7 7h10v10H7z')}</button>
+    <button id="send" class="primary" title="${attribute(t("Send"))}" aria-label="${attribute(t("Send"))}" disabled>${icon('M12 19V5 M5.5 11.5 12 5l6.5 6.5')}</button></div>
+    <div id="keys" class="sr-only">${attribute(t("Enter to send · Shift+Enter for a new line · ↑ and ↓ to recall sent prompts"))}</div>
+</footer>
+<div id="hover-tip" role="tooltip" hidden></div>
+<script nonce="${nonce}" src="${resource('highlight.js')}"></script>
+<script nonce="${nonce}" src="${resource('panel.js')}"></script>
+</body>
+</html>`;
+}
+
+module.exports = { panelHtml };

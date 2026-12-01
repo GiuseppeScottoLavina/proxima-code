@@ -1,0 +1,56 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { StreamParser, TurnActivity, visibleText, excerptText } = require('../src/activity');
+
+const E = event => '\x1b]7770;' + event + '\x07';
+
+test('stream parser keeps panel events and survives split sequences', () => {
+  const parser = new StreamParser();
+  const whole = 'a\x1b[90mgrey\x1b[0m' + E('think') + 'hmm' + E('/think') + 'done';
+  let text = '', events = [];
+  for (let i = 0; i < whole.length; i += 3) {
+    const part = parser.feed(whole.slice(i, i + 3));
+    text += part.text; events.push(...part.events);
+  }
+  text += parser.flush();
+  assert.deepEqual(events, ['think', '/think']);
+  assert.equal(text, 'agrey' + E('think') + 'hmm' + E('/think') + 'done');
+  assert.equal(visibleText(text), 'agreyhmmdone');
+  assert.equal(excerptText(text), 'agreydone');
+});
+
+test('activity follows thinking, tools, results and writing', () => {
+  let clock = 1000;
+  const activity = new TurnActivity(() => clock);
+  activity.begin();
+  const feed = s => { clock += 10; return activity.feed(new StreamParser().feed(s)); };
+  feed(E('think') + 'Let me look.\n');
+  assert.equal(activity.current.kind, 'thinking');
+  feed(E('/think') + '🛠️ $ npm test\n🛠️ Reading src/a.js 1:200...\n');
+  assert.deepEqual([activity.current.kind, activity.current.label], ['preparing', 'Reading src/a.js 1:200']);
+  feed(E('run 1 bash'));
+  assert.deepEqual([activity.current.kind, activity.current.label], ['tool', '$ npm test']);
+  const log = feed('ok 42 tests\n' + E('done 1') + E('run 2 read') + E('done 2'));
+  assert.match(log[0], /^Tool 1 \(\$ npm test\): \d+ ms$/);
+  assert.equal(activity.current.kind, 'results');
+  activity.usage({ stage: 'generation', round: 1, generated: 3 });
+  feed('All tests pass.\n');
+  assert.equal(activity.current.kind, 'writing');
+  activity.usage({ stage: 'finished', round: 1, generated: 30 });
+  const summary = activity.summary();
+  assert.equal(summary.tools, 2);
+  assert.equal(summary.tokens, 30);
+  assert.ok(summary.firstOutput > 0);
+});
+
+test('the stock agent still reports tools and new rounds without events', () => {
+  const activity = new TurnActivity();
+  activity.begin();
+  activity.feed(new StreamParser().feed('🛠️ $ ls\nfile.txt\n'));
+  assert.deepEqual([activity.current.kind, activity.current.label], ['preparing', '$ ls']);
+  activity.usage({ stage: 'prefill', round: 1 });
+  assert.equal(activity.current.kind, 'results');
+  activity.usage({ stage: 'generation', round: 1, generated: 1 });
+  assert.equal(activity.current.kind, 'writing');
+});

@@ -1,0 +1,18 @@
+name: DwarfStar compatibility
+# The companion agent is maintained here as a patch over upstream ds4. Check
+# weekly that it still applies and compiles against the latest revision, so a
+# breaking upstream change is noticed before users rebuild.
+on:
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  panel-patch:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v7
+      - run: git clone --depth 1 https://github.com/antirez/ds4 "$RUNNER_TEMP/ds4"
+      - run: git -C "$RUNNER_TEMP/ds4" log -1 --format='Upstream %H %cs %s'
+      - run: python3 scripts/build_interrupt.py "$RUNNER_TEMP/ds4" --check

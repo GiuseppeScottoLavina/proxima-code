@@ -1,0 +1,107 @@
+<p align="center"><img src="media/hero.png" alt="Proxima in VS Code: the multi-diff editor shows the three files changed in one turn, and the Proxima panel shows the reply, the list of changes and the engine status" width="880"></p>
+
+<p align="center"><strong>Run a coding agent entirely on your Mac.</strong><br>
+Proxima brings DeepSeek V4 Flash and Qwen3.8 Flash Next to VS Code through DwarfStar. You get a sandboxed agent, changes you can review and live engine metrics. You need no account and no API key, and your code never leaves the machine.</p>
+
+<p align="center">
+<a href="https://github.com/GiuseppeScottoLavina/proxima-code/actions/workflows/check.yml"><img alt="Check" src="https://github.com/GiuseppeScottoLavina/proxima-code/actions/workflows/check.yml/badge.svg"></a>
+<a href="https://github.com/GiuseppeScottoLavina/proxima-code/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/GiuseppeScottoLavina/proxima-code?label=release&color=ff7a45"></a>
+<img alt="Platform: macOS on Apple silicon" src="https://img.shields.io/badge/macOS-Apple%20silicon-111?logo=apple">
+<img alt="VS Code 1.147 or newer" src="https://img.shields.io/badge/VS%20Code-1.147%2B-0078d4">
+<a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/license-MIT-8e2a6b"></a>
+</p>
+
+<p align="center"><a href="#install">Install</a> · <a href="docs/quickstart.md">Quick start</a> · <a href="docs/manual.md">Manual</a> · <a href="SECURITY.md">Security</a> · <a href="CHANGELOG.md">Changelog</a></p>
+
+## Why Proxima
+
+- **Fully local.** The model runs on your Mac with Metal. Nothing goes to the cloud: not your prompts, not your code.
+- **Sandboxed by default.** In Edit mode the agent writes only inside your project and has no network access. Wider access is a deliberate choice you confirm.
+- **Every change reviewable.** Each turn ends with the files it changed and the lines it added and removed. Review them in one multi-diff editor, then keep them, undo the whole turn or restore a single file.
+- **Built for large local models.** DeepSeek V4 Flash streams its experts from the SSD, and Qwen3.8 Flash Next uses multi-token prediction. Proxima starts the agent at top disk priority and shows the memory, SSD and speed signals that explain a slowdown.
+
+## Four modes, one sandbox
+
+| Mode | Use it to | What the agent can do |
+| --- | --- | --- |
+| **Read** | Ask about the code | Read-only tools, no network |
+| **Plan** | Get a plan to review first | Same as Read. **Implement plan** then switches to Edit and carries it out |
+| **Edit** (default) | Let the agent change the project | All tools. Writes only inside the project, temporary folders and `~/.ds4`, no network |
+| **Full access** | Use the network, a browser or files elsewhere | Everything your account can do, after you confirm. Chrome starts only when you allow it |
+
+The [security model](SECURITY.md) lists every limit. Read and Plan need the [companion agent](docs/manual.md#enable-cancellation-of-a-single-turn).
+
+## Two model profiles
+
+| Profile | Strength | Default setup |
+| --- | --- | --- |
+| **DeepSeek V4 Flash** | The larger model, for harder tasks | Streams experts from the SSD with a 24 GiB cache in memory. 16K context |
+| **Qwen3.8 Flash Next** | The faster one | Embedded multi-token prediction, fully in memory. 8K context |
+
+Context, prefill, expert cache and the other settings are kept per project in **Model settings**.
+
+## Features
+
+**Conversation.** Replies stream with the prompt pinned above them and syntax-highlighted code. File references such as `src/app.js:42` open in the editor. Type `@` to reference project files. Prompt recall, chat search and history are kept per project. Copy a reply without its tool output, or send the last prompt again.
+
+**Live status at a glance.** One row of icons, numbers and word-sized graphics shows what the agent is doing, the time in the step and the turn, and generation speed with a sparkline. Details appear on hover. Steps form a timeline that folds into counters when the turn ends, and a context ring shows how much of the window is in use.
+
+**Engine health, when it matters.** Memory, swap and throttling stay out of sight until they explain a slowdown, then appear as yellow gauges. SSD reads show while DeepSeek streams its experts.
+
+**Workflow.** Queue a follow-up while the agent works, or interrupt and send in one step. Resume chats from native snapshots without prefilling the context again. Proxima notifies you when a long turn ends or the agent asks for permission while you work elsewhere.
+
+**Everyday comfort.** Long replies stay fast with dynamic rendering. Dictation runs on the device, in English or Italian, with voice commands. The interface is in English and Italian, and screen readers announce when a reply completes.
+
+## Requirements
+
+- A Mac with Apple silicon and enough unified memory for your model. SSD expert streaming lets DeepSeek V4 Flash run on 64 GB.
+- Visual Studio Code desktop 1.147 or newer.
+- A Metal build of [DwarfStar](https://github.com/antirez/ds4) (`ds4-agent`) and a compatible GGUF model.
+
+## Install
+
+1. Download `proxima-code-<version>.vsix` from the [latest release](https://github.com/GiuseppeScottoLavina/proxima-code/releases/latest) and install it:
+
+   ```sh
+   code --install-extension proxima-code-1.0.0.vsix
+   ```
+
+   To build it yourself, install Python 3.9+ and the Xcode Command Line Tools, then run `code --install-extension "$(python3 scripts/package.py)"` in this repository.
+
+2. Open a trusted local folder. The **Get Started** walkthrough opens on first launch. You can also run **Proxima: Configure Paths** and set your paths in **User** settings:
+
+   ```json
+   {
+     "proxima.agentPath": "~/src/ds4/ds4-agent",
+     "proxima.modelsDirectory": "~/Models",
+     "proxima.qwenModel": "qwen/my-qwen.gguf",
+     "proxima.deepseekModel": "deepseek/my-deepseek.gguf"
+   }
+   ```
+
+   Only the profile you start needs a model file. If the executable lives outside the engine checkout, set `proxima.engineDirectory` to the folder containing `metal/`.
+
+3. Run **Proxima: Check Setup**. It verifies the executable, shaders, models and free disk space, and opens the setting to fix.
+4. Run **Proxima: Open Chat**, choose the profile, press ▶ and wait for **Ready**.
+
+The stock `ds4-agent` runs the chat. Build the [companion agent](docs/manual.md#enable-cancellation-of-a-single-turn) for:
+- Read and Plan modes;
+- interrupting a single turn and queueing follow-ups;
+- native session snapshots;
+- permission requests.
+
+## Documentation
+
+- [Quick start](docs/quickstart.md): your first chat in four steps
+- [User manual](docs/manual.md): configuration, session modes, controls, storage and troubleshooting
+- [Security model](SECURITY.md): what each mode allows and how the sandbox enforces it
+- [Changelog](CHANGELOG.md)
+- [Contributing](CONTRIBUTING.md) and the [panel protocol](docs/protocol.md)
+
+## Credits and license
+
+Proxima is an independent project. It runs on DwarfStar, Salvatore Sanfilippo's inference engine, but is not affiliated with or endorsed by the DwarfStar project.
+
+The name and the mark refer to Proxima Centauri, the nearest star to the Sun: a red dwarf with a planet in orbit, like a local agent running close to you.
+
+The extension source and artwork are MIT-licensed. The companion agent patch and binary include DwarfStar code under its MIT license. Model weights have their own licenses. See the [license](LICENSE) and the [DwarfStar license notice](licenses/ds4-MIT.txt).

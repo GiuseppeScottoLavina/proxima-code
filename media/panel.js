@@ -1,0 +1,1514 @@
+'use strict';
+
+(() => {
+    const host = acquireVsCodeApi();
+    const language = document.documentElement.lang;
+    const catalog = JSON.parse(document.body.dataset.translations || '{}');
+    const t = text => Object.hasOwn(catalog,text) ? catalog[text] : text;
+    const $ = id => document.getElementById(id);
+    const el = (tag, className) => {
+        const node = document.createElement(tag);
+        if (className) node.className = className;
+        return node;
+    };
+    const names = {qwen: 'Qwen3.8 Flash Next', deepseek: 'DeepSeek V4 Flash'};
+    const phases = {
+        stopped: t('Session stopped'), loading: t('Loading model'), ready: t('Ready'),
+        busy: t('Working'), stopping: t('Stopping'), error: t('Error'), terminal: t('Native terminal open')
+    };
+    const records = new Map();
+    const stored = host.getState() || {};
+    const draft = $('draft');
+    const conversation = $('conversation');
+    let state = {phase: 'stopped'};
+    let system, configuredPaths = true;
+    let configured = 'qwen';
+    let preferred = null;
+    let sentDraft = null;
+    let outgoing = null;
+    let attachments = Array.isArray(stored.attachments) ? stored.attachments : [];
+    function drawAttachments() {
+        $('attachments').replaceChildren();
+        for (const file of attachments) {
+            const chip = document.createElement('button');
+            chip.textContent = file.split('/').pop() + ' ×';
+            chip.title = t('Remove ') + file;
+            chip.onclick = () => { attachments=attachments.filter(p=>p!==file);drawAttachments();persist();refreshControls(); };
+            $('attachments').append(chip);
+        }
+    }
+    drawAttachments();
+    let lastId;
+    let maxResponseCharacters = 0;
+    let followScroll = true;
+    let scrollTicket = 0;
+
+    const post = (type, fields = {}) => host.postMessage({type, ...fields});
+    const button = (id, fn) => $(id).addEventListener('click', fn);
+    function persist() {
+        host.setState({attachments,draft: draft.value, preferred, tools: $('tools').open, review: changesOpen});
+    }
+    draft.value = typeof stored.draft === 'string' ? stored.draft.slice(0, 250000) : '';
+    preferred = Object.hasOwn(names, stored.preferred) ? stored.preferred : null;
+    $('tools').open = !!stored.tools;
+    let changesOpen = !!stored.review;
+    function setChangesOpen(open) {
+        changesOpen = open;
+        $('changes-toggle').setAttribute('aria-expanded', String(open));
+        $('change-list').hidden = !open;
+        persist();
+    }
+    setChangesOpen(changesOpen);
+    $('changes-toggle').addEventListener('click', () => setChangesOpen(!changesOpen));
+    $('tools').addEventListener('toggle', persist);
+
+    let issueKey, dismissedIssue;
+    function clearIssue() {
+        issueKey = undefined;
+        dismissedIssue = undefined;
+        $('issue').hidden = true;
+    }
+    function presentIssue(detail, processError) {
+        const key = String(detail || t('Process error'));
+        if (key === dismissedIssue || (key === issueKey && !$('issue').hidden)) return;
+        issueKey = key;
+        const lock = key.match(/another ds4 process is already running(?: \(pid (\d+)\))?/i);
+        $('issue-title').textContent = lock ? t('Agent already in use') : processError ? t('Session interrupted') : t('Operation failed');
+        $('issue-message').textContent = lock
+            ? t('Stop the existing ds4 session') + (lock[1] ? ' (PID '+lock[1]+')' : '') + t(', then try again.')
+            : processError ? t('Open Diagnostics for details, then try again.') : key;
+        $('issue-retry').hidden = !processError;
+        $('issue').hidden = false;
+        notice('');
+        requestFollow();
+    }
+    button('issue-close',()=>{dismissedIssue=issueKey;$('issue').hidden=true;});
+    button('issue-logs',()=>post('logs'));
+    button('issue-retry',()=>requestStart(state.model || configured));
+    function notice(text) {
+        const atEnd = nearEnd();
+        $('notice').textContent = String(text || '').slice(0, 2000);
+        $('notice').hidden = !$('notice').textContent;
+        if (atEnd) conversation.scrollTop = conversation.scrollHeight;
+    }
+    function active() {
+        return ['ready','loading','busy','stopping'].includes(state.phase);
+    }
+    const tip = $('hover-tip');
+    let hovered;
+    function describe(control) {
+        return control.dataset.tip || control.title || control.getAttribute('aria-label') || control.textContent.trim();
+    }
+    function showTip(control) {
+        if (!control) return hideTip();
+        hovered = control;
+        tip.textContent = describe(control);
+        tip.hidden = !tip.textContent;
+        control.setAttribute('aria-describedby','hover-tip');
+        const r = control.getBoundingClientRect();
+        tip.style.left = Math.max(4,Math.min(innerWidth-tip.offsetWidth-4,r.left+(r.width-tip.offsetWidth)/2))+'px';
+        tip.style.top = (r.top>tip.offsetHeight+8 ? r.top-tip.offsetHeight-5 : r.bottom+5)+'px';
+    }
+    function hideTip() {
+        hovered?.removeAttribute('aria-describedby');
+        hovered = null; tip.hidden = true;
+    }
+    const controlOf = el => el?.closest?.('[data-tip],button,select,summary');
+    document.addEventListener('pointerover', e=>{const c=controlOf(e.target);if(c!==hovered){hideTip();if(c)showTip(c);}});
+    document.addEventListener('pointerout', e=>{if(controlOf(e.relatedTarget)!==hovered)hideTip();});
+    document.addEventListener('focusin', e=>{hideTip();showTip(controlOf(e.target));});
+    document.addEventListener('focusout', hideTip);
+    document.addEventListener('keydown', e=>{if(e.key==='Escape')hideTip();});
+    $('context-meter').onclick=()=>showTip($('context-meter'));
+    // Live activity from the extension: kind, optional label and start time.
+    let activity, ticker;
+    const LIVE = new Set(['loading','saving','waitingSave','prefill','thinking','preparing','tool','results','writing','compacting','finalizing']);
+    const activityNames = {
+        loading:t('Loading model'), saving:t('Saving session'), waitingSave:t('Waiting for the session save'), prefill:t('Reading prompt'),
+        thinking:t('Thinking'), preparing:t('Preparing'), tool:t('Running'), results:t('Reading tool results'), writing:t('Writing'),
+        compacting:t('Compacting context'), finalizing:t('Comparing files')
+    };
+    function activityText(a) {
+        return (activityNames[a.kind] || '') + (a.label && a.kind!=='loading' ? ': ' + a.label : '');
+    }
+    function duration(ms) {
+        if (ms < 10000) return (Math.max(0, ms) / 1000).toLocaleString(language, {maximumFractionDigits:1}) + ' s';
+        const total = Math.round(ms / 1000);
+        if (total < 60) return total + ' s';
+        return Math.floor(total / 60) + ' min ' + String(total % 60).padStart(2, '0') + ' s';
+    }
+    const elapsed = since => duration(Date.now() - since);
+    function announce(text) {
+        $('announcer').textContent = '';
+        setTimeout(() => { $('announcer').textContent = text; }, 50);
+    }
+    function setActivity(next) {
+        const wasLive = activity && LIVE.has(activity.kind) && activity.kind !== 'loading';
+        if (wasLive && next?.kind === 'idle' && next.summary)
+            announce(t('Reply complete') + ' · ' + duration(next.summary.duration) + (next.summary.tools ? ' · ' + next.summary.tools + ' ' + (next.summary.tools === 1 ? t('tool') : t('tools')) : ''));
+        activity = next || undefined;
+        const live = activity && LIVE.has(activity.kind);
+        if (live && !ticker) ticker = setInterval(() => { renderUsage(); renderProgress(); }, 1000);
+        if (!live && ticker) { clearInterval(ticker); ticker = undefined; }
+        refreshControls();
+    }
+    function renderProgress() {
+        const progress = $('launch-progress');
+        const loadingModel = requestedModel || (state.phase==='loading' && state.model);
+        progress.hidden = !loadingModel;
+        if (!loadingModel) return;
+        const title = t('Starting ') + (names[loadingModel] || loadingModel) + '…' +
+            (activity?.kind==='loading' && activity.since ? ' ' + elapsed(activity.since) : '') +
+            (system && system.read - system.firstRead > 2**28 ? ' · ' + gigabytes(system.read - system.firstRead) + t(' read from SSD') : '');
+        const detail = activity?.kind==='loading' ? activity.label || '' : '';
+        if (progress.dataset.title !== title || progress.dataset.detail !== detail) {
+            progress.dataset.title = title; progress.dataset.detail = detail;
+            const head = el('span'); head.textContent = title;
+            const line = el('small'); line.textContent = detail;
+            progress.replaceChildren(head, ...(detail ? [line] : []));
+        }
+    }
+    function renderUsage() {
+        const meter = $('context-meter'), u=state.usage;
+        const percent=u ? Math.min(100,Math.round(100*u.used/u.capacity)) : 0;
+        $('context-fill').setAttribute('stroke-dasharray',percent+' 100');
+        meter.dataset.available=String(Boolean(u));
+        meter.dataset.level=percent>=90?'high':percent>=70?'mid':'low';
+        const n=v=>v.toLocaleString(language);
+        meter.title=u ? t('Context window')+' · '+percent+t('% used')+'\n'+n(u.used)+t(' of ')+n(u.capacity)+t(' tokens · latest ds4 sample') :
+            state.phase==='terminal' ? t('See the native terminal status bar for context usage') : t('Context window · waiting for a sample from ds4');
+        meter.setAttribute('aria-label',meter.title);
+        renderStats(u, percent);
+        if(hovered===meter)showTip(meter);
+    }
+    const gigabytes = bytes => (bytes / 2**30).toLocaleString(language, {maximumFractionDigits:1, minimumFractionDigits:1}) + ' GB';
+    // Icons in the codicon style, 24 px grid.
+    const PATHS = {
+        clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 7.5V12l3 2',
+        first: 'M3 12h11 M10 7.5l4.5 4.5-4.5 4.5 M19.5 5v14',
+        zap: 'M13 2.5 4.5 14H11l-1 7.5L19.5 10H13z',
+        tools: 'M14.7 6.3a4 4 0 0 0-5.3 5.3L3.5 17.5l3 3 5.9-5.9a4 4 0 0 0 5.3-5.3l-2.5 2.5-2.4-.6-.6-2.4z',
+        disk: 'M3 7h18v10H3z M7 12h5 M16.5 12h.01',
+        chip: 'M7 7h10v10H7z M10 3v4 M14 3v4 M10 17v4 M14 17v4 M3 10h4 M3 14h4 M17 10h4 M17 14h4',
+        warn: 'M12 3.5 2.5 20h19z M12 10v4 M12 17h.01',
+        read: 'M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z',
+        edit: 'M4 20l1-4.5L16 4.5a2.1 2.1 0 0 1 3 3L8 18.5z',
+        term: 'M3 5h18v14H3z M7 10l3 2-3 2 M13 15h4',
+        search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14z M20.5 20.5l-4.5-4.5',
+        think: 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z M18.5 16l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z',
+        file: 'M14 3H6v18h12V7z M14 3v4h4',
+        web: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M3.5 9h17 M3.5 15h17 M12 3c2.4 2.6 3.6 5.6 3.6 9s-1.2 6.4-3.6 9c-2.4-2.6-3.6-5.6-3.6-9S9.6 5.6 12 3z'
+    };
+    const glyph = (name, cls = '') => '<svg class="glyph' + (cls ? ' ' + cls : '') + '" aria-hidden="true" viewBox="0 0 24 24"><path d="' + PATHS[name] + '"/></svg>';
+    const num = v => v.toLocaleString(language);
+    const decimal = v => v.toLocaleString(language, {maximumFractionDigits:1});
+    function chip(icon, text, tip, cls = '') {
+        const node = el('span', 'stat' + (cls ? ' ' + cls : ''));
+        node.dataset.tip = tip;
+        node.innerHTML = icon ? glyph(icon) : '';
+        if (text instanceof Node) node.append(text); else node.append(String(text));
+        return node;
+    }
+    const unit = text => { const u = el('span','unit'); u.textContent = text; return u; };
+    const pair = (...parts) => { const f = document.createDocumentFragment(); f.append(...parts); return f; };
+    // Generation speed over the turn, drawn as a sparkline.
+    let speedSamples = [], speedTurn;
+    // Live prompt processing from the companion agent: {done, total, rate, at}.
+    let prefill;
+    function sparkline(values) {
+        const w = 28, h = 10, max = Math.max(...values, 1), min = Math.min(...values);
+        const span = Math.max(max - min, max * 0.25, 1);
+        const pts = values.map((v, i) => [values.length === 1 ? w : i * w / (values.length - 1), h - 1 - (v - min) / span * (h - 2)]);
+        const line = pts.map(p => p[0].toFixed(1) + ',' + p[1].toFixed(1)).join(' ');
+        const end = pts[pts.length - 1];
+        const node = el('span','spark');
+        node.innerHTML = '<svg aria-hidden="true" viewBox="0 0 ' + w + ' ' + h + '" width="' + w + '" height="' + h + '"><polyline points="' + line + '"/><circle cx="' + end[0].toFixed(1) + '" cy="' + end[1].toFixed(1) + '" r="1.6"/></svg>';
+        return node;
+    }
+    function meterBar(fraction) {
+        const bar = el('span','meter-bar');
+        const fill = el('i');
+        fill.style.width = Math.round(Math.min(1, Math.max(0, fraction)) * 100) + '%';
+        bar.append(fill);
+        return bar;
+    }
+    const rateText = bytes => bytes >= 2**30 ? decimal(bytes / 2**30) + ' GB/s' : Math.round(bytes / 2**20) + ' MB/s';
+    // Short, readable form of a tool header such as "Reading src/a.js 1:200" or "$ npm test".
+    function toolInfo(label) {
+        const base = path => path.split('/').pop();
+        let m;
+        if ((m = /^google\s+(?:query=)?(.*)$/i.exec(label))) return {icon:'web', kind:'web', text:m[1] || label, extra:''};
+        if ((m = /^visit\s+(?:url=)?(\S+)/i.exec(label))) return {icon:'web', kind:'web', text:m[1].replace(/^https?:\/\//, '').replace(/\/$/, ''), extra:''};
+        if (/^more\b/i.test(label)) return {icon:'read', kind:'read', text:t('Continue reading'), extra:'', more:true};
+        if ((m = /^Reading\s+(\S+)\s*(.*)$/i.exec(label))) return {icon:'read', kind:'read', text:base(m[1]), extra:/^\(whole file\)$/i.test(m[2]) ? '' : m[2]};
+        if ((m = /^(?:edit|write|create|patch|apply_patch|replace)\b\s*(\S+)?/i.exec(label))) return {icon:'edit', kind:'edit', text:m[1] ? base(m[1]) : label, extra:''};
+        if ((m = /^\$\s*(.+)/.exec(label))) return {icon:'term', kind:'term', text:m[1], extra:'', mono:true};
+        if ((m = /^(search|grep|find|glob|list|ls)\b\s*(.*)$/i.exec(label))) return {icon:'search', kind:'read', text:m[1], extra:m[2].replace(/\b(?:path|pattern|query)=/g, '')};
+        return {icon:'tools', kind:'other', text:label, extra:''};
+    }
+    // Memory, SSD and throttling: shown only when they explain a slowdown.
+    function systemChips(busy) {
+        if (!system || !['loading','ready','busy'].includes(state.phase)) return [];
+        const chips = [];
+        const ram = system.ram || 0;
+        const used = gigabytes(system.footprint) + (ram ? ' / ' + Math.round(ram / 2**30) + ' GB' : '');
+        if (system.pressure !== 'normal') {
+            const label = system.pressure === 'critical' ? t('Memory pressure critical') : t('Memory pressure high');
+            chips.push(chip('chip', pair(meterBar(ram ? system.footprint / ram : 1), used), label + ' · ' + t('Memory') + ' ' + used + '\n' + t('macOS is short of memory: generation slows down. Close other apps, or lower context or expert cache in Model settings.'), 'warn'));
+        }
+        const swapGrowth = system.swap - system.swapStart;
+        if (swapGrowth > 2**30) chips.push(chip('warn', t('swap') + ' +' + gigabytes(swapGrowth), t('Swap grown since launch') + ': +' + gigabytes(swapGrowth), 'warn'));
+        if (busy && system.throttledShare > 0.2) chips.push(chip('warn', t('Throttled'), t('Agent throttled by macOS') + '\n' + t('macOS ran the agent at background priority for part of this turn, which slows generation. Keep VS Code in the foreground or check Low Power Mode.'), 'warn'));
+        if (busy && system.readRate > 2**20) chips.push(chip('disk', rateText(system.readRate), t('Reading model weights from the SSD') + ': ' + rateText(system.readRate)));
+        return chips;
+    }
+    function systemSummary() {
+        if (!system) return '';
+        const ram = system.ram ? ' / ' + Math.round(system.ram / 2**30) + ' GB' : '';
+        return t('Memory') + ' ' + gigabytes(system.footprint) + ram + ' · ' + (system.pressure === 'normal' ? t('pressure normal') : system.pressure === 'critical' ? t('Memory pressure critical') : t('Memory pressure high'));
+    }
+    function renderStats(u, percent) {
+        const stats = $('turn-stats');
+        const m = sentDraft!==null && state.phase!=='busy' ? undefined : u?.metrics;
+        const busy = state.phase==='busy' || sentDraft!==null;
+        const live = activity && LIVE.has(activity.kind) && activity.kind!=='loading';
+        const chips = [];
+        const details = [];
+        if (u) details.push(t('Context ') + num(u.used) + ' / ' + num(u.capacity) + ' (' + percent + '%)');
+        if (m && busy) {
+            if (m.prompt!==undefined) details.push(t('Prompt ') + num(m.prompt) + t(' tokens · ') + num(m.cached) + t(' cached'));
+            if (m.prefillTps>0) details.push(t('Prefill ') + decimal(m.prefillTps) + ' tok/s');
+            if (m.stage==='generation' || m.stage==='finished') details.push(t('Generated ') + num(m.generated) + t(' tokens'));
+            if (m.round>0) details.push(t('Tool round ') + m.round);
+        }
+        // Sample generation speed once per second during the turn.
+        const turnKey = activity?.turnStarted || (busy ? 'busy' : undefined);
+        if (turnKey !== speedTurn) { speedTurn = turnKey; speedSamples = []; prefill = undefined; }
+        const generating = busy && m?.stage==='generation' && m.generationTps>0;
+        if (generating) { speedSamples.push(m.generationTps); if (speedSamples.length > 30) speedSamples.shift(); }
+        const speedChip = () => chip('zap', pair(decimal(m.generationTps), unit('tok/s'), ...(speedSamples.length > 1 ? [sparkline(speedSamples)] : [])), t('Generation') + ' ' + decimal(m.generationTps) + ' tok/s' + (details.length ? '\n' + details.join('\n') : ''));
+        if (live) {
+            const now = el('span','stat now');
+            const spinner = el('span','spinner');
+            const info = activity.kind==='tool' || activity.kind==='preparing' ? toolInfo(activity.label || '') : null;
+            const text = el('span', 'label' + (info?.mono ? ' mono' : ''));
+            text.textContent = info ? info.text : activityNames[activity.kind] || '';
+            now.innerHTML = '';
+            now.append(spinner);
+            if (info) now.insertAdjacentHTML('beforeend', glyph(info.icon, info.kind));
+            now.append(text, unit(elapsed(activity.since)));
+            now.dataset.tip = activityText(activity) + ' · ' + elapsed(activity.since);
+            chips.push(now);
+            if (activity.turnStarted && activity.turnStarted!==activity.since)
+                chips.push(chip('clock', elapsed(activity.turnStarted), t('Turn') + ' ' + elapsed(activity.turnStarted)));
+            const reading = activity.kind==='prefill' || activity.kind==='results';
+            const processing = reading && prefill && prefill.total > 0 && Date.now() - prefill.at < 5000 && prefill.done < prefill.total;
+            if (generating) chips.push(speedChip());
+            else if (processing) {
+                const fraction = prefill.done / prefill.total, rest = prefill.rate > 0 ? (prefill.total - prefill.done) / prefill.rate * 1000 : 0;
+                chips.push(chip('zap', pair(meterBar(fraction), Math.round(fraction * 100) + '%', ' ', num(prefill.rate), unit('tok/s'), ...(rest >= 1000 ? [unit('· ~' + duration(rest))] : [])),
+                    t('Processing the prompt') + ': ' + num(prefill.done) + ' / ' + num(prefill.total) + ' ' + t('tokens') + ' · ' + num(prefill.rate) + ' tok/s' + (rest >= 1000 ? ' · ' + t('about') + ' ' + duration(rest) + ' ' + t('left') : '')));
+            }
+            else if (m?.stage==='prefill' && m.prefillTps>0) chips.push(chip('zap', pair(decimal(m.prefillTps), unit('tok/s')), t('Prefill ') + decimal(m.prefillTps) + ' tok/s' + '\n' + details.join('\n')));
+        } else if (!busy && state.phase==='ready') {
+            const ready = el('span','stat');
+            ready.append(el('span','dot ok'), t('Ready'));
+            ready.dataset.tip = [t('Ready') + (names[state.model] ? ' · ' + names[state.model] : ''), ...details, systemSummary()].filter(Boolean).join('\n');
+            chips.push(ready);
+            const sum = activity?.summary;
+            if (sum) {
+                chips.push(chip('clock', duration(sum.duration), t('Last turn') + ' ' + duration(sum.duration)));
+                if (sum.firstOutput!==undefined) chips.push(chip('first', duration(sum.firstOutput), t('first output') + ' ' + duration(sum.firstOutput)));
+                if (sum.tools) chips.push(chip('tools', sum.tools, sum.tools + ' ' + (sum.tools===1 ? t('tool') : t('tools'))));
+                if (sum.tokens) chips.push(chip('', pair(num(sum.tokens), unit('tok')), num(sum.tokens) + ' ' + t('tokens')));
+            }
+        } else if (busy) {
+            const now = el('span','stat now');
+            const text = el('span','label');
+            text.textContent = generating ? t('Generation') : m?.stage==='prefill' ? t('Reading prompt…') : m?.stage==='compacting' ? t('Compacting context…') :
+                m?.stage==='finished' ? t('Generation complete') : t('Waiting for generation…');
+            now.append(el('span','spinner'), text);
+            now.dataset.tip = [text.textContent, ...details].join('\n');
+            chips.push(now);
+            if (generating) chips.push(speedChip());
+        }
+        chips.push(...systemChips(busy || state.phase==='loading'));
+        stats.replaceChildren(...chips);
+        stats.hidden = !chips.length;
+        const summary = chips.map(c => c.dataset.tip.split('\n')[0]).join(' · ');
+        stats.setAttribute('aria-label', t('Agent statistics') + ': ' + summary);
+        stats.dataset.tip = chips.map(c => c.dataset.tip).join('\n');
+        stats.classList.toggle('warn', chips.some(c => c.classList.contains('warn')));
+        $('engine-dot').dataset.state = state.phase==='loading' || requestedModel ? 'loading' : active() ? (chips.some(c => c.classList.contains('warn')) ? 'warn' : busy ? 'busy' : 'ready') : 'off';
+        const dotText = (names[state.model] || names[preferred || configured] || '') + ' · ' + (phases[state.phase] || t('Waiting'));
+        $('engine-dot').dataset.tip = dotText; $('engine-dot').setAttribute('aria-label', dotText);
+        if (hovered && stats.contains(hovered)) showTip(hovered);
+    }
+    let historyItems=[];
+    function closeHistory(focus=false) {
+        $('history-pop').hidden=true; $('history').setAttribute('aria-expanded','false');
+        if(focus) $('history').focus();
+    }
+    // Time of the last message: "14:32" today, "yesterday 09:05", "12 Nov 18:40".
+    function historyTime(time) {
+        const when = new Date(time), today = new Date();
+        const day = d => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+        const clock = new Intl.DateTimeFormat(language, {hour:'2-digit', minute:'2-digit'}).format(when);
+        const days = Math.round((day(today) - day(when)) / 86400000);
+        if (days === 0) return clock;
+        if (days === 1) return t('yesterday') + ' ' + clock;
+        return new Intl.DateTimeFormat(language, {day:'numeric', month:'short', ...(when.getFullYear() !== today.getFullYear() ? {year:'numeric'} : {})}).format(when) + ' ' + clock;
+    }
+    function drawHistory() {
+        const list=$('history-list'); list.replaceChildren();
+        const query=$('history-search').value.trim().toLocaleLowerCase();
+        for(const h of historyItems.filter(v=>v.title.toLocaleLowerCase().includes(query))) {
+            const row=el('button','history-row'), title=el('span'), date=el('small');
+            title.textContent=h.title; date.textContent=historyTime(h.time); date.title=new Intl.DateTimeFormat(language,{dateStyle:'full',timeStyle:'short'}).format(h.time);
+            row.append(title,date);row.onclick=()=>{closeHistory();post('history',{id:h.id});};list.append(row);
+        }
+        if(!list.children.length) list.textContent=query?t('No matching chats'):t('No saved chats');
+    }
+    $('history-search').oninput=drawHistory;
+    $('history').onclick=()=>{ if(!$('history-pop').hidden) return closeHistory(true); post('history'); };
+    document.addEventListener('pointerdown',e=>{
+        if(!e.target.closest('#history-pop,#history')) closeHistory();
+        if(!e.target.closest('#tools')) $('tools').open=false;
+    });
+    document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(!$('history-pop').hidden)closeHistory(true);$('tools').open=false;}});
+    const modeSelector = $('session-mode');
+    modeSelector.addEventListener('change',()=>{
+        const value=modeSelector.value;
+        modeSelector.value=state.selectedMode || 'edit';
+        $('tools').open=false;
+        post('sessionMode',{value});
+    });
+    const languageSelector = $('panel-language');
+    const languagePreference = languageSelector.value;
+    languageSelector.addEventListener('change', () => {
+        const value = languageSelector.value;
+        languageSelector.value = languagePreference;
+        if (value === languagePreference) return;
+        $('tools').open = false;
+        persist();
+        post('language',{value});
+    });
+    $('tools').addEventListener('click',e=>{if(e.target.closest('button'))$('tools').open=false;});
+    function resizeDraft(){
+        const atEnd = nearEnd();
+        draft.style.height='auto';
+        draft.style.height=Math.ceil(draft.scrollHeight)+'px';
+        if (atEnd) conversation.scrollTop = conversation.scrollHeight;
+    }
+    new ResizeObserver(()=>resizeDraft()).observe(document.documentElement);
+    let requestedModel;
+    function requestStart(model) {
+        if(requestedModel) return;
+        requestedModel=model;
+        refreshControls();
+        post('selectModel',{model});
+    }
+    // With one prompt the pinned prompt already says it all: the header shows the project folder instead.
+    function drawTitle() {
+        const title = $('thread-title'), full = title.dataset.full || '';
+        const folder = String(state.cwd || '').split('/').filter(Boolean).pop();
+        const echo = title.classList.contains('echo') && folder;
+        title.textContent = echo ? folder : full || t('New chat');
+        title.classList.toggle('folder', !!echo);
+        title.title = echo ? state.cwd : full;
+    }
+    function refreshControls() {
+        resizeDraft();
+        drawTitle();
+        renderUsage();
+        const model = preferred || configured;
+        const loadingModel=requestedModel || (state.phase==='loading' && state.model);
+        renderProgress();
+        $('model').value = model;
+        $('model').disabled = !!requestedModel || state.phase === 'stopping';
+        const same = model === state.model;
+        $('stop').hidden = !requestedModel && !active() && state.phase !== 'terminal';
+        const runningTurn=state.phase==='busy' || sentDraft!==null;
+        languageSelector.disabled = runningTurn || !!state.pending || !!loadingModel ||
+            state.phase==='stopping' || $('voice').getAttribute('aria-pressed')==='true';
+        modeSelector.value = state.selectedMode || 'edit';
+        modeSelector.disabled = languageSelector.disabled || state.phase==='terminal';
+        const processing = state.phase === 'busy' ||
+            (state.phase === 'ready' && (state.pending || sentDraft !== null));
+        $('turn-spinner').hidden = !processing;
+        $('history').hidden = processing;
+        if (processing && !$('history-pop').hidden) closeHistory();
+        const hasDraft = Boolean(draft.value.trim() || attachments.length);
+        const canFollowUp = state.phase==='busy' && !state.pending && !state.queued && !state.followUpPending && sentDraft===null && hasDraft;
+        $('queue-follow-up').hidden = !canFollowUp || !state.canQueue;
+        $('interrupt-follow-up').hidden = !canFollowUp || !state.canCancel;
+        $('send').hidden=runningTurn;
+        $('interrupt').hidden=!runningTurn;
+        $('interrupt').disabled=state.phase==='busy' && !state.canCancel;
+        $('interrupt').title=$('interrupt').disabled?t('This executable does not support interrupting a single turn'):t('Interrupt this turn');
+        $('start').setAttribute('aria-label', active() && !same ? t('Switch model') : t('Start model'));
+        $('start').disabled = !!requestedModel || state.phase === 'stopping' || (active() && same);
+        $('start').title = active() && !same ? t('Close this session and start the selected model') : t('Start the selected model');
+        $('send').disabled = !!requestedModel || state.phase !== 'ready' || !!state.pending || sentDraft !== null || (!draft.value.trim() && !attachments.length);
+        $('stop').disabled = state.phase === 'stopping';
+        $('restart').disabled = state.phase === 'stopping';
+        $('dot').dataset.phase = state.phase;
+        const status = state.pending && state.phase === 'ready' ? t('Preparing turn') : phases[state.phase] || t('Waiting');
+        $('phase').textContent = status + (active() && names[state.model] ? ' · ' + names[state.model] : '');
+        $('project').hidden = !state.cwd;
+        $('project').textContent = state.cwd || '';
+        $('project').title = state.cwd || '';
+        $('detail').hidden = !state.detail;
+        $('detail').textContent = String(state.detail || '').slice(0, 700);
+        $('status').title = state.pid ? t('Check agent status · PID ') + state.pid : t('Check agent status');
+        drawEmpty();
+        conversation.setAttribute('aria-busy', String(processing));
+        const lastRecord = records.get(lastId);
+        const idle = state.phase === 'ready' && !processing && !requestedModel;
+        for (const resend of document.querySelectorAll('.message-actions .resend')) resend.disabled = !idle;
+        $('turn-actions').hidden = !(idle && state.mode === 'plan' && lastRecord?.assistant);
+    }
+    // The Proxima mark: a P whose bowl is an orbit, a star at its centre and a planet on the ring.
+    const BRAND_MARK = '<svg class="brand-mark" aria-hidden="true" viewBox="0 0 24 24"><defs>'
+        + '<linearGradient id="brand-ink" gradientUnits="userSpaceOnUse" x1="18" y1="3" x2="7" y2="21"><stop offset="0"/><stop offset=".45"/><stop offset="1"/></linearGradient>'
+        + '<mask id="brand-gap" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24"><rect width="24" height="24" fill="#fff"/><circle cx="15.9" cy="5.1" r="2.7" fill="#000"/></mask></defs>'
+        + '<path d="M7 4.2V20.6M12.2 4.2a4.9 4.9 0 1 1 0 9.8a4.9 4.9 0 1 1 0-9.8" fill="none" stroke="url(#brand-ink)" stroke-width="2" stroke-linecap="round" mask="url(#brand-gap)"/>'
+        + '<circle class="brand-star" cx="12.2" cy="9.1" r="1.45"/><circle class="brand-planet" cx="15.9" cy="5.1" r="1.45"/></svg>';
+    function drawEmpty() {
+        const empty = $('empty');
+        const setup = !configuredPaths && !active();
+        const key = setup ? 'setup' : state.phase === 'loading' ? 'loading' : 'idle';
+        if (empty.dataset.key === key) return;
+        empty.dataset.key = key;
+        const hero = el('div','empty-hero' + (key === 'loading' ? ' loading' : ''));
+        hero.innerHTML = BRAND_MARK;
+        if (!setup) {
+            const text = el('div'); text.textContent = key === 'loading' ? t('Loading model…') : t('What are we working on?');
+            hero.append(text); empty.replaceChildren(hero); return;
+        }
+        const card = el('div','setup-card');
+        const title = el('strong'); title.textContent = t('Set up Proxima');
+        const text = el('p'); text.textContent = t('Proxima needs a DwarfStar agent and a GGUF model on this Mac.');
+        const actions = el('div','setup-actions');
+        for (const [type, label, primary] of [['walkthrough', t('Get started'), true], ['configure', t('Configure paths')], ['checkSetup', t('Check setup')]]) {
+            const b = el('button', primary ? 'primary' : '');
+            b.type = 'button'; b.textContent = label;
+            b.addEventListener('click', () => post(type));
+            actions.append(b);
+        }
+        card.append(title, text, actions);
+        hero.append(card);
+        empty.replaceChildren(hero);
+    }
+    function applyState(next, model) {
+        if(next?.phase!=='error' && (state.phase==='error' || next?.phase==='loading')) clearIssue();
+        state = next || {phase: 'stopped'};
+        if(state.phase==='error') presentIssue(state.detail,true);
+        if (Object.hasOwn(names, model)) configured = model;
+        if (preferred === configured) preferred = null;
+        refreshControls();
+    }
+    function requestFollow() {
+        if (!followScroll || scrollTicket) return;
+        scrollTicket = requestAnimationFrame(() => {
+            scrollTicket = 0;
+            if (followScroll) conversation.scrollTop = conversation.scrollHeight;
+        });
+    }
+    function nearEnd() {
+        return conversation.scrollHeight - conversation.scrollTop - conversation.clientHeight < 40;
+    }
+    conversation.addEventListener('scroll', () => {
+        followScroll = nearEnd();
+    }, {passive:true});
+
+    // Store only completed render blocks. Keep a measured shell so unloading
+    // a block does not move the viewport or the parent turn's sticky prompt.
+    let dynamicRendering = true;
+    const blockNamespace = crypto.getRandomValues(new Uint32Array(2)).join('-');
+    let nextBlockId = 0;
+    let activeWrites = 0;
+    const waitingWrites = new Set();
+    const cachedBlocks = new Map();
+    const blockByElement = new WeakMap();
+    let cacheFailed = false;
+
+    function cacheVisibility(entries) {
+        for (const entry of entries) {
+            const block = blockByElement.get(entry.target);
+            if (!block) continue;
+            block.near = entry.isIntersecting;
+            updateBlock(block);
+        }
+    }
+
+    const blockObserver = new IntersectionObserver(cacheVisibility,{
+        root:conversation,rootMargin:'1000px 0px'
+    });
+
+    function updateBlock(block) {
+        waitingWrites.delete(block);
+        if (cacheFailed || block.pending) return;
+        const {element,id} = block;
+        if (block.near && !element.hasChildNodes()) {
+            block.pending = true;
+            post('renderCacheRead',{id});
+        } else if (!block.near && element.hasChildNodes()) {
+            const selection = window.getSelection();
+            if (element.contains(document.activeElement) ||
+                (selection && !selection.isCollapsed && selection.containsNode(element,true))) return;
+            const height = element.getBoundingClientRect().height;
+            if (!height) return;
+            if (block.saved) {
+                element.style.height = height+'px';
+                element.replaceChildren();
+            } else if (activeWrites < 4) {
+                activeWrites++;
+                block.pending = true;
+                post('renderCacheStore',{id,html:element.innerHTML});
+            } else {
+                waitingWrites.add(block);
+            }
+        }
+    }
+
+    const cachedTags = new Set(['P','CODE','STRONG','EM','A','DIV','PRE','BUTTON','SPAN']);
+    const cachedClasses = new Set(['tool-line','tool-line add','tool-line del','tool-call','heading','codeblock','codehead','list-item','list-item nested','marker','quote','rule','table-row','table-rule','file-ref','tok-c','tok-s','tok-n','tok-k','tok-f','tok-add','tok-del']);
+    function restoreBlock(html, element) {
+        // Rebuild only nodes the renderer emits. Never insert cached HTML into
+        // the live document or restore arbitrary attributes from disk.
+        const template = document.createElement('template');
+        template.innerHTML = html;
+        function copy(node, parent) {
+            if (node.nodeType===Node.TEXT_NODE) { parent.append(node.data); return; }
+            if (!cachedTags.has(node.tagName)) return;
+            const clean = el(node.localName);
+            if (cachedClasses.has(node.className)) clean.className = node.className;
+            if (node.tagName==='A') {
+                if (node.className==='file-ref' && FILE_REF.test(node.dataset.file || '')) {
+                    clean.dataset.file = node.dataset.file;
+                    if (/^\d{1,7}$/.test(node.dataset.line || '')) clean.dataset.line = node.dataset.line;
+                    clean.title = t('Open in editor');
+                } else if (/^https?:\/\//.test(node.getAttribute('href') || '')) clean.href = node.getAttribute('href');
+            }
+            if (node.tagName==='BUTTON' && node.dataset.copy==='1') {
+                clean.type = 'button';
+                clean.dataset.copy = '1';
+                clean.setAttribute('aria-label',t('Copy code block'));
+            }
+            parent.append(clean);
+            for (const child of node.childNodes) copy(child,clean);
+        }
+        for (const child of template.content.childNodes) copy(child,element);
+    }
+
+    function receiveCachedBlock(data) {
+        const block = cachedBlocks.get(data.id);
+        if (!block) return;
+        block.pending = false;
+        if (data.storing) activeWrites--;
+        if (data.failed) {
+            cacheFailed = true;
+            post('renderCacheRecover');
+            return;
+        }
+        if (data.storing) {
+            block.saved = true;
+        } else {
+            restoreBlock(data.html,block.element);
+            block.element.style.height = '';
+        }
+        updateBlock(block);
+        while (activeWrites < 4 && waitingWrites.size) updateBlock(waitingWrites.values().next().value);
+    }
+
+    function sealBlock(record) {
+        const blockElement = record.body;
+        if (!dynamicRendering || cacheFailed || !record.assistant || !blockElement.hasChildNodes()) return;
+        const block = {element:blockElement,start:record.blockStart,end:record.offset,id:'render-'+blockNamespace+'-'+(++nextBlockId),near:true};
+        cachedBlocks.set(block.id,block);
+        blockByElement.set(blockElement,block);
+        blockObserver.observe(blockElement);
+        record.blocks.push(block);
+        record.blockStart = record.offset;
+        record.body = el('div','render-block');
+        blockElement.after(record.body);
+    }
+
+    // Inline Markdown subset. File references (`src/a.js:12`, src/a.js) become
+    // links the host validates and opens; only http(s) URLs get an href.
+    const FILE_REF = /^(?:\.{0,2}\/)?(?:[\w@.+-]+\/)*[\w@+-][\w@.+-]*\.[A-Za-z][\w]{0,7}(?::\d{1,7}(?::\d{1,5})?)?$/;
+    const tokens = new RegExp([
+        '`[^`\n]+`', '\\*\\*[^*\n]+\\*\\*', '__[^_\n]+__',
+        '\\[[^\\]\n]{1,300}\\]\\(https?://[^\\s)]{1,2000}\\)', 'https?://[^\\s<>()`]{1,2000}',
+        '(?<![\\w*])\\*(?![\\s*])[^*\n]{1,300}?(?<![\\s*])\\*(?![\\w*])',
+        '(?<![\\w/.@-])(?:\\.{0,2}/)?(?:[\\w@.+-]+/)+[\\w@+-][\\w@.+-]*\\.[A-Za-z]\\w{0,7}(?::\\d{1,7})?(?![\\w/])',
+        '(?<![\\w/.@-])[\\w@+-][\\w@.+-]*\\.[A-Za-z]\\w{0,7}:\\d{1,7}(?![\\w/])'
+    ].join('|'), 'g');
+    function fileLink(text, child) {
+        const [, file, line] = /^(.+?)(?::(\d+))?(?::\d+)?$/.exec(text);
+        const link = el('a', 'file-ref');
+        link.dataset.file = file;
+        if (line) link.dataset.line = line;
+        link.title = t('Open in editor');
+        link.append(child);
+        return link;
+    }
+    function inline(node, line) {
+        tokens.lastIndex = 0;
+        let start = 0;
+        for (let count = 0, match; count < 80 && (match = tokens.exec(line)); count++) {
+            node.append(line.slice(start, match.index));
+            const expr = match[0];
+            let content;
+            if (expr[0] === '`') {
+                content = el('code');
+                content.textContent = expr.slice(1, -1);
+                if (FILE_REF.test(content.textContent)) content = fileLink(content.textContent, content);
+            } else if (expr.startsWith('**') || expr.startsWith('__')) {
+                content = el('strong');
+                content.textContent = expr.slice(2, -2);
+            } else if (expr[0] === '*') {
+                content = el('em');
+                content.textContent = expr.slice(1, -1);
+            } else if (expr[0] === '[') {
+                const split = expr.indexOf('](');
+                content = el('a');
+                content.href = expr.slice(split + 2, -1);
+                content.textContent = expr.slice(1, split);
+            } else if (/^https?:/.test(expr)) {
+                const url = expr.replace(/[.,;:!?]+$/, '');
+                content = el('a');
+                content.href = content.textContent = url;
+                tokens.lastIndex = match.index + url.length;
+            } else {
+                content = fileLink(expr, expr);
+            }
+            node.append(content);
+            start = tokens.lastIndex;
+        }
+        node.append(line.slice(start));
+    }
+    function codeBlock(parent, lang) {
+        const block = el('div','codeblock');
+        const bar = el('div','codehead');
+        const language = el('span');
+        language.textContent = lang.slice(0, 32) || t('Code');
+        const copy = el('button');
+        copy.type = 'button';
+        copy.dataset.copy = '1';
+        copy.textContent = t('Copy');
+        copy.setAttribute('aria-label', t('Copy code block'));
+        const pre = el('pre');
+        const code = el('code');
+        pre.append(code);
+        bar.append(language, copy);
+        block.append(bar, pre);
+        parent.append(block);
+        return code;
+    }
+    // Keep only the unfinished line as text. On newline it is formatted once;
+    // streamed chunks never cause a re-render of the earlier conversation.
+    function addPart(record, text) {
+        if (!text.length) return;
+        if (!record.preview) {
+            if (record.code) {
+                record.preview = document.createTextNode('');
+                record.code.append(record.preview);
+            } else {
+                record.preview = el('p');
+                record.previewText = document.createTextNode('');
+                record.preview.append(record.previewText);
+                record.body.append(record.preview);
+            }
+        }
+        (record.previewText || record.preview).appendData(text);
+    }
+    function finishLine(record, newline) {
+        const line = (record.preview ? record.preview.textContent : '').replace(/\r$/, '');
+        if (record.assistant && line.startsWith(TOOL_PREFIX) && !record.code) {
+            if (record.preview) record.preview.remove();
+            record.preview = null; record.previewText = null;
+            startTool(record, line.slice(TOOL_PREFIX.length).trim().replace(/\.\.\.$/, '').trim());
+            return;
+        }
+        if (record.mode === 'tool') {
+            // Tool arguments and output are shown as written, without Markdown.
+            const row = record.preview || record.body.appendChild(el('p'));
+            row.className = /^\+ /.test(line) ? 'tool-line add' : /^- /.test(line) ? 'tool-line del' : 'tool-line';
+            row.textContent = line;
+            record.preview = null; record.previewText = null;
+            return;
+        }
+        const fence = /^ {0,3}(`{3,}|~{3,})([^\n]*)$/.exec(line);
+        if (fence && (!record.code || (fence[1][0] === record.fence[0] &&
+                                      fence[1].length >= record.fence.length && !fence[2].trim()))) {
+            if (record.preview) record.preview.remove();
+            if (record.code) {
+                window.highlightCodeBlock?.(record.code, record.lang);
+                record.code = null;
+            } else {
+                record.lang = fence[2].trim().split(/\s/)[0];
+                record.code = codeBlock(record.body, fence[2].trim());
+                record.fence = fence[1];
+            }
+        } else if (record.code) {
+            if (record.preview) record.preview.data = line + (newline ? '\n' : '');
+            else if (newline) record.code.append('\n');
+        } else {
+            const row = record.preview || record.body.appendChild(el('p'));
+            row.replaceChildren();
+            const heading = /^(#{1,6})[ \t]+(.+)$/.exec(line);
+            const item = !heading && /^([ \t]*)([-*+]|\d{1,4}[.)])[ \t]+(.+)$/.exec(line);
+            const quote = !heading && !item && /^>[ \t]?(.*)$/.exec(line);
+            let body = line;
+            if (heading) { row.className = 'heading'; body = heading[2]; }
+            else if (/^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/.test(line)) { row.className = 'rule'; body = ''; }
+            else if (/^ {0,3}\|?(?:[ \t]*:?-{3,}:?[ \t]*\|)+[ \t]*:?-*:?[ \t]*\|?[ \t]*$/.test(line)) { row.className = 'table-rule'; body = ''; }
+            else if (/^ {0,3}\|.*\|[ \t]*$/.test(line)) { row.className = 'table-row'; }
+            else if (item) {
+                row.className = item[1].replace(/\t/g,'  ').length >= 2 ? 'list-item nested' : 'list-item';
+                const marker = el('span','marker');
+                marker.textContent = /\d/.test(item[2]) ? item[2] : '•';
+                row.append(marker);
+                body = item[3];
+            } else if (quote) { row.className = 'quote'; body = quote[1]; }
+            inline(row, body);
+        }
+        record.preview = null;
+        record.previewText = null;
+    }
+    // Live events from the companion agent: ESC ] 7770 ; <event> BEL.
+    const EVENT = /\x1b\]7770;([^\x07\x1b]{1,90})\x07/g;
+    const TOOL_PREFIX = '🛠️ ';
+    function append(record, text) {
+        let last = 0;
+        for (const match of text.matchAll(EVENT)) {
+            appendText(record, text.slice(last, match.index));
+            panelEvent(record, match[1]);
+            last = match.index + match[0].length;
+        }
+        appendText(record, text.slice(last));
+    }
+    // Finish the current line and continue the reply inside another container.
+    function moveBody(record, container) {
+        if (record.preview) finishLine(record, false);
+        record.code = null;
+        const old = record.body;
+        if (old.hasChildNodes()) {
+            sealBlock(record);
+            if (record.body === old) record.body = el('div','render-block');
+        }
+        container.append(record.body);
+    }
+    function startTool(record, label) {
+        if (!record.events) {
+            const row = record.body.appendChild(el('p','tool-call'));
+            row.textContent = label;
+            return;
+        }
+        if (record.executed) { record.tools = []; record.executed = false; }
+        const details = el('details','tool');
+        const info = toolInfo(label);
+        details.dataset.kind = info.kind;
+        if (info.more) details.dataset.more = '1';
+        const summary = el('summary');
+        summary.dataset.tip = label;
+        summary.innerHTML = glyph(info.icon, info.kind);
+        const name = el('span','tool-label' + (info.mono ? ' mono' : ''));
+        name.textContent = info.text;
+        if (info.extra) { const extra = el('span','tool-extra'); extra.textContent = info.extra; name.append(' ', extra); }
+        const time = el('span','tool-time');
+        const status = el('span','tool-state');
+        summary.append(name, time, status);
+        summary.setAttribute('aria-label', label);
+        const body = el('div','tool-body');
+        details.append(summary, body);
+        record.article.append(details);
+        record.tools.push({details, body, status, time, started: Date.now()});
+        record.mode = 'tool';
+        moveBody(record, body);
+        record.mode = 'tool';
+    }
+    function panelEvent(record, event) {
+        if (!record.assistant) return;
+        let match;
+        if (event === 'events') { record.events = true; return; }
+        if (event === 'think-tool') {
+            endIgnoredCall(record);
+            const row = el('div','ignored-call');
+            row.innerHTML = glyph('warn');
+            const name = el('span','tool-label');
+            name.textContent = t('Tool call written in the reasoning, ignored');
+            const time = el('span','tool-time');
+            row.append(name, time);
+            row.dataset.tip = t('The model wrote a tool call inside its reasoning. The agent does not run calls written there, so the model has to repeat it after the reasoning.');
+            row.tabIndex = 0;
+            if (record.thinking) record.thinking.after(row);
+            else { record.article.append(row); moveBody(record, record.article); }
+            record.ignoredCall = {row, time, started: Date.now()};
+            return;
+        }
+        if (event === 'think') {
+            if (record.thinking) return;
+            const details = el('details','thinking');
+            details.open = true;
+            details.classList.add('live');
+            const summary = el('summary');
+            summary.innerHTML = glyph('think');
+            const name = el('span','tool-label');
+            name.textContent = t('Reasoning');
+            const time = el('span','tool-time');
+            summary.append(name, time);
+            details.append(summary);
+            details.dataset.started = String(Date.now());
+            record.article.append(details);
+            record.thinking = details;
+            record.mode = 'text';
+            moveBody(record, details);
+        } else if (event === '/think') {
+            closeThinking(record);
+            moveBody(record, record.article);
+        } else if ((match = /^run (\d+)/.exec(event))) {
+            endIgnoredCall(record);
+            const tool = record.tools[Number(match[1]) - 1];
+            if (!tool) return;
+            tool.details.classList.add('running');
+            tool.started = Date.now();
+            tool.status.setAttribute('aria-label', t('Running'));
+            record.mode = 'tool';
+            moveBody(record, tool.body);
+            record.mode = 'tool';
+        } else if ((match = /^done (\d+)(.*)$/.exec(event))) {
+            const tool = record.tools[Number(match[1]) - 1];
+            if (tool) {
+                showResult(tool, match[2]);
+                tool.details.classList.remove('running');
+                tool.details.classList.add('done');
+                tool.status.innerHTML = glyph('check');
+                stamp(tool.time, Date.now() - tool.started);
+                markEmpty(tool.details);
+                tool.status.setAttribute('aria-label', t('Done'));
+            }
+            record.executed = true;
+            record.mode = 'text';
+            moveBody(record, record.article);
+        }
+    }
+    // Plain words for the tool errors people meet most.
+    function errorReason(why) {
+        if (/user denied Chrome browser start/i.test(why)) return t('Chrome start not allowed (denied, or no answer within 30 s)');
+        if (/Operation not permitted|getaddrinfo|Could not resolve|connect .* failed/i.test(why)) return t('network blocked by the sandbox or unreachable');
+        if (/^interrupted$/i.test(why)) return t('interrupted');
+        if (/Tool unavailable in this panel mode/i.test(why)) return t('not allowed in this session mode');
+        return why;
+    }
+    // What the model received from a tool, measured by the companion agent:
+    // "b=15234 read=1-487 part", "entries=14 more", "matches=0", "err".
+    function showResult(tool, fields) {
+        const f = {};
+        // file= and why= take the rest of the line: names and reasons have spaces.
+        const named = / (file|why)=(.*)$/.exec(fields);
+        if (named) { f[named[1]] = named[2]; fields = fields.slice(0, named.index); }
+        for (const token of fields.trim().split(/\s+/)) {
+            const [key, value] = token.split('=');
+            if (key) f[key] = value ?? true;
+        }
+        const plural = (n, one, many) => num(n) + ' ' + (n === 1 ? t(one) : t(many));
+        let text = '';
+        if (f.err) text = t('error') + (f.why ? ': ' + errorReason(f.why) : '');
+        else if (typeof f.read === 'string') {
+            const [first, last] = f.read.split('-').map(Number);
+            if (last >= first) text = (tool.details.dataset.more ? t('lines') + ' ' + num(first) + '–' + num(last) : plural(last - first + 1, 'line', 'lines')) + (f.part ? ' · ' + t('partial') : '');
+            const name = tool.details.dataset.more && f.file && tool.details.querySelector(':scope > summary .tool-label');
+            if (name) name.textContent = t('Continue reading') + ' ' + f.file;
+        } else if (f.entries !== undefined) text = plural(Number(f.entries), 'entry', 'entries') + (f.more ? '+' : '');
+        else if (f.matches !== undefined) text = Number(f.matches) ? plural(Number(f.matches), 'match', 'matches') : t('no matches');
+        const summary = tool.details.querySelector(':scope > summary');
+        const bytes = Number(f.b);
+        if (f.why && summary) summary.dataset.tip = (summary.dataset.tip || '') + '\n' + t('Error') + ': ' + f.why;
+        if (bytes > 0 && summary) {
+            const size = bytes < 1024 ? bytes + ' B' : decimal(bytes / 1024) + ' KB';
+            summary.dataset.tip = (summary.dataset.tip || '') + '\n' + t('Sent to the model') + ': ' + size;
+        }
+        if (!text || !summary) return;
+        const result = el('span', 'tool-result' + (f.err ? ' err' : ''));
+        result.textContent = text;
+        if (typeof f.read === 'string') summary.querySelector('.tool-extra')?.remove();
+        summary.querySelector('.tool-time').before(result);
+        summary.setAttribute('aria-label', summary.getAttribute('aria-label') + ', ' + text);
+    }
+    // A tool or reasoning block with no visible text: reads and lists show
+    // their result only to the model, and a round can skip reasoning.
+    function blockEmpty(details) {
+        const body = details.classList.contains('tool') ? details.querySelector('.tool-body') : details;
+        if (!body || body.querySelector('.render-block[style*="height"]')) return false;
+        for (const node of body.children) if (node.tagName !== 'SUMMARY' && node.textContent.trim()) return false;
+        return true;
+    }
+    function markEmpty(details) {
+        const empty = blockEmpty(details);
+        details.classList.toggle('empty', empty);
+        if (empty) details.open = false;
+        details.querySelector(':scope > summary')?.setAttribute('aria-disabled', String(empty));
+    }
+    $('messages').addEventListener('click', event => {
+        const summary = event.target instanceof Element && event.target.closest('summary');
+        const details = summary?.parentElement;
+        if (details?.matches('details.tool, details.thinking') && !details.open && blockEmpty(details)) event.preventDefault();
+    }, true);
+    // Durations under 0.1 s come from replayed history and say nothing.
+    function stamp(node, ms) {
+        if (!node || !(ms >= 100)) return;
+        node.textContent = duration(ms);
+        node.dataset.ms = String(ms);
+    }
+    // After a turn, fold each run of two or more steps into one row of counters.
+    function groupSteps(record) {
+        const isStep = node => node.matches?.('details.tool') && !node.classList.contains('live');
+        let run = [];
+        const flush = () => {
+            if (run.length < 2) { run = []; return; }
+            const group = el('details','steps');
+            const summary = el('summary');
+            const counts = {read:0, edit:0, term:0, web:0, other:0};
+            let thinkMs = 0, total = 0;
+            for (const step of run) {
+                const ms = Number(step.querySelector('.tool-time')?.dataset.ms) || 0;
+                total += ms;
+                if (step.classList.contains('thinking')) thinkMs += ms || 1;
+                else counts[step.dataset.kind in counts ? step.dataset.kind : 'other']++;
+            }
+            const parts = [], tips = [];
+            const add = (icon, cls, text, tip) => {
+                const item = el('span','step-count');
+                item.innerHTML = glyph(icon, cls);
+                item.append(text);
+                parts.push(item); tips.push(tip);
+            };
+            if (thinkMs) add('think', '', thinkMs > 1 ? duration(thinkMs) : '', t('Reasoning') + (thinkMs > 1 ? ' ' + duration(thinkMs) : ''));
+            if (counts.read) add('read', 'read', String(counts.read), counts.read + ' ' + t('reads'));
+            if (counts.edit) add('edit', 'edit', String(counts.edit), counts.edit + ' ' + t('edits'));
+            if (counts.term) add('term', 'term', String(counts.term), counts.term + ' ' + t('commands'));
+            if (counts.web) add('web', 'web', String(counts.web), counts.web + ' ' + t('web requests'));
+            // Failures stay visible in the folded row.
+            const failed = run.filter(step => step.querySelector('.tool-result.err')).length;
+            if (failed) add('warn', 'err', String(failed), failed + ' ' + (failed === 1 ? t('error') : t('errors')));
+            if (counts.other) add('tools', 'other', String(counts.other), counts.other + ' ' + t('other tools'));
+            const time = el('span','tool-time');
+            stamp(time, total);
+            summary.append(...parts, time);
+            summary.dataset.tip = tips.join(' · ');
+            summary.setAttribute('aria-label', t('Steps') + ': ' + tips.join(', '));
+            run[0].before(group);
+            group.append(summary, ...run);
+            run = [];
+        };
+        for (const node of [...record.article.children]) {
+            if (isStep(node)) run.push(node); else flush();
+        }
+        flush();
+    }
+    function endIgnoredCall(record) {
+        if (!record.ignoredCall) return;
+        stamp(record.ignoredCall.time, Date.now() - record.ignoredCall.started);
+        record.ignoredCall = null;
+    }
+    function closeThinking(record) {
+        if (!record.thinking) return;
+        stamp(record.thinking.querySelector('.tool-time'), Date.now() - Number(record.thinking.dataset.started));
+        record.thinking.classList.remove('live');
+        markEmpty(record.thinking);
+        endIgnoredCall(record);
+        record.thinking = null;
+    }
+    function appendText(record, text) {
+        let start = 0;
+        for (let end = text.indexOf('\n'); end !== -1; end = text.indexOf('\n',start)) {
+            addPart(record, text.slice(start,end));
+            record.offset += end-start+1;
+            finishLine(record, true);
+            if (!record.code && record.body.childElementCount >= 48) sealBlock(record);
+            start = end + 1;
+        }
+        addPart(record, text.slice(start));
+        record.offset += text.length-start;
+    }
+    function finishLast() {
+        const last = records.get(lastId);
+        if (!last) return;
+        if (last.preview) finishLine(last, false);
+        last.code = null;
+        if (last.thinking) { closeThinking(last); }
+        endIgnoredCall(last);
+        for (const tool of last.tools || []) tool.details.classList.remove('running');
+        last.mode = 'text';
+        sealBlock(last);
+        if (last.assistant && last.events) {
+            for (const tool of last.tools || []) markEmpty(tool.details);
+            groupSteps(last);
+        }
+        if (last.assistant && !last.actions && last.article.textContent.trim()) {
+            // Outside the render blocks, so dynamic rendering never caches them.
+            const actions = el('div','message-actions');
+            const copy = el('button','icon');
+            copy.type = 'button';
+            copy.dataset.copyMessage = last.id;
+            copy.title = t('Copy reply'); copy.setAttribute('aria-label', t('Copy reply'));
+            copy.innerHTML = ICON_COPY;
+            const resend = el('button','icon resend');
+            resend.type = 'button';
+            resend.dataset.resend = '1';
+            resend.title = t('Send the last prompt again'); resend.setAttribute('aria-label', t('Send the last prompt again'));
+            resend.innerHTML = ICON_RESEND;
+            // Copy only when there is an answer: it leaves out reasoning and tools.
+            const answer = [...last.article.children].some(node => node.classList.contains('render-block') &&
+                (node.textContent.trim() || node.style.height));
+            actions.append(...(answer ? [copy] : []), resend);
+            last.article.append(actions);
+            last.actions = actions;
+        }
+    }
+    const svg = path => '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+path+'"/></svg>';
+    const ICON_COPY = svg('M9 9h10v10H9z M5 15V5h10');
+    const ICON_RESEND = svg('M4 12a8 8 0 1 0 2.4-5.7 M4 4v4.5h4.5');
+    const ICON_RESTORE = svg('M9 14 4 9l5-5 M4 9h10.5a5.5 5.5 0 0 1 0 11H11');
+    function message(item) {
+        if (item.id === null || item.id === undefined || typeof item.text !== 'string') return;
+        const id = String(item.id);
+        let record = records.get(id);
+        if (!record) {
+            finishLast();
+            const box = el('article','message');
+            const role = item.role === 'user' ? 'user' : item.role === 'system' ? 'system' : 'assistant';
+            box.dataset.role = role;
+            const author = el('div','author');
+            author.textContent = role === 'user' ? t('You') : role === 'system' ? t('Session') : 'Proxima';
+            const body = el('div','render-block');
+            box.append(author,body);
+            const messages = $('messages');
+            let group = messages.lastElementChild;
+            if (role==='user' || !group) {
+                group = el('div','chat-turn');
+                messages.append(group);
+            }
+            group.append(box);
+            record = {id:item.id, actions:null, lang:'', body, article:box, tools:[], mode:'text', events:false, executed:false, thinking:null, blocks:[], blockStart:0, offset:0, assistant:role==='assistant', displayed:0, limitNotice:null, code:null, fence:'', preview:null, previewText:null};
+            if(role==='user' && !$('thread-title').dataset.named){$('thread-title').dataset.full=item.text.split('\n')[0].slice(0,80);$('thread-title').dataset.named='1';}
+            if(role==='user') { $('thread-title').classList.toggle('echo', $('messages').querySelectorAll('article[data-role="user"]').length <= 1); drawTitle(); }
+            records.set(id,record);
+            lastId = id;
+            $('empty').hidden = true;
+        }
+        if (record.limitNotice) return;
+        const limit = record.assistant && maxResponseCharacters;
+        const available = limit ? limit - record.displayed : item.text.length;
+        let text = item.text.slice(0, available);
+        if (text.length < item.text.length && /[\uD800-\uDBFF]$/.test(text)) text = text.slice(0,-1);
+        append(record, text);
+        record.displayed += text.length;
+        if (record.actions && text) record.article.append(record.actions);
+        if (text.length < item.text.length) {
+            if (record.preview) finishLine(record,false);
+            record.limitNotice = el('small');
+            record.limitNotice.textContent = t('Display limit reached. Set Max Response Characters to 0 to show the full response.');
+            record.body.after(record.limitNotice);
+        }
+        requestFollow();
+    }
+    function revealMatch(id,offset) {
+        const record=records.get(String(id));
+        if (!record) return;
+        const block=record.blocks.find(item=>offset>=item.start && offset<item.end);
+        if (offset>=record.displayed && record.limitNotice) {
+            notice(t('This match is beyond the response display limit.'));
+            return;
+        }
+        const element=block?.element || record.body;
+        if (!element.hasChildNodes() && block) {
+            block.near = true;
+            updateBlock(block);
+        }
+        followScroll=false;
+        element.scrollIntoView({block:'center'});
+        element.classList.add('search-match');
+        setTimeout(()=>element.classList.remove('search-match'),1600);
+    }
+    function resetMessages() {
+        blockObserver.disconnect();
+        cachedBlocks.clear();
+        waitingWrites.clear();
+        activeWrites = 0;
+        post('renderCacheReset');
+        records.clear(); delete $('thread-title').dataset.named; delete $('thread-title').dataset.full; $('thread-title').classList.remove('echo'); drawTitle();
+        lastId = undefined;
+        $('messages').replaceChildren();
+        $('empty').hidden = false;
+    }
+    function setChanges(items, partial) {
+        const files = $('change-files');
+        files.replaceChildren();
+        const changes = Array.isArray(items) ? items : [];
+        $('review').hidden = !changes.length && !partial;
+        $('partial').hidden = !partial;
+        for (const id of ['review-all','undo-all','keep-all']) $(id).hidden = !changes.length;
+        const n = changes.length;
+        $('change-title').textContent = n === 1 ? t('1 file') : n + ' ' + t('files');
+        const sum = key => changes.reduce((total, change) => total + (change[key] || 0), 0);
+        drawStats($('change-stats'), sum('added'), sum('removed'));
+        $('changes-toggle').dataset.tip = (n === 1 ? t('1 file changed') : n + t(' files changed')) + ' · +' + sum('added') + ' −' + sum('removed');
+        const labels = {created:t('Created'), modified:t('Modified'), deleted:t('Deleted')};
+        const letters = {created:'A', modified:'M', deleted:'D'};
+        for (const change of changes.slice(0, 120)) {
+            const li = el('li');
+            const open = el('button','change-open');
+            open.type = 'button';
+            const kind = change.kind in letters ? change.kind : 'modified';
+            const badge = el('span','badge '+kind);
+            badge.innerHTML = glyph('file');
+            badge.dataset.letter = letters[kind];
+            const slash = change.relativePath.lastIndexOf('/');
+            const name = el('span','name');
+            name.textContent = change.relativePath.slice(slash + 1);
+            const dir = el('span','dir');
+            dir.textContent = slash > 0 ? change.relativePath.slice(0, slash) : '';
+            const stats = el('span','diffbar');
+            drawStats(stats, change.added || 0, change.removed || 0);
+            stats.dataset.tip = '+' + (change.added || 0) + ' −' + (change.removed || 0);
+            open.append(badge, name, dir);
+            open.title = labels[kind] + ' · ' + change.relativePath;
+            open.setAttribute('aria-label', labels[kind] + ' ' + change.relativePath + ', +' + (change.added || 0) + ' −' + (change.removed || 0) + '. ' + t('Open diff'));
+            open.addEventListener('click', () => post('diff', {path:change.relativePath}));
+            const restore = el('button','icon');
+            restore.type = 'button';
+            restore.innerHTML = ICON_RESTORE;
+            restore.title = t('Restore file');
+            restore.setAttribute('aria-label',t('Restore file')+' '+change.relativePath);
+            restore.addEventListener('click',()=>post('revertChange',{path:change.relativePath}));
+            li.append(open, stats, restore);
+            files.append(li);
+        }
+        if (changes.length > 120) {
+            const li = el('li');
+            const choose = el('button');
+            choose.type = 'button';
+            choose.textContent = t('Choose from all files…');
+            choose.addEventListener('click', () => post('diff'));
+            li.append(choose);
+            files.append(li);
+        }
+    }
+    // Five blocks split between added and removed lines, as GitHub draws a diffstat.
+    function drawStats(node, added, removed) {
+        const total = added + removed;
+        const blocks = [];
+        if (total) {
+            const green = removed ? Math.min(4, Math.max(added ? 1 : 0, Math.round(5 * added / total))) : 5;
+            const red = added ? Math.min(5 - green, Math.max(1, Math.round(5 * removed / total))) : 5;
+            for (let i = 0; i < 5; i++) blocks.push(el('i', i < green ? 'a' : i < green + red ? 'd' : ''));
+        }
+        node.replaceChildren(...blocks);
+        node.setAttribute('aria-label', '+' + added + ' −' + removed);
+        node.setAttribute('role', 'img');
+    }
+    async function copyCode(text) {
+        try {
+            if (navigator.clipboard) {
+                await navigator.clipboard.writeText(text);
+                return true;
+            }
+        } catch { /* Fall back to the selected text in this webview. */ }
+        const previous = document.activeElement;
+        const copy = el('textarea','sr-only');
+        copy.readOnly = true;
+        copy.value = text;
+        document.body.append(copy);
+        copy.select();
+        let success = false;
+        try { success = document.execCommand('copy'); } catch {}
+        copy.remove();
+        if (previous instanceof HTMLElement) previous.focus({preventScroll:true});
+        return success;
+    }
+    $('messages').addEventListener('click', async event => {
+        const ref = event.target instanceof Element && event.target.closest('a.file-ref');
+        if (ref) {
+            event.preventDefault();
+            post('openFile', {path: ref.dataset.file, line: Number(ref.dataset.line) || 0});
+            return;
+        }
+        const action = event.target instanceof Element && event.target.closest('button[data-copy-message],button[data-resend]');
+        if (action) {
+            if (action.dataset.resend) post('resend'); else post('copyMessage', {id: Number(action.dataset.copyMessage)});
+            return;
+        }
+        const target = event.target instanceof Element && event.target.closest('button[data-copy]');
+        if (!target) return;
+        const code = target.closest('.codeblock').querySelector('code');
+        notice(await copyCode(code.textContent) ? t('Code copied.') : t('Select and copy the code block.'));
+    });
+    function send(followUp) {
+        if (!followUp && state.phase==='busy' && !$('queue-follow-up').hidden) followUp='queue';
+        if (!followUp && $('send').disabled) {
+            if (state.phase==='stopped' && draft.value.trim()) notice(t('Start the model to send your draft.'));
+            return;
+        }
+        sentDraft = draft.value;
+        notice('');
+        refreshControls();
+        outgoing = [sentDraft, attachments.length ? 'Attached local files (read from disk):\n'+attachments.map(p=>JSON.stringify(p)).join('\n') : ''].filter(Boolean).join('\n\n');
+        post(followUp?'followUp':'send', {text:outgoing,interrupt:followUp==='interrupt'});
+    }
+    let prompts = [];
+    let recalled = -1;
+    let draftBeforeRecall;
+    function recallPrompt(event) {
+        if (!['ArrowUp','ArrowDown'].includes(event.key) || event.isComposing || event.keyCode===229 ||
+            event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+            draft.selectionStart!==draft.selectionEnd || !prompts.length) return;
+        const older = event.key==='ArrowUp';
+        const pos = draft.selectionStart;
+        if (!older && recalled<0) return;
+        // A newline proves there is another row. At the two outer paragraphs,
+        // ask Chromium where the rendered line ends, including soft wrapping.
+        const value = draft.value;
+        if (older ? value.lastIndexOf('\n',pos-1)>=0 && pos>0 : value.indexOf('\n',pos)>=0) return;
+        const edge = older ? 0 : value.length;
+        if (pos!==edge) {
+            const selection = window.getSelection();
+            if (typeof selection?.modify!=='function') return;
+            const top = draft.scrollTop;
+            selection.modify('extend',older?'backward':'forward','lineboundary');
+            const boundary = older ? draft.selectionStart : draft.selectionEnd;
+            draft.setSelectionRange(pos,pos);
+            draft.scrollTop = top;
+            if (boundary!==edge) return;
+        }
+        event.preventDefault();
+        if (recalled<0) draftBeforeRecall = {text:draft.value,pos};
+        recalled = older ? Math.min(recalled+1,prompts.length-1) : recalled-1;
+        draft.value = recalled<0 ? draftBeforeRecall.text : prompts[recalled];
+        const caret = recalled<0 ? draftBeforeRecall.pos : 0;
+        draft.setSelectionRange(caret,caret);
+        refreshControls();
+        persist();
+    }
+    const suggestions = $('reference-suggestions');
+    let referenceRequest = 0, referenceTimer, referenceToken, referenceChoices=[], selectedReference=0;
+
+    function hideReferences() {
+        clearTimeout(referenceTimer);
+        referenceRequest++;
+        referenceToken=undefined;
+        referenceChoices=[];
+        suggestions.hidden=true;
+        draft.removeAttribute('aria-activedescendant');
+    }
+    function requestReferences() {
+        hideReferences();
+        if (draft.selectionStart!==draft.selectionEnd) return;
+        const end=draft.selectionStart;
+        const match=/(?:^|\s)@([^\s"]{0,256})$/.exec(draft.value.slice(0,end));
+        if (!match || /[@]/.test(match[1])) return;
+        referenceToken={start:end-match[1].length-1,end};
+        const request=referenceRequest;
+        referenceTimer=setTimeout(()=>post('referenceSuggestions',{query:match[1],request}),180);
+    }
+    function markReference() {
+        for (const [index,button] of [...suggestions.children].entries())
+            button.setAttribute('aria-selected',String(index===selectedReference));
+        draft.setAttribute('aria-activedescendant','reference-'+selectedReference);
+        suggestions.children[selectedReference]?.scrollIntoView({block:'nearest'});
+    }
+    function insertReference(value) {
+        if (!referenceToken) return;
+        const text='@'+JSON.stringify(value)+' ';
+        const {start,end}=referenceToken;
+        if (draft.value.length-end+start+text.length>draft.maxLength) return;
+        hideReferences();
+        draft.setRangeText(text,start,end,'end');
+        draft.focus();
+        persist();
+        refreshControls();
+    }
+    function showReferences(data) {
+        if (data.request!==referenceRequest || !referenceToken || document.activeElement!==draft) return;
+        if(draft.selectionStart!==referenceToken.end || draft.selectionEnd!==referenceToken.end) return;
+        referenceChoices=data.items;
+        selectedReference=0;
+        suggestions.replaceChildren();
+        for (const [index,value] of referenceChoices.entries()) {
+            const option=el('div');
+            option.id='reference-'+index;
+            option.setAttribute('role','option');
+            option.textContent=value;
+            option.onmousedown=e=>e.preventDefault();
+            option.onclick=()=>insertReference(value);
+            suggestions.append(option);
+        }
+        suggestions.hidden=!referenceChoices.length;
+        if (!suggestions.hidden) markReference();
+    }
+    draft.addEventListener('blur',hideReferences);
+    draft.addEventListener('pointerdown',hideReferences);
+    draft.addEventListener('input', () => { recalled=-1; persist(); refreshControls(); requestReferences(); });
+    draft.addEventListener('keydown', event => {
+        if (!suggestions.hidden && !event.isComposing) {
+            if (event.key==='Escape') { event.preventDefault(); hideReferences(); return; }
+            if (event.key==='ArrowUp' || event.key==='ArrowDown') {
+                event.preventDefault();
+                selectedReference=(selectedReference+(event.key==='ArrowUp'?-1:1)+referenceChoices.length)%referenceChoices.length;
+                markReference(); return;
+            }
+            if ((event.key==='Tab' || event.key==='Enter') && !event.shiftKey) {
+                event.preventDefault(); insertReference(referenceChoices[selectedReference]); return;
+            }
+        }
+        if (['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) hideReferences();
+        recallPrompt(event);
+        if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
+            event.preventDefault();
+            send();
+        }
+    });
+    $('model').addEventListener('change', () => {
+        preferred = $('model').value;
+        persist();
+        refreshControls();
+    });
+    const dialog=$('tuning-dialog');
+    let tuningFields=[];
+    function requestTuning(model) {
+        $('tuning-model').value=model;
+        $('tuning-form').querySelector('[type=submit]').disabled=true;
+        post('openTuning',{model});
+    }
+    button('tune',()=>{ if(!dialog.open) dialog.showModal(); requestTuning($('model').value); });
+    button('tuning-close',()=>dialog.close());
+    $('tuning-model').onchange=e=>requestTuning(e.target.value);
+    button('tuning-reset',()=>{
+        for(const f of tuningFields) $('tuning-'+f.key).value=String(f.initial);
+    });
+    $('tuning-form').onsubmit=e=>{
+        e.preventDefault();
+        const values=Object.fromEntries(tuningFields.map(f=>[f.key,Number($('tuning-'+f.key).value)]));
+        post('saveTuning',{model:$('tuning-model').value,values});
+    };
+    function populateTuning(data) {
+        if(data.model!==$('tuning-model').value) return;
+        tuningFields=data.fields;
+        const container=$('tuning-fields'); container.replaceChildren();
+        for(const f of tuningFields) {
+            const label=el('label'),select=el('select');
+            label.textContent=t(f.title);
+            select.id='tuning-'+f.key; select.disabled=f.choices.length===1;
+            for(const n of f.choices) select.add(new Option((f.labels?.[n] ? t(f.labels[n]) : n.toLocaleString(language))+(n===f.initial?t(' · default'):''),String(n)));
+            select.value=String(data.values[f.key]??f.initial);
+            label.append(select); container.append(label);
+        }
+        $('tuning-note').textContent=data.model==='qwen'?t('Automatic lets ds4 choose the cache budget. A size in GiB enables SSD streaming and sets the expert cache budget in RAM. Active context uses unified memory. Disk reads can slow generation.'):t('DeepSeek uses SSD streaming. A smaller expert cache leaves more RAM for context and can slow generation.');
+        $('tuning-form').querySelector('[type=submit]').disabled=false;
+    }
+    button('start', () => requestStart($('model').value));
+    button('search-chat',()=>post('searchChat'));
+    button('review-all',()=>post('diff',{path:'*'}));
+    button('undo-all',()=>post('revertAll'));
+    button('keep-all',()=>post('keepChanges'));
+    button('implement-plan',()=>post('implementPlan'));
+    button('check-setup',()=>post('checkSetup'));
+    button('send',()=>send());
+    button('queue-follow-up',()=>send('queue'));
+    button('interrupt-follow-up',()=>send('interrupt'));
+    button('interrupt',()=>post('interrupt'));
+    for (const id of ['fresh','files','voice']) button(id,()=>post(id));
+    button('native', () => post('native',{model:$('model').value}));
+    for (const id of ['attach','logs','status','clear','stop','restart']) button(id, () => post(id));
+
+    window.addEventListener('message', ({data}) => {
+        if (!data || typeof data !== 'object') return;
+        switch (data.type) {
+            case 'historyList':
+                if ($('history').hidden) break;
+                historyItems=data.items; $('history-search').value='';drawHistory();$('tools').open=false;$('history-pop').hidden=false;$('history').setAttribute('aria-expanded','true');$('history-search').focus();break;
+            case 'referenceSuggestions': showReferences(data);break;
+            case 'revealMatch': revealMatch(data.id,data.offset);break;
+            case 'renderCacheResult': receiveCachedBlock(data);break;
+            case 'sync': {
+                dynamicRendering = data.dynamicRendering !== false;
+                system = data.system || undefined;
+                configuredPaths = data.configured !== false;
+                maxResponseCharacters = data.maxResponseCharacters || 0;
+                const previousTop = conversation.scrollTop;
+                const atEnd = data.scrollToEnd || nearEnd();
+                resetMessages();
+                activity = data.activity || undefined;
+                applyState(data.state,data.model);
+                setActivity(activity);
+                for (const item of data.messages || []) message(item);
+                if (state.phase !== 'busy') finishLast();
+                setChanges(data.changes, data.partial);
+                followScroll = atEnd;
+                conversation.scrollTop = atEnd ? conversation.scrollHeight : previousTop;
+                break;
+            }
+            case 'tuning': populateTuning(data);break;
+            case 'tuningSaved': if(dialog.open)dialog.close();notice(t('Settings saved for ')+names[data.model]+t('. Changes take effect at the next start.'));break;
+            case 'launchSettled': requestedModel=undefined;refreshControls();break;
+            case 'state':
+                applyState(data.state,data.model);
+                if (!['busy','loading'].includes(state.phase)) finishLast();
+                break;
+            case 'append':
+                message(data);
+                break;
+            case 'changes':
+                setChanges(data.changes,data.partial);
+                break;
+            case 'insert': {
+                const addition = String(data.text || '');
+                if (draft.value.length - (draft.selectionEnd - draft.selectionStart) + addition.length > draft.maxLength) {
+                    notice(t('The selected text exceeds the message limit.'));
+                    break;
+                }
+                recalled=-1;
+                draft.setRangeText(addition, draft.selectionStart, draft.selectionEnd, 'end');
+                draft.focus();
+                refreshControls();
+                persist();
+                break;
+            }
+            case 'usage': state={...state,usage:data.usage}; renderUsage();break;
+            case 'activity': setActivity(data.activity);break;
+            case 'system': system = data.system || undefined; renderUsage(); renderProgress(); break;
+            case 'prefill': prefill = data.progress; renderUsage(); break;
+            case 'voice': $('voice').setAttribute('aria-pressed',String(data.active)); $('voice').title=data.active?t('Finish dictation'):t('Start dictation'); refreshControls(); break;
+            case 'issue': sentDraft=null;presentIssue(data.text,state.phase==='error');refreshControls();break;
+            case 'notice':
+                if (!state.followUpPending) sentDraft = null;
+                notice(data.text);
+                refreshControls();
+                break;
+            case 'files': attachments=[...new Set([...attachments,...data.paths])];drawAttachments();refreshControls();persist();break;
+            case 'promptHistory': prompts=data.items; recalled=-1; break;
+            case 'promptRecorded':
+                if (data.length && prompts[0]!==data.text) prompts.unshift(data.text);
+                prompts.length=data.length;
+                recalled=-1;
+                break;
+            case 'sent':
+                recalled=-1;
+                if(outgoing===data.text){ attachments=[];drawAttachments();data.text=sentDraft;outgoing=null; }
+                if (typeof data.text === 'string' && draft.value.trim() === data.text.trim() &&
+                    (sentDraft === null || sentDraft === draft.value)) {
+                    draft.value = '';
+                }
+                sentDraft = null;
+                notice('');
+                refreshControls();
+                persist();
+                break;
+        }
+    });
+    refreshControls();
+    post('ready');
+})();

@@ -1,0 +1,171 @@
+# Proxima user manual
+
+## Configure the runtime
+
+On first launch the **Get Started** walkthrough guides you through the setup; reopen it with **Proxima: Get Started**. Run **Proxima: Check Setup** at any time: it checks the Mac, the sandbox, the executable and its companion features, the Metal shaders, each model file and free disk space, and opens the setting to fix for each problem. The results also go to **Diagnostics**.
+
+Open the Command Palette and run **Proxima: Configure Paths**. Set runtime paths in **User** settings. Panel preferences can also be set per workspace. Paths may contain spaces. Enter paths without shell quotes. A leading `~/` expands to your home directory.
+
+| Setting under `proxima` | What to enter |
+| --- | --- |
+| `agentPath` | Absolute path to the executable, usually `ds4-agent`. The panel-enabled binary also works here. |
+| `engineDirectory` | Directory containing `metal/*.metal`. Defaults to the executable’s directory. |
+| `modelsDirectory` | Base directory for relative model filenames. Required only when a selected profile uses a relative GGUF path. |
+| `qwenModel`, `deepseekModel` | Exact GGUF file for each profile. Nested directories and absolute paths are supported. |
+| `launcherDirectory` | Advanced alternative when `agentPath` is empty. Supply executable scripts named `agent-qwen` and `agent-deepseek`. Scripts own model paths, shaders and baseline flags. |
+| `language` | Panel language. **Auto** follows the VS Code display language for English and Italian and falls back to English. Use **Session options (…) → Language** to change the panel immediately between turns. Reload the window after editing the setting directly. |
+| `dynamicRendering` | On by default. Unloads completed reply blocks away from the viewport and restores them from a temporary disk cache when you scroll. |
+| `maxResponseCharacters` | Maximum characters shown per assistant response. Defaults to `0` (unlimited). Changes apply to the open chat and to saved chats when viewed. |
+| `diffMode` | `full` (default) compares text files around each turn. `off` skips the comparison. |
+| `nativeSnapshotFrequency` | Save every turn (default), every three turns, on graceful stop, or never. Applied at the next model launch. Requires the panel-enabled binary. |
+| `autoOpenDiff` | Open the diff automatically when the turn changes exactly one text file. |
+| `notifyWhenDone` | On by default. Notify when a turn longer than 15 seconds ends, or the agent asks for permission, while VS Code is in the background. |
+
+Both the chat and the native terminal use the selected project as their working directory. In a multi-root workspace, the extension uses the active editor’s folder when there is one and otherwise asks you to choose. The Qwen custom launcher receives `--fast-code`; both custom launchers must forward appended arguments. Direct mode passes arguments to the executable without shell interpolation.
+
+## Model profiles and memory
+
+| Profile | Configured executable defaults |
+| --- | --- |
+| Qwen3.8 Flash Next | Metal, 8,192 tokens, prefill 1,024, temperature 0, embedded MTP, SSD streaming disabled |
+| DeepSeek V4 Flash | Metal, 16,384 tokens, prefill 512, SSD streaming, 24 GiB expert cache |
+
+Open **Model settings** and choose **Profile to configure**, the profile you want to edit. The selector in the chat composer chooses which profile starts. To apply saved settings in the open chat, stop the profile and start it again. **Restart** starts a fresh chat. **Restore defaults** brings back the profile’s initial values; save to keep them.
+
+Qwen supports automatic or explicit expert-cache budgets while streaming. Streaming reads expert weights from disk and keeps an expert cache in RAM. The active context still needs unified memory. Available RAM, quantization, model support and other running apps decide which context sizes fit.
+
+## Session modes
+
+Choose **Session options (…) → Session mode**. Each mode runs the agent in a macOS sandbox. Switching to a mode with more access always asks for confirmation. Changing mode restarts a running model, tries to restore its native snapshot and never submits a prompt for you.
+
+| Mode | Use it to | What the agent can do |
+| --- | --- | --- |
+| **Read** | Ask questions about the code | Read-only tools. No writes outside temporary folders and `~/.ds4`, no network |
+| **Plan** | Get an implementation plan to review | Same limits as Read; the prompt asks for a plan and waits for approval |
+| **Edit** (default) | Let the agent change the project | All tools. Writes only inside the project, temporary folders and `~/.ds4`, no network |
+| **Full access** | Tasks that need the network, the browser or files outside the project | Everything your account can do. Chrome starts only after you approve the request |
+
+After a reply in Plan mode, **Implement plan** switches to Edit (with the usual confirmation), restores the session and asks the agent to carry out the plan.
+
+Read and Plan require the panel-enabled binary. In Edit, commands that need the network or write elsewhere fail with “Operation not permitted”. Switch to Full access for those steps. Proxima tells the agent which mode it runs in and what the sandbox blocks, so the model reports a blocked connection as the sandbox, not as a network outage, and asks you to switch mode instead of retrying. The [security model](../SECURITY.md) lists every limit.
+
+### Permission requests
+
+In Full access, the panel shows native permission requests from the panel-enabled agent. Today the agent asks before it starts its Chrome research browser: choose **Allow Chrome** or **Deny**. Other request types show the native question with **Allow** or **Deny**. Dismissing the request, waiting 30 seconds or stopping the turn denies it. The agent keeps Chrome open after the session ends; close its window when you are done. With a stock agent, use **New native terminal** for interactive approval.
+
+## Conversation controls
+
+| Key or action | Effect |
+| --- | --- |
+| Enter | Send. While a turn runs with the panel-enabled binary, queue one follow-up |
+| Shift+Enter | New line |
+| ↑ on the first line, ↓ on the last line | Recall submitted prompts. Moving past the newest restores your draft |
+| `@` followed by part of a path | Suggest project files and folders. ↑/↓ choose, Enter or Tab insert |
+| **+** | Attach local file references |
+| **Interrupt and send** | Interrupt the current turn, then submit the draft when the agent is ready |
+| Stop (■, while a turn runs) | Cancel the turn at the next native polling point, keeping the model loaded |
+| **… → Stop model** | End the session and release memory |
+| Dot before the model name | Grey stopped, blue loading, green ready, yellow under memory pressure or throttled |
+
+The editor command **Attach Selection to Chat** inserts the active selection. A `@` reference is included in the prompt for the agent to read on demand. The search respects VS Code file exclusions and uses a bounded project index.
+
+### Commands in the composer
+
+| Command | Effect |
+| --- | --- |
+| `/status` | Show model, phase, PID and project |
+| `/diff` | Choose a changed file from the last turn, or review all changes |
+| `/file` | Insert a reference to the active editor file |
+| `/clear` | Clear the messages in this view |
+| `/reset` | Restart the model with a fresh chat |
+| `/help` | List these commands |
+
+`/compact`, `/save`, `/switch` and the other native commands need the terminal interface. Choose **New native terminal**.
+
+### Live status
+
+A single row above the composer shows what the agent is doing, with icons and numbers instead of sentences. The first item names the current step and its time. The clock shows the whole turn, the bolt the generation speed with a sparkline of the turn so far. Hover an item, or focus the row, for the full details: context, prompt and cached tokens, prefill speed, generated tokens and tool round. The steps are:
+
+| Status | Meaning |
+| --- | --- |
+| Starting … | The model is loading. The engine's latest message appears below with the elapsed time |
+| Reading prompt | Prefill of your prompt. With the companion agent, a progress bar shows the share processed, the rate in tokens per second and the time left; hover for the token counts |
+| Thinking | The model is reasoning. The reasoning appears in a **Reasoning** block that stays open after the turn; click its header to collapse it |
+| Preparing / Running | A tool call is being written, then executed. The row shows the tool's icon and its file or command, for example the terminal icon and `npm test` |
+| Reading tool results | The model processes the output of the tools it ran, with the same progress bar, rate and time left |
+| Writing | The answer is streaming, with generation speed |
+| Compacting context | The agent summarizes older context to free space |
+| Comparing files | The turn ended and the panel compares the project |
+| Saving session | The native snapshot is being written. The agent is already ready; a prompt sent now starts after the save |
+
+Proxima starts the agent at the highest disk I/O priority, and sends each prompt with an explicit end so the agent starts at once. If macOS still runs the agent at background priority, for example in Low Power Mode, the status shows **Agent throttled by macOS** and **Diagnostics** reports the share of CPU time affected.
+
+Memory appears only when it explains a slowdown. With memory pressure, a yellow gauge shows the agent's memory against the Mac's RAM; large swap growth and throttling get their own yellow items. Generation slows down until memory is freed: close other apps, or lower the context or the expert cache in **Model settings**. While the agent reads weights from the SSD, the row shows the read rate. In normal conditions, hover **Ready** to see memory use. While a model loads, the progress shows how much it has read from the SSD.
+
+Each step appears in the reply as a timeline row: an icon for its kind (blue eye for reads, yellow pencil for edits, terminal for commands, purple globe for web searches and pages), the file or command, its duration and ✓ when done. Hover a row for the full tool call. Reads, lists and searches show their result only to the model, so their rows, like a round without reasoning, do not expand. With the companion agent they show what the model received instead: the lines read (and whether the read was partial; a continued read shows **Continue reading**, the file and the line range), the entries listed or the matches found, or an error with its reason, such as a Chrome start you did not allow in time. Hover a row for the size of the result sent to the model. Expand any other row to see its arguments, such as the lines an `edit` removed and added, and its output. When the turn ends, consecutive tool rows fold into one row of counters (reads, edits, commands, web requests, and errors in red), which expands back to the timeline; reasoning is never folded. If the model writes a tool call inside its reasoning, the agent ignores it and a yellow row says so, with the time it cost. An open block keeps its header in view under the pinned prompt, so you can close it from anywhere in a long reasoning. After the turn, the row shows **Ready**, the duration, time to first output, tools used and tokens generated. The context ring turns yellow at 70% and red at 90%. The status bar shows the same activity. **Diagnostics** logs the duration of each tool, each session save and each turn.
+
+Reasoning blocks, separate tool output and the save status need the panel-enabled agent. With the stock agent the panel still shows tool rows, loading progress, timings and speed.
+
+### Replies
+
+A prompt stays pinned while you read its reply. Replies render headings, lists, quotes, syntax-highlighted code blocks with a copy button, bold, italics, links and table rows. Select a file reference such as `src/app.js:42` to open it at that line. Links open only regular files inside the open workspace folders.
+
+Below each reply with an answer, **Copy reply** copies it without reasoning and tool output; a reply made only of tool calls has nothing to copy, so it shows only **Send the last prompt again**. On the latest reply, **Send the last prompt again** resubmits your prompt, for example after an interruption. Screen readers announce when a reply completes.
+
+The context ring shows the last native token count. Decode speed appears when the trace has enough samples. **Ready** means the model can take another prompt.
+
+### Dictation
+
+Select the microphone to dictate in the panel language, Italian or English (US), and select it again to finish. A session lasts up to five minutes. On macOS 26 and later the extension uses the new on-device speech analyzer; earlier versions use on-device speech recognition. macOS asks for microphone and speech recognition permission the first time.
+
+| English | Italian | Effect |
+| --- | --- | --- |
+| “agent history” | “agente storico” | Open chat history |
+| “agent status” | “agente stato” | Show status |
+| “agent stop” | “agente stop” | Stop the model |
+
+## Changes and file restore
+
+After each turn, the panel compares the project before and after the turn:
+
+- **In a Git work tree**, the snapshot covers every file that is not ignored, through a temporary index. Your index, staging area and branches do not change. Untracked files larger than 1 MiB and binary files are skipped, and the comparison is labelled partial.
+- **Elsewhere**, a bounded scan reads up to 768 text files of at most 256 KiB each, for up to 2.5 seconds. Larger trees are labelled partial.
+
+The header shows how many files changed and a five-block diffstat of added (green) and removed (red) lines; hover it, or a file's diffstat, for the exact counts. Select a file to open its diff. The eye (**Review**) opens every file in one multi-diff editor. **Keep** accepts the changes and hides the list. The undo arrow (**Undo the turn**) restores every file of the turn after one confirmation; files changed again since the turn are left alone and reported. The restore button on a row restores that file only. Concurrent edits in the editor during a turn also appear in the diff.
+
+Restoring asks for confirmation. It checks the file against the captured result and refuses to overwrite unsaved changes, symbolic links or protected paths. Modified files are restored in place. Created files go to the Trash. Deleted files are recreated only when their folder still exists and the path is free.
+
+## Enable cancellation of a single turn
+
+A stock engine can run the chat. For in-process cancellation, queued follow-ups, session modes, snapshots and permission requests, build the companion binary locally. The patch was developed against DwarfStar revision `b3f50180ec2c7324892be1f50bc83555ccb8d5e7`. Start with a fully built Metal checkout of that revision and its object files. From the extension sources run:
+
+```sh
+python3 scripts/build_interrupt.py /absolute/path/to/ds4
+```
+
+Set `agentPath` to the resulting `native/proxima-agent` and `engineDirectory` to the DwarfStar checkout. The builder reads the upstream sources and links the local engine objects without modifying the checkout. A different upstream revision may need an updated patch. The agent reports its capabilities at launch and the panel enables the matching controls. The [panel protocol](protocol.md) describes the exchange.
+
+## History and storage
+
+The extension keeps up to 30 conversations in VS Code workspace storage and checkpoints partial answers while they stream. Reopening a chat restores the saved transcript. **Chat history** lists them by last message, newest first, with the time of that message: only the time today, “yesterday” and the time, or the date and time. Opening a chat does not move it up the list. Each message is stored in its own file, with an index kept in memory. **Search chat** searches the whole open transcript, including unloaded blocks, and shows up to 100 matches. Normal selection and Find work on loaded content. DwarfStar may limit generation and tool output before the extension receives any text.
+
+With the panel-enabled binary, DwarfStar saves native snapshots at the selected frequency. A graceful stop saves outstanding state unless snapshots are off. Starting the same profile in the original project from a reopened chat tries to restore that snapshot. The engine checks snapshot compatibility. Snapshots can hold KV state and use disk space in DwarfStar’s session cache. Without a usable snapshot, the next prompt includes up to 6,000 UTF-8 bytes from the end of the chat.
+
+Prompt recall keeps up to 100 submissions within a per-workspace character budget. History can contain prompts, code excerpts, file paths and model output. Updating Proxima in place keeps the same extension ID and storage.
+
+## Troubleshooting
+
+| Symptom | Where to look |
+| --- | --- |
+| Cannot start a profile | Check execute permission on the binary, the model filename and the engine’s `metal` directory. Open **Diagnostics** for native stderr. |
+| Another ds4 process holds the lock | Finish or stop that session in its terminal or editor, then retry. |
+| “Operation not permitted” in a tool | Edit mode blocks writes outside the project and the network. Switch to Full access for that step. |
+| The agent rejects a prompt as too large | Shorten the prompt or selections, or increase the context within model and memory limits and restart. A resumed-chat excerpt counts toward the prompt. |
+| Interrupt control unavailable | Select the panel-enabled binary, then restart the model. **… → Stop model** always works. |
+| Generation slows down, yellow memory item in the status | macOS is short of memory. Close other apps, or lower the context or the expert cache in **Model settings**, then restart the model. **Diagnostics** logs SSD reads and peak memory per turn. |
+| Context fills too quickly | Check the ring. Increase the context within model and memory limits, then restart. |
+| Diff labelled partial | The project exceeds the scan limits or contains large untracked files. In a Git repository, add generated files to `.gitignore`. |
+| No speech input | Check on-device speech recognition for your panel language and microphone permission in macOS Privacy & Security. |
+| View is hidden | Run **Proxima: Open Chat** with a trusted local project open. |
+
+The **Diagnostics** channel reports prompt preparation, time to first output, time from last output to ready, launch or restore time and diff finalization. These are elapsed times around the agent and the editor, measured separately from decode speed.
