@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- The agent replies in the language you write in, and ends a finished task with a short summary of what it did, what it verified and what is left.
+
 ## 1.0.0
 
 First release of Proxima, a local coding agent for DwarfStar in the secondary sidebar of Visual Studio Code.

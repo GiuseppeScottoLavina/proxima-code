@@ -303,6 +303,7 @@ test('the agent is told what the sandbox blocks in each mode', () => {
   assert.match(sessionBrief('edit', false), /blocks all outbound network access[\s\S]*not a network outage[\s\S]*Full access/);
   assert.match(sessionBrief('read', false), /Session mode: Read[\s\S]*network/);
   assert.match(sessionBrief('plan', false), /Session mode: Plan/);
+  for (const mode of ['edit', 'read', 'full']) assert.match(sessionBrief(mode, false), /language the user writes in[\s\S]*short summary/);
   assert.doesNotMatch(sessionBrief('full', false), /blocks all outbound network/);
   assert.match(sessionBrief('full', true), /read-only[\s\S]*blocks all outbound network/);
 });

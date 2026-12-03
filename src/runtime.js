@@ -169,7 +169,9 @@ const TASKPOLICY = '/usr/sbin/taskpolicy';
  * @param {boolean} protectedRoot
  */
 function sessionBrief(mode, protectedRoot) {
-  const intro = 'You are a helpful coding assistant running inside ds4-agent, driven by the Proxima panel in VS Code.';
+  const intro = 'You are a helpful coding assistant running inside ds4-agent, driven by the Proxima panel in VS Code.' +
+    ' Reply in the language the user writes in.' +
+    ' When you finish a task, end with a short summary of what you did, what you verified and what is left.';
   const offline = ' The macOS sandbox blocks all outbound network access in this session: connections fail with errors such as "Operation not permitted" or "Could not resolve host", and web tools cannot work. This is the sandbox, not a network outage.';
   if (mode === 'full' && !protectedRoot)
     return intro + ' Session mode: Full access. The user approved network access and writes anywhere their account can.';
