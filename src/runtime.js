@@ -88,6 +88,15 @@ function delay(ms) {
   };
 }
 
+async function endsWithin(record, ms) {
+  const timeout = delay(ms);
+  try {
+    return await Promise.race([record.ended.then(() => true), timeout.promise.then(() => false)]);
+  } finally {
+    timeout.cancel();
+  }
+}
+
 async function closesWithin(record, ms) {
   const timeout = delay(ms);
   try {
@@ -269,10 +278,11 @@ class AgentSession extends EventEmitter {
         this._phase('error', err.message);
         throw err;
       }
-      let resolveClosed;
+      let resolveClosed, resolveEnded;
       const record = {
         child, approvalsAllowed, stopping: false, exited: false, failure: '', stderrTail: '', groupMembers: new Map(),
         closed: new Promise(resolve => { resolveClosed = resolve; }),
+        ended: new Promise(resolve => { resolveEnded = resolve; }),
       };
       this.record = record;
       if (measureContext) record.beginTurn=require('./context-usage').observeContext(child.stdio[3], usage => {
@@ -347,7 +357,7 @@ class AgentSession extends EventEmitter {
         record.approval?.();
         this._phase('error', err.message);
       });
-      child.once('exit', () => { record.exited = true; record.approval?.(); });
+      child.once('exit', () => { record.exited = true; record.approval?.(); resolveEnded(); });
       child.once('close', (code, signal) => {
         record.exited = true;
         record.approval?.();
@@ -361,6 +371,7 @@ class AgentSession extends EventEmitter {
             this._phase('error', lastLine ? reason + ' · ' + lastLine : reason);
           }
         }
+        resolveEnded(); // A failed spawn closes without an exit event.
         resolveClosed();
       });
       await spawned;
@@ -425,7 +436,14 @@ class AgentSession extends EventEmitter {
     }
     // Tools in their own groups may survive their parent closing its stdio.
     if (record.groupMembers.size || !record.exited) await signalSession(record, 'SIGKILL');
-    if (!await closesWithin(record, quick ? 1000 : 3000)) throw new Error('ds4-agent did not finish shutting down.');
+    // A killed engine can take several seconds to release tens of GB of wired
+    // memory and its GPU buffers: wait for the process itself, not its pipes.
+    if (!await endsWithin(record, quick ? 1000 : 30000)) throw new Error('ds4-agent did not finish shutting down.');
+    if (await closesWithin(record, 500)) return;
+    // A command the model started in the background, outside the agent's
+    // process groups, can keep its output pipes open after the agent is gone.
+    for (const stream of record.child.stdio) stream?.destroy();
+    if (!await closesWithin(record, 1000)) throw new Error('ds4-agent did not finish shutting down.');
   }
 }
 

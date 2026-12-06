@@ -62,6 +62,13 @@ process.stdin.on('data', text => {
     return;
   }
   if (text.startsWith('hold')) { stderr.write('holding\n'); return; }
+  if (text.startsWith('escape')) {
+    // A background command that outlives the agent and keeps its output pipes.
+    const shell = require('node:child_process').spawn('/bin/sh', ['-c', 'sleep 30 & echo escaped=$! >&2'],
+      { detached: true, stdio: ['ignore', 'inherit', 'inherit'] });
+    shell.unref();
+    return;
+  }
   if (text.startsWith('fail')) {
     stderr.write('model unavailable\n');
     process.exitCode = 6;
@@ -146,6 +153,22 @@ test('switches session in order without stale close events', async t => {
   const failed = await stateWhen(session, s => s.phase === 'error');
   assert.match(failed.detail, /6.*model unavailable/);
   await start('qwen');
+  await stateWhen(session, s => s.phase === 'ready');
+});
+
+test('stopping finishes when a background command keeps the agent pipes open', async t => {
+  const { session, dir, cwd } = await setup(t);
+  let escaped;
+  session.on('output', event => { const m = /escaped=(\d+)/.exec(event.text); if (m) escaped = Number(m[1]); });
+  t.after(() => { try { process.kill(escaped, 'SIGKILL'); } catch {} });
+  await session.start({ model: 'qwen', launcherDir: dir, cwd });
+  await stateWhen(session, s => s.phase === 'ready');
+  session.send('escape');
+  while (!escaped) await new Promise(resolve => setTimeout(resolve, 20));
+  await session.stop();
+  assert.equal(session.state.phase, 'stopped');
+  process.kill(escaped, 0); // Still running: only Proxima's ends of the pipes were closed.
+  await session.start({ model: 'qwen', launcherDir: dir, cwd });
   await stateWhen(session, s => s.phase === 'ready');
 });
 
