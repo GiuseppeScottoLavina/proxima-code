@@ -36,7 +36,7 @@ const theme = {
 };
 
 const E = event => '\x1b]7770;' + event + '\x07';
-const live = process.env.SCENARIO === 'live' || process.env.SCENARIO === 'pressure';
+const live = ['live', 'pressure', 'hot'].includes(process.env.SCENARIO);
 const work = E('events') + E('think') + 'The flag belongs in src/commands/export.js. I will read it, add the branch, then run the tests.\n'.repeat(process.env.LONG_THINK ? 80 : 1) + E('/think') +
   '🛠️ Reading src/commands/export.js 1:200...\n' + E('run 1 read') + E('done 1') +
   '🛠️ edit src/commands/export.js\n- if (options.csv) {\n+ if (options.json) {\n+   return writeJson(records, output);\n+ }\n+ if (options.csv) {\n' + E('run 1 edit') + E('done 1') +
@@ -63,7 +63,7 @@ const now = Date.now();
 const sync = {
   activity: live ? { kind: 'tool', label: '$ npm test', since: now - 4000, turnStarted: now - 27000 }
     : { kind: 'idle', summary: { duration: 48200, firstOutput: 1400, tools: 3, tokens: 812 } },
-  system: { pressure: process.env.SCENARIO === 'pressure' ? 'warning' : 'normal', ram: 64 * 2 ** 30, footprint: (process.env.SCENARIO === 'pressure' ? 58.2 : 41.3) * 2 ** 30, read: 0, firstRead: 0, swap: 0, swapStart: 0, readRate: live ? 1.4 * 2 ** 30 : 0 },
+  system: { pressure: process.env.SCENARIO === 'pressure' ? 'warning' : 'normal', ram: 64 * 2 ** 30, footprint: (process.env.SCENARIO === 'pressure' ? 58.2 : 41.3) * 2 ** 30, read: 0, firstRead: 0, swap: 0, swapStart: 0, readRate: live ? 1.4 * 2 ** 30 : 0, thermal: process.env.SCENARIO === 'hot' ? 'serious' : 'nominal' },
   configured: true, type: 'sync', scrollToEnd: true, dynamicRendering: false, maxResponseCharacters: 0, model: 'deepseek', partial: false,
   state: { phase: live ? 'busy' : 'ready', model: 'deepseek', mode: 'edit', selectedMode: 'edit', cwd: '/Users/you/projects/exporter', pid: 4242,
     canCancel: true, canQueue: true,

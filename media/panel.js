@@ -259,13 +259,17 @@
         const swapGrowth = system.swap - system.swapStart;
         if (swapGrowth > 2**30) chips.push(chip('warn', t('swap') + ' +' + gigabytes(swapGrowth), t('Swap grown since launch') + ': +' + gigabytes(swapGrowth), 'warn'));
         if (busy && system.throttledShare > 0.2) chips.push(chip('warn', t('Throttled'), t('Agent throttled by macOS') + '\n' + t('macOS ran the agent at background priority for part of this turn, which slows generation. Keep VS Code in the foreground or check Low Power Mode.'), 'warn'));
+        if (system.thermal === 'serious' || system.thermal === 'critical')
+            chips.push(chip('warn', t(system.thermal === 'critical' ? 'Overheating' : 'Hot'), t(system.thermal === 'critical' ? 'Thermal state critical' : 'Thermal state serious') + '\n' + t('The Mac is lowering CPU and GPU clocks to cool down, so generation slows. Give it airflow, or lower GPU power in Model settings.'), 'warn'));
+        if (busy && system.lowPower) chips.push(chip('warn', t('Low Power'), t('Low Power Mode is on') + '\n' + t('macOS caps CPU and GPU speed in Low Power Mode, so generation slows. Turn it off in System Settings › Battery.'), 'warn'));
         if (busy && system.readRate > 2**20) chips.push(chip('disk', rateText(system.readRate), t('Reading model weights from the SSD') + ': ' + rateText(system.readRate)));
         return chips;
     }
     function systemSummary() {
         if (!system) return '';
         const ram = system.ram ? ' / ' + Math.round(system.ram / 2**30) + ' GB' : '';
-        return t('Memory') + ' ' + gigabytes(system.footprint) + ram + ' · ' + (system.pressure === 'normal' ? t('pressure normal') : system.pressure === 'critical' ? t('Memory pressure critical') : t('Memory pressure high'));
+        const thermal = {nominal:t('thermal normal'), fair:t('slightly warm'), serious:t('Thermal state serious'), critical:t('Thermal state critical')}[system.thermal || 'nominal'];
+        return t('Memory') + ' ' + gigabytes(system.footprint) + ram + ' · ' + (system.pressure === 'normal' ? t('pressure normal') : system.pressure === 'critical' ? t('Memory pressure critical') : t('Memory pressure high')) + ' · ' + thermal;
     }
     function renderStats(u, percent) {
         const stats = $('turn-stats');

@@ -53,6 +53,13 @@ test('monitor samples carry pressure, read rate and peaks', () => {
   assert.equal(parseSample('garbage', first), undefined);
   const busy = parseSample('1 1 1 1 0 100', undefined, 0);
   assert.equal(parseSample('1 1 1 1 30 200', busy, 2000).throttledShare, 0.3);
+  // Thermal state and Low Power Mode, added after the CPU times.
+  assert.equal(busy.thermal, 'nominal');
+  assert.equal(busy.lowPower, false);
+  const hot = parseSample('1 1 1 1 30 200 2 1', busy, 2000);
+  assert.equal(hot.thermal, 'serious');
+  assert.equal(hot.lowPower, true);
+  assert.equal(parseSample('1 1 1 1 30 200 3 0', hot, 4000).thermal, 'critical');
 });
 
 test('line stats count added and removed lines', () => {

@@ -143,6 +143,7 @@ function activate(context) {
         stopMonitor = watchProcess(monitorHelper, pid, sample => {
             if (monitoredPid!==pid || disposed) return;
             if (system?.pressure!==sample.pressure && sample.pressure!=='normal') log.appendLine('Memory pressure: '+sample.pressure);
+            if ((system?.thermal || 'nominal')!==sample.thermal) log.appendLine('Thermal state: '+sample.thermal);
             system = {...sample, ram: require('node:os').totalmem()};
             if (turnSystem) turnSystem.peak = Math.max(turnSystem.peak, sample.footprint);
             post({type:'system', system});

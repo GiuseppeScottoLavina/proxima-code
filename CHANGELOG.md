@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- The panel shows when the Mac overheats and macOS lowers CPU and GPU clocks (**Hot**, **Overheating**), and when Low Power Mode slows a turn. Hover **Ready** for the thermal state.
 - The agent replies in the language you write in, and ends a finished task with a short summary of what it did, what it verified and what is left.
 
 ## 1.0.0

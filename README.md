@@ -48,7 +48,7 @@ Context, prefill, expert cache and the other settings are kept per project in **
 
 **Live status at a glance.** One row of icons, numbers and word-sized graphics shows what the agent is doing, the time in the step and the turn, and generation speed with a sparkline. Details appear on hover. Steps form a timeline that folds into counters when the turn ends, and a context ring shows how much of the window is in use.
 
-**Engine health, when it matters.** Memory, swap and throttling stay out of sight until they explain a slowdown, then appear as yellow gauges. SSD reads show while DeepSeek streams its experts.
+**Engine health, when it matters.** Memory, swap, throttling and heat stay out of sight until they explain a slowdown, then appear as yellow gauges. SSD reads show while DeepSeek streams its experts.
 
 **Workflow.** Queue a follow-up while the agent works, or interrupt and send in one step. Resume chats from native snapshots without prefilling the context again. Proxima notifies you when a long turn ends or the agent asks for permission while you work elsewhere.
 
