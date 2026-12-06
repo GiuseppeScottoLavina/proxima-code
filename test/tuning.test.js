@@ -24,6 +24,12 @@ test('SSD streaming is opt-in for Qwen and already enabled by the DeepSeek launc
  assert.throws(()=>overrides('deepseek',{streaming:0}));
 });
 
+test('Qwen offers its full 256K native context, DeepSeek stops at 128K',()=>{
+ assert.deepEqual(tuningArgs('qwen',{context:262144}),['--ctx','262144']);
+ assert.deepEqual(tuningArgs('qwen',{context:196608}),['--ctx','196608']);
+ assert.throws(()=>overrides('deepseek',{context:262144}));
+});
+
 test('explicit SSD budgets use GiB flags and preserve existing DeepSeek overrides',()=>{
  for(const gib of [12,16,20,24,28,32]){
   assert.deepEqual(tuningArgs('qwen',{streaming:gib}),['--ssd-streaming','--ssd-streaming-cache-experts',gib+'GB']);

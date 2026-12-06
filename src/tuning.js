@@ -4,7 +4,7 @@ function fieldsFor(model) {
     if (!['qwen','deepseek'].includes(model)) throw Error('Unknown profile.');
     const qwen = model === 'qwen';
     const fields = [
-        {key:'context', title:'Context window · tokens', flag:'--ctx', initial:qwen?8192:16384, choices:[8192,12288,16384,24576,32768,65536,131072]},
+        {key:'context', title:'Context window · tokens', flag:'--ctx', initial:qwen?8192:16384, choices:[8192,12288,16384,24576,32768,65536,131072,...(qwen?[196608,262144]:[])]},
         {key:'prefill', title:'Prefill chunk · tokens', flag:'--prefill-chunk', initial:qwen?1024:512, choices:[256,512,1024,2048]},
         {key:'power', title:'GPU power · %', flag:'--power', initial:100, choices:qwen?[100]:[50,75,90,100]}
     ];

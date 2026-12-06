@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Qwen's context window goes up to 256K tokens, its native length (192K and 256K in **Model settings**).
 - Stopping a model no longer fails with “ds4-agent did not finish shutting down” when the engine takes a few seconds to free its memory, or when a command the model started in the background keeps running.
 - The panel shows when the Mac overheats and macOS lowers CPU and GPU clocks (**Hot**, **Overheating**), and when Low Power Mode slows a turn. Hover **Ready** for the thermal state.
 - The agent replies in the language you write in, and ends a finished task with a short summary of what it did, what it verified and what is left.
