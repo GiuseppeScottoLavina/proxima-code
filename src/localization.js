@@ -84,6 +84,8 @@ const italian = {
     "Turn interrupted": "Turno interrotto",
     "Turn finished": "Turno completato",
     "Show": "Mostra",
+    "Show more": "Mostra altro",
+    "Show less": "Mostra meno",
     "The agent is waiting for your permission.": "L’agente attende il tuo permesso.",
     "Undo changes": "Annulla modifiche",
     "Restore the files this turn changed and move the files it created to the Trash?": "Ripristinare i file modificati in questo turno e spostare nel Cestino quelli creati?",

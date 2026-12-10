@@ -794,6 +794,38 @@
         }
         appendText(record, text.slice(last));
     }
+    // A user prompt is long when its text overflows the folded preview that panel.css draws.
+    // It is measured only while folded, so an open prompt keeps the button that folds it again,
+    // and only while laid out, so a hidden panel does not mark every prompt short.
+    function updatePromptFold(record) {
+        const toggle = record.promptToggle;
+        if (!toggle) return;
+        const box = record.article, body = record.body;
+        const expanded = box.classList.contains('prompt-expanded');
+        if (!expanded && body.clientHeight) {
+            const style = getComputedStyle(body);
+            const preview = 3 * (parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.48);
+            // A long prompt's block is taller than its preview, so measure that against three lines.
+            const room = box.hasAttribute('data-prompt-long') ? preview : Math.min(preview, body.clientHeight);
+            box.toggleAttribute('data-prompt-long', body.scrollHeight > room + 1);
+        }
+        toggle.parentElement.hidden = !box.hasAttribute('data-prompt-long');
+        toggle.firstElementChild.textContent = t(expanded ? 'Show less' : 'Show more');
+        toggle.setAttribute('aria-expanded', String(expanded));
+    }
+    function setPromptExpanded(record, open) {
+        record.article.classList.toggle('prompt-expanded', open);
+        if (!open) record.article.scrollTop = 0;
+        updatePromptFold(record);
+    }
+    // Width changes rewrap the prompt, and a panel shown again lays it out for the first time.
+    const promptRecords = new WeakMap();
+    const promptObserver = new ResizeObserver(entries => {
+        for (const entry of entries) {
+            const record = promptRecords.get(entry.target);
+            if (record) updatePromptFold(record);
+        }
+    });
     // Finish the current line and continue the reply inside another container.
     function moveBody(record, container) {
         if (record.preview) finishLine(record, false);
@@ -1077,6 +1109,7 @@
     const ICON_COPY = svg('M9 9h10v10H9z M5 15V5h10');
     const ICON_RESEND = svg('M4 12a8 8 0 1 0 2.4-5.7 M4 4v4.5h4.5');
     const ICON_RESTORE = svg('M9 14 4 9l5-5 M4 9h10.5a5.5 5.5 0 0 1 0 11H11');
+    const ICON_CHEVRON = '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg>';
     function message(item) {
         if (item.id === null || item.id === undefined || typeof item.text !== 'string') return;
         const id = String(item.id);
@@ -1089,7 +1122,20 @@
             const author = el('div','author');
             author.textContent = role === 'user' ? t('You') : role === 'system' ? t('Session') : 'Proxima';
             const body = el('div','render-block');
+            let promptToggle;
+            if (role === 'user') {
+                promptToggle = el('button','prompt-toggle');
+                promptToggle.type = 'button';
+                promptToggle.innerHTML = '<span></span>' + ICON_CHEVRON;
+                promptToggle.addEventListener('click', () => setPromptExpanded(record, !box.classList.contains('prompt-expanded')));
+            }
             box.append(author,body);
+            if (promptToggle) {
+                const fold = el('div','prompt-fold');
+                fold.hidden = true;
+                fold.append(promptToggle);
+                box.append(fold);
+            }
             const messages = $('messages');
             let group = messages.lastElementChild;
             if (role==='user' || !group) {
@@ -1097,10 +1143,11 @@
                 messages.append(group);
             }
             group.append(box);
-            record = {id:item.id, actions:null, lang:'', body, article:box, tools:[], mode:'text', events:false, executed:false, thinking:null, blocks:[], blockStart:0, offset:0, assistant:role==='assistant', displayed:0, limitNotice:null, code:null, fence:'', preview:null, previewText:null};
+            record = {id:item.id, actions:null, lang:'', body, article:box, promptToggle, tools:[], mode:'text', events:false, executed:false, thinking:null, blocks:[], blockStart:0, offset:0, assistant:role==='assistant', displayed:0, limitNotice:null, code:null, fence:'', preview:null, previewText:null};
             if(role==='user' && !$('thread-title').dataset.named){$('thread-title').dataset.full=item.text.split('\n')[0].slice(0,80);$('thread-title').dataset.named='1';}
             if(role==='user') { $('thread-title').classList.toggle('echo', $('messages').querySelectorAll('article[data-role="user"]').length <= 1); drawTitle(); }
             records.set(id,record);
+            if (promptToggle) { promptRecords.set(body, record); promptObserver.observe(body); }
             lastId = id;
             $('empty').hidden = true;
         }
@@ -1111,6 +1158,7 @@
         if (text.length < item.text.length && /[\uD800-\uDBFF]$/.test(text)) text = text.slice(0,-1);
         append(record, text);
         record.displayed += text.length;
+        updatePromptFold(record);
         if (record.actions && text) record.article.append(record.actions);
         if (text.length < item.text.length) {
             if (record.preview) finishLine(record,false);
@@ -1129,6 +1177,7 @@
             return;
         }
         const element=block?.element || record.body;
+        if (record.article.hasAttribute('data-prompt-long') && !record.article.classList.contains('prompt-expanded')) setPromptExpanded(record, true);
         if (!element.hasChildNodes() && block) {
             block.near = true;
             updateBlock(block);
@@ -1140,6 +1189,7 @@
     }
     function resetMessages() {
         blockObserver.disconnect();
+        promptObserver.disconnect();
         cachedBlocks.clear();
         waitingWrites.clear();
         activeWrites = 0;
