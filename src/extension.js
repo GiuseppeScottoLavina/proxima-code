@@ -38,6 +38,11 @@ function activate(context) {
     if (!MODES.includes(mode)) mode='edit';
     let view, viewReady = false, terminal, termState, turn, diffTask = Promise.resolve();
     let messages = [], nextId = 0, assistantId, changes = [], partial = false, changesRoot, engineRoot;
+    // Lines added and removed by this chat's earlier turns; the last turn's changes stay in `changes`
+    // until the next turn starts, so undoing them still lowers the total.
+    let chatLines = {added:0, removed:0};
+    // The running turn's lines so far, measured against its starting snapshot after each tool.
+    let liveLines, liveTask, liveAgain = false;
     let interruptDraft, sendingFollowUp=false, launchStarted;
     let sequence = Promise.resolve(), capturing = false, diffVersion = 0, disposed = false;
     let chatId = require('node:crypto').randomUUID(), resumeText = '', nativeSession, archivedCwd = '', voice;
@@ -63,7 +68,7 @@ function activate(context) {
         const previous=history.find(h=>h.id===chatId);
         const first=messages.find(m=>m.role==='user');
         if (!messages.length || (!first && !previous)) return;
-        const current={id:chatId,model,cwd:archivedCwd || session.state.cwd,title:previous?.title || readMessage(first).slice(0,90),messages:messages.map(m=>({...m})),nativeSession,time:Date.now()};
+        const current={id:chatId,model,cwd:archivedCwd || session.state.cwd,title:previous?.title || readMessage(first).slice(0,90),lines:lineTotals(),messages:messages.map(m=>({...m})),nativeSession,time:Date.now()};
         if(historyDir) {
             current.messages=checkpoint(historyDir,current);
             messages=current.messages.map(message=>({...message,text:''}));
@@ -97,7 +102,7 @@ function activate(context) {
         assistantId=undefined;
         resumeText=resumeExcerpt();
         nativeSession=/^[a-f0-9]{40}$/.test(h.nativeSession || '') ? h.nativeSession : undefined;
-        clearDiffs();sync(true);showNotice(t('Chat reopened. Start the model to continue this conversation.'));
+        clearDiffs();chatLines=savedLines(h.lines);sync(true);showNotice(t('Chat reopened. Start the model to continue this conversation.'));
     }
     async function toggleVoice() {
         if(voice){voice.stdin.end('\n');return;}
@@ -123,7 +128,10 @@ function activate(context) {
     const post = m => { if (viewReady && view && !disposed) void view.webview.postMessage(m); };
     const state = () => ({ ...(termState || session.state), selectedMode:mode, pending: Boolean(capturing || turn?.finishing), followUpPending:Boolean(interruptDraft || sendingFollowUp) });
     const shortChanges = () => changes.map(({ relativePath, kind, added, removed }) => ({ relativePath, kind, added, removed }));
-    const sync = (scrollToEnd=false) => post({ type:'sync', activity:currentActivity(), system, configured:isConfigured(config()), scrollToEnd, dynamicRendering:config().get('dynamicRendering',true), maxResponseCharacters:config().get('maxResponseCharacters',0), state:state(), model, messages:liveTranscript(), changes:shortChanges(), partial });
+    const addLines = (total, lines) => ({added: total.added + (lines?.added || 0), removed: total.removed + (lines?.removed || 0)});
+    const lineTotals = () => addLines(changes.reduce(addLines, chatLines), liveLines);
+    const postChanges = () => post({type:'changes', changes:shortChanges(), partial, lines:lineTotals()});
+    const sync = (scrollToEnd=false) => post({ type:'sync', activity:currentActivity(), system, configured:isConfigured(config()), scrollToEnd, dynamicRendering:config().get('dynamicRendering',true), maxResponseCharacters:config().get('maxResponseCharacters',0), state:state(), model, messages:liveTranscript(), changes:shortChanges(), partial, lines:lineTotals() });
     context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(event=>{
         if (['maxResponseCharacters','dynamicRendering','agentPath','launcherDirectory'].some(key=>event.affectsConfiguration('proxima.'+key))) sync();
     }));
@@ -256,12 +264,31 @@ function activate(context) {
     const docProvider = vscode.workspace.registerTextDocumentContentProvider('proxima-diff',{
         provideTextDocumentContent:uri=>docs.get(uri.toString()) || ''
     });
+    /** A saved total, or zero for a chat saved before totals were kept. */
+    function savedLines(lines) {
+        const count = value => Number.isSafeInteger(value) && value > 0 ? value : 0;
+        return {added:count(lines?.added), removed:count(lines?.removed)};
+    }
     function clearDiffs() {
         // Keep the virtual documents already open in an editor readable.
         const open = new Set(vscode.workspace.textDocuments.map(d=>d.uri.toString()));
         for (const key of docs.keys()) if (!open.has(key)) docs.delete(key);
-        changes=[]; partial=false; changesRoot=undefined; diffVersion++;
-        post({type:'changes',changes:[],partial:false});
+        chatLines=lineTotals(); changes=[]; partial=false; changesRoot=undefined; diffVersion++;
+        postChanges();
+    }
+    function measureTurn() {
+        const current = turn;
+        if (!current?.snapshot || current.finishing) return;
+        if (liveTask) { liveAgain = true; return; }
+        liveTask = (async()=>{
+            try {
+                const result = await compareWorkspace(vscode, current.uri, current.snapshot);
+                if (turn !== current || current.finishing) return;
+                liveLines = result.changes.map(change=>lineStats(change.before, change.after)).reduce(addLines, {added:0, removed:0});
+                post({type:'lines', lines:lineTotals()});
+            } catch(e) { log.appendLine('Live diff: '+e.message); }
+            finally { liveTask = undefined; if (liveAgain) { liveAgain = false; measureTurn(); } }
+        })();
     }
     function finishTurn() {
         if (!turn || turn.finishing) return diffTask;
@@ -278,12 +305,12 @@ function activate(context) {
                 const result = current.snapshot
                     ? await compareWorkspace(vscode, current.uri, current.snapshot)
                     : {changes:[],partial:false};
-                changes = result.changes; partial = result.partial; changesRoot=current.uri.fsPath;
+                changes = result.changes; partial = result.partial; changesRoot=current.uri.fsPath; liveLines=undefined;
                 for (const change of changes) Object.assign(change, lineStats(change.before, change.after));
-                post({type:'changes',changes:shortChanges(),partial});
+                postChanges();
                 log.appendLine('Diff finalization: '+Math.round(performance.now()-current.finalizingAt)+' ms');
                 if (!disposed && changes.length===1 && config().get('autoOpenDiff')) await openDiff(changes[0].relativePath);
-            } catch(e) { showNotice(t('File comparison: ')+e.message); }
+            } catch(e) { liveLines=undefined; postChanges(); showNotice(t('File comparison: ')+e.message); }
             finally { await saveChat(); if (turn===current) turn=undefined; if (!disposed) { updateState(); notifyDone(current); } }
         })();
         return diffTask;
@@ -346,6 +373,7 @@ function activate(context) {
             if (turn && !turn.finishing) {
                 for (const line of activity.feed(parsed)) log.appendLine(line);
                 publishActivity();
+                if (parsed.events.some(event=>/^done \d+/.test(event))) measureTurn();
             }
             // Tell the renderer this reply carries live events, also when it is reopened later.
             const opening = assistantId===undefined && session.state.canEvents ? '\x1b]7770;events\x07' : '';
@@ -452,7 +480,7 @@ function activate(context) {
         model=key; await context.workspaceState.update('model',key);
         if(!restoring){nativeSession=undefined;chatId=require("node:crypto").randomUUID();resumeText="";messages=[];}
         if (disposed) return;
-        archivedCwd=opt.cwd;engineRoot=opt.protectedRoot;assistantId=undefined; clearDiffs(); sync();
+        archivedCwd=opt.cwd;engineRoot=opt.protectedRoot;assistantId=undefined; clearDiffs(); if(!restoring) chatLines=savedLines(); sync();
         log.appendLine('\n'+PROFILES[key].label+' · '+opt.cwd);
         if (opt.protectedRoot) showNotice(t("Read-only ds4 checkout · outbound network disabled for this session."));
         const tuning=context.workspaceState.get('tuning.'+key,{});
@@ -540,7 +568,7 @@ function activate(context) {
             if(cancelCapture){showNotice(t("Send canceled."));return;}
             if (session.state.phase!=='ready') throw Error(t('The session closed during preparation.'));
             log.appendLine('Prompt preparation: '+Math.round(performance.now()-started)+' ms');
-            clearDiffs(); turn={uri,snapshot,submittedAt:performance.now()}; assistantId=undefined;
+            clearDiffs(); liveLines=undefined; turn={uri,snapshot,submittedAt:performance.now()}; assistantId=undefined;
             lastSummary = undefined; activity.begin(savingSince ? 'waitingSave' : 'prefill'); publishActivity();
             turnSystem = system ? {read:system.read, peak:system.footprint, cpu:system.cpu, throttledCpu:system.throttledCpu} : undefined;
             try {session.send(resumeText ? "Previous conversation (recent excerpt):\n"+resumeText+"\n\nCurrent request:\n"+modePrompt(text) : modePrompt(text)); resumeText=""; nativeSession=undefined;} catch(e) {turn=undefined;throw e;}
@@ -580,7 +608,7 @@ function activate(context) {
         if (await vscode.window.showWarningMessage(relativePath,{modal:true,detail:prompt},confirm)!==confirm) return;
         await restoreChange(change);
         changes=changes.filter(item=>item!==change);
-        post({type:'changes',changes:shortChanges(),partial});
+        postChanges();
         showNotice(t('File restored.'));
     }
     // Undo the whole turn: restore every file, keeping the ones that changed since.
@@ -597,7 +625,7 @@ function activate(context) {
             try { await restoreChange(change); changes=changes.filter(item=>item!==change); }
             catch(error) { failed.push(change.relativePath+': '+error.message); }
         }
-        post({type:'changes',changes:shortChanges(),partial});
+        postChanges();
         if (failed.length) { log.appendLine(failed.join('\n')); throw Error(t('Some files were not restored because they changed after the turn: ')+failed.map(f=>f.split(':')[0]).join(', ')); }
         showNotice(t('Changes undone.'));
     }
@@ -716,7 +744,7 @@ function activate(context) {
         const slash=text.trim();
         const actions={
             '/status':()=>report(), '/diff':()=>showChanges(), '/file':()=>attach(false),
-            '/reset':()=>launch(model,false,true), '/clear':()=>{nativeSession=undefined;messages=[];assistantId=undefined;sync();},
+            '/reset':()=>launch(model,false,true), '/clear':()=>{nativeSession=undefined;messages=[];assistantId=undefined;chatLines=savedLines();sync();},
             '/help':()=>append('system',t('/status · /diff · /file · /clear · /reset. Use the native terminal for /compact, /save and /switch.'))
         };
         if(Object.hasOwn(actions,slash)) { await actions[slash](); post({type:'sent',text}); return; }
@@ -783,7 +811,7 @@ function activate(context) {
                 case 'ready': viewReady=true;post({type:'promptHistory',items:promptHistory});sync();for(const text of inserts.splice(0)) insert(text);break;
                 case 'searchChat': await searchChat();break;
                 case 'history': await queue(()=>historyAction(m.id));break;
-                case 'fresh': await queue(async()=>{if(!(await allowInterrupt()))return; await stop();await saveChat();chatId=require('node:crypto').randomUUID();resumeText='';nativeSession=undefined;archivedCwd='';messages=[];assistantId=undefined;clearDiffs();sync();});break;
+                case 'fresh': await queue(async()=>{if(!(await allowInterrupt()))return; await stop();await saveChat();chatId=require('node:crypto').randomUUID();resumeText='';nativeSession=undefined;archivedCwd='';messages=[];assistantId=undefined;clearDiffs();chatLines=savedLines();sync();});break;
                 case 'language':
                     await queue(async()=>{
                         if (!['auto','en','it'].includes(m.value)) return;

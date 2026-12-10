@@ -1210,6 +1210,8 @@
         $('change-title').textContent = n === 1 ? t('1 file') : n + ' ' + t('files');
         const sum = key => changes.reduce((total, change) => total + (change[key] || 0), 0);
         drawStats($('change-stats'), sum('added'), sum('removed'));
+        // The title's counts open the same review, while there is one.
+        $('thread-lines').disabled = !n;
         $('changes-toggle').dataset.tip = (n === 1 ? t('1 file changed') : n + t(' files changed')) + ' · +' + sum('added') + ' −' + sum('removed');
         const labels = {created:t('Created'), modified:t('Modified'), deleted:t('Deleted')};
         const letters = {created:'A', modified:'M', deleted:'D'};
@@ -1253,6 +1255,18 @@
         }
     }
     // Five blocks split between added and removed lines, as GitHub draws a diffstat.
+    // Lines this chat added and removed, beside its title.
+    function drawLines(lines) {
+        const added = Math.max(0, Number(lines?.added) || 0), removed = Math.max(0, Number(lines?.removed) || 0);
+        const node = $('thread-lines');
+        node.hidden = !added && !removed;
+        node.firstElementChild.textContent = added ? '+' + compactCount(added) : '';
+        node.lastElementChild.textContent = removed ? '\u2212' + compactCount(removed) : '';
+        const label = t('Lines changed in this chat') + ': +' + added + ' \u2212' + removed;
+        node.setAttribute('aria-label', label);
+        node.title = label + (node.disabled ? '' : ' · ' + t('Review changes'));
+    }
+    const compactCount = n => n >= 1000 ? Number((n / 1000).toFixed(n < 10000 ? 1 : 0)) + 'k' : String(n);
     function drawStats(node, added, removed) {
         const total = added + removed;
         const blocks = [];
@@ -1466,6 +1480,7 @@
     button('start', () => requestStart($('model').value));
     button('search-chat',()=>post('searchChat'));
     button('review-all',()=>post('diff',{path:'*'}));
+    button('thread-lines',()=>post('diff',{path:'*'}));
     button('undo-all',()=>post('revertAll'));
     button('keep-all',()=>post('keepChanges'));
     button('implement-plan',()=>post('implementPlan'));
@@ -1501,6 +1516,7 @@
                 for (const item of data.messages || []) message(item);
                 if (state.phase !== 'busy') finishLast();
                 setChanges(data.changes, data.partial);
+                drawLines(data.lines);
                 followScroll = atEnd;
                 conversation.scrollTop = atEnd ? conversation.scrollHeight : previousTop;
                 break;
@@ -1517,6 +1533,10 @@
                 break;
             case 'changes':
                 setChanges(data.changes,data.partial);
+                drawLines(data.lines);
+                break;
+            case 'lines':
+                drawLines(data.lines);
                 break;
             case 'insert': {
                 const addition = String(data.text || '');

@@ -388,6 +388,13 @@ body.vscode-light .brand-star{fill:#ef5a36}body.vscode-light .brand-planet{fill:
 #engine-dot[data-state="loading"] { background: var(--vscode-progressBar-background, #0078d4); animation: dot-pulse 1.2s ease-in-out infinite; }
 @keyframes dot-pulse { 50% { opacity: .35; } }
 #thread-title.folder { font-weight: 500; color: var(--vscode-descriptionForeground); }
+/* Lines the chat changed, as green and red counts beside the title; a click reviews them. */
+.toolbar #thread-lines { flex: none; display: flex; align-items: center; gap: 3px; width: auto; min-width: 0; padding: 2px 8px; margin-inline: 4px 2px; color: var(--vscode-foreground); font-family: var(--vscode-editor-font-family, monospace); font-size: .85em; font-variant-numeric: tabular-nums; white-space: nowrap; border-radius: 4px; }
+.toolbar #thread-lines[hidden] { display: none; }
+.toolbar #thread-lines:disabled { opacity: 1; cursor: default; background: transparent; }
+#thread-lines .a { color: var(--vscode-gitDecoration-addedResourceForeground, #81b88b); }
+#thread-lines .d { color: color-mix(in srgb, var(--vscode-gitDecoration-deletedResourceForeground, #c74e39) 60%, var(--vscode-foreground)); }
+#thread-lines span:empty { display: none; }
 
 /* Agent steps: a timeline row each, folded into counters after the turn. */
 .message details.tool > summary, .message details.thinking > summary, .message details.steps > summary { cursor: pointer; color: var(--vscode-descriptionForeground); }

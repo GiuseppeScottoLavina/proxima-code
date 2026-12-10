@@ -30,6 +30,7 @@ function panelHtml(vscode, webview, mediaUri, language = 'en', preference = 'aut
 <body data-translations="${attribute(JSON.stringify(translations(language)))}">
 <header>
     <div class="toolbar"><strong id="thread-title">${attribute(t("New chat"))}</strong>
+    <button id="thread-lines" type="button" hidden><span class="a"></span><span class="d"></span></button>
     <span id="turn-spinner" role="img" aria-label="${attribute(t("Working"))}" title="${attribute(t("Working"))}" hidden></span>
     <button id="history" title="${attribute(t("Chat history"))}" aria-label="${attribute(t("Chat history"))}" aria-expanded="false">${icon('M3.5 10a8.5 8.5 0 1 1 1.4 7 M3.5 4.5v5.6h5.6 M12 7.3v5l3.3 2')}</button>
     <button id="fresh" title="${attribute(t("New chat"))}" aria-label="${attribute(t("New chat"))}"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="M12 4.5H7a3 3 0 0 0-3 3v9.5a3 3 0 0 0 3 3h9.5a3 3 0 0 0 3-3v-5"/><path class="pencil" d="m10 14 .8-3.5 7.8-7.8a1.5 1.5 0 0 1 2.1 2.1l-7.8 7.8L10 14z"/></svg></button>
