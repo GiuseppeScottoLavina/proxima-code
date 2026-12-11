@@ -177,12 +177,16 @@ const TASKPOLICY = '/usr/sbin/taskpolicy';
  * @param {string} mode
  * @param {boolean} protectedRoot
  * @param {string} [instructions] project instructions appended after the brief
+ * @param {boolean} [hidden] true when the rest of the home folder is hidden from file reads
  */
-function sessionBrief(mode, protectedRoot, instructions) {
+function sessionBrief(mode, protectedRoot, instructions, hidden) {
   const intro = 'You are a helpful coding assistant running inside ds4-agent, driven by the Proxima panel in VS Code.' +
     ' Reply in the language the user writes in.' +
     ' When you finish a task, end with a short summary of what you did, what you verified and what is left.';
-  const brief = sessionRules(mode, protectedRoot, intro);
+  // The agent has to hear this once: a hidden file reads as missing, and a
+  // search outside the project would look like an empty result.
+  const quiet = hidden ? ' Your file reads are limited to the project and the folders the user chose: files elsewhere in the home folder are not readable, so do not search outside the project.' : '';
+  const brief = sessionRules(mode, protectedRoot, intro) + quiet;
   return instructions ? brief + '\n\n' + instructions : brief;
 }
 
@@ -290,7 +294,7 @@ class AgentSession extends EventEmitter {
       try {
         const args = [...(baseArgs || PROFILES[model].args), ...tuningArgs(model,tuning), '--non-interactive'];
         if (measureContext) args.push('--trace', '/dev/fd/3');
-        args.push('-sys', sessionBrief(mode, Boolean(protectedRoot), instructions));
+        args.push('-sys', sessionBrief(mode, Boolean(protectedRoot), instructions, Boolean(readable?.length)));
         const cmd = launchCommand(executable, args, { protectedRoot, mode, cwd, readable });
         child = spawn(cmd.executable, cmd.args, {
           cwd, stdio: measureContext ? ['pipe','pipe','pipe','pipe'] : ['pipe','pipe','pipe'], detached: process.platform !== 'win32',

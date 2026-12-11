@@ -72,7 +72,7 @@ function activate(context) {
         const previous=history.find(h=>h.id===chatId);
         const first=messages.find(m=>m.role==='user');
         if (!messages.length || (!first && !previous)) return;
-        const current={id:chatId,model,cwd:archivedCwd || session.state.cwd,title:previous?.title || readMessage(first).slice(0,90),lines:lineTotals(),messages:messages.map(m=>({...m})),nativeSession,time:Date.now()};
+        const current={id:chatId,model,cwd:archivedCwd || session.state.cwd,title:previous?.title || readMessage(first).slice(0,90),named:previous?.named||undefined,lines:lineTotals(),messages:messages.map(m=>({...m})),nativeSession,time:Date.now()};
         if(historyDir) {
             current.messages=checkpoint(historyDir,current);
             messages=current.messages.map(message=>({...message,text:''}));
@@ -135,7 +135,7 @@ function activate(context) {
     const addLines = (total, lines) => ({added: total.added + (lines?.added || 0), removed: total.removed + (lines?.removed || 0)});
     const lineTotals = () => addLines(changes.reduce(addLines, chatLines), liveLines);
     const postChanges = () => post({type:'changes', changes:shortChanges(), partial, lines:lineTotals()});
-    const sync = (scrollToEnd=false) => post({ type:'sync', activity:currentActivity(), system, configured:isConfigured(config()), scrollToEnd, dynamicRendering:config().get('dynamicRendering',true), maxResponseCharacters:config().get('maxResponseCharacters',0), state:state(), model, messages:liveTranscript(), changes:shortChanges(), partial, lines:lineTotals() });
+    const sync = (scrollToEnd=false) => post({ type:'sync', activity:currentActivity(), system, configured:isConfigured(config()), scrollToEnd, dynamicRendering:config().get('dynamicRendering',true), maxResponseCharacters:config().get('maxResponseCharacters',0), state:state(), model, messages:liveTranscript(), changes:shortChanges(), partial, lines:lineTotals(), named:chatNamed() });
     context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(event=>{
         if (['maxResponseCharacters','dynamicRendering','agentPath','launcherDirectory'].some(key=>event.affectsConfiguration('proxima.'+key))) sync();
     }));
@@ -229,12 +229,16 @@ function activate(context) {
         const dir = config().get('launcherDirectory');
         /** @type {{launcher: string, runtime: string, baseArgs: string[], env?: Record<string,string>, modelFile?: string}} */
         let profile;
+        /** The launcher's own folder stays readable: a shell script is read by
+            /bin/sh under the sandbox, and the model file is read by the engine. */
+        let launcherFile = '';
         if (config().get('agentPath')) {
             profile = await directProfile(config(),key);
         } else {
             if (!dir) throw Error(t('Run Proxima: Configure Paths and set the executable and GGUF model.'));
             const launcher = await fs.realpath(resolveLauncher(dir,key)).catch(()=>{ throw Error('Launcher missing. Check proxima.launcherDirectory.'); });
             await fs.access(launcher, require('node:fs').constants.X_OK);
+            launcherFile = launcher;
             profile = {launcher, runtime:path.dirname(path.dirname(launcher)), baseArgs:PROFILES[key].args};
         }
         const cwd = await fs.realpath(folder.uri.fsPath);
@@ -245,7 +249,8 @@ function activate(context) {
         // Optional privacy hardening: hide the rest of the user's home from the
         // agent's file reads. Only the project and what the engine needs stay readable.
         const readable = config().get('hideHomeFromAgent',false)
-            ? [runtime, profile.modelFile && path.dirname(profile.modelFile), path.join(require('node:os').homedir(),'.ds4')].filter(Boolean)
+            ? [runtime, launcherFile && path.dirname(launcherFile), profile.modelFile && path.dirname(profile.modelFile),
+               path.join(require('node:os').homedir(),'.ds4')].filter(Boolean)
             : undefined;
         const instructions = await readInstructions(cwd,{
             setting: config().get('instructions','auto'),
@@ -675,9 +680,10 @@ function activate(context) {
         if (!trimmed) throw Error(t('Enter a commit message.'));
         const { commitFiles } = require('./git-commit');
         const result = await commitFiles(changesRoot, files, trimmed);
-        log.appendLine('Committed '+result.sha+' · '+files.join(', '));
+        const gone = result.skipped ? ' ' + t('Files deleted since the turn were left out.') : '';
+        log.appendLine('Committed '+result.sha+' · '+result.paths+' files'+(result.skipped?' · '+result.skipped+' left out':''));
         clearDiffs();
-        showNotice(t('Committed ')+result.sha+' · '+result.paths+' '+t(files.length===1 ? 'file changed' : 'files changed'));
+        showNotice(t('Committed ')+result.sha+' · '+result.paths+' '+t(result.paths===1 ? 'file changed' : 'files changed')+'.'+gone);
     }
     /** First line of the prompt, short enough for `git log --oneline`. */
     function commitMessage(prompt) {
@@ -719,9 +725,10 @@ function activate(context) {
         if (!trimmed) throw Error(t('Enter a chat title.'));
         await saveChat();
         const target = history.find(item=>item.id===chat.id);
-        if (target) target.title = trimmed;
+        if (target) { target.title = trimmed; target.named = true; }
         await persistHistory();
         post({type:'historyList',items:history.map(({id,title,time,model})=>({id,title,time,model}))});
+        if (chat.id === chatId) sync();
         showNotice(t('Chat renamed.'));
     }
     async function deleteChat(id) {
@@ -744,7 +751,14 @@ function activate(context) {
     async function persistHistory() {
         await context.workspaceState.update('chatHistory',history.slice());
     }
+    /** The title the user chose for this chat, or undefined when it is still unnamed. */
+    function chatNamed() {
+        const stored = history.find(item=>item.id===chatId);
+        return stored?.named ? stored.title : undefined;
+    }
     function chatTitle() {
+        const named = chatNamed();
+        if (named) return named;
         const first = messages.find(message=>message.role==='user');
         return first ? readMessage(first).slice(0,90) : t('New chat');
     }
@@ -1029,7 +1043,7 @@ function activate(context) {
                 case 'resend': await queue(()=>resendLast());break;
                 case 'implementPlan': await implementPlan();break;
                 case 'checkSetup': await setupCheck();break;
-                case 'configure': case 'walkthrough': await actions[m.type]();break;
+                case 'configure': case 'walkthrough': case 'browseModel': await actions[m.type]();break;
                 case 'diff': await showChanges(m.path);break;
                 case 'logs': actions.logs();break;
                 case 'clear': await queue(()=>handleInput('/clear'));break;

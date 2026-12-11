@@ -427,7 +427,7 @@
     function drawTitle() {
         const title = $('thread-title'), full = title.dataset.full || '';
         const folder = String(state.cwd || '').split('/').filter(Boolean).pop();
-        const echo = title.classList.contains('echo') && folder;
+        const echo = !title.dataset.custom && title.classList.contains('echo') && folder;
         title.textContent = echo ? folder : full || t('New chat');
         title.classList.toggle('folder', !!echo);
         title.title = echo ? state.cwd : full;
@@ -1207,7 +1207,7 @@
         waitingWrites.clear();
         activeWrites = 0;
         post('renderCacheReset');
-        records.clear(); delete $('thread-title').dataset.named; delete $('thread-title').dataset.full; $('thread-title').classList.remove('echo'); drawTitle();
+        records.clear(); delete $('thread-title').dataset.named; delete $('thread-title').dataset.full; delete $('thread-title').dataset.custom; $('thread-title').classList.remove('echo'); drawTitle();
         lastId = undefined;
         $('messages').replaceChildren();
         $('empty').hidden = false;
@@ -1531,6 +1531,9 @@
                 applyState(data.state,data.model);
                 setActivity(activity);
                 for (const item of data.messages || []) message(item);
+                // A chat the user renamed keeps its own title in the header, even
+                // with one prompt, where the header would otherwise show the folder.
+                if (data.named) { const head = $('thread-title'); head.dataset.full = String(data.named).slice(0, 80); head.dataset.custom = '1'; drawTitle(); }
                 if (state.phase !== 'busy') finishLast();
                 setChanges(data.changes, data.partial);
                 drawLines(data.lines);

@@ -53,3 +53,33 @@ test('long instruction files are cut on a line boundary', async t => {
     assert.equal(whole.truncated, false);
     assert.deepEqual(clamp('short', 100), { text: 'short', truncated: false });
 });
+
+test('a folder named like an instruction file is skipped, not read', async t => {
+    const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'proxima-instructions-dir-')));
+    t.after(() => fs.rm(root, { recursive: true, force: true }));
+    await fs.mkdir(path.join(root, 'AGENTS.md'));
+    await fs.writeFile(path.join(root, 'CLAUDE.md'), 'Keep it small.');
+    assert.equal((await readInstructions(root)).name, 'CLAUDE.md');
+    await assert.rejects(readInstructions(root, { setting: 'AGENTS.md' }), /not found: AGENTS\.md/);
+    // An empty file is not an instruction file, and './name' is a valid setting.
+    await assert.rejects(readInstructions(root, { setting: 'PROXIMA.md' }), /not found/);
+    await fs.writeFile(path.join(root, 'PROXIMA.md'), '  \n');
+    assert.equal((await readInstructions(root, { setting: 'PROXIMA.md' })).text, '');
+    assert.equal((await readInstructions(root, { setting: './CLAUDE.md' })).text, 'Keep it small.');
+});
+
+test('the byte budget never exceeds the hard maximum', async t => {
+    const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'proxima-instructions-max-')));
+    t.after(() => fs.rm(root, { recursive: true, force: true }));
+    await fs.writeFile(path.join(root, 'AGENTS.md'), 'x'.repeat(300000));
+    const huge = await readInstructions(root, { maxBytes: 9e6 });
+    assert.equal(huge.bytes, 262144);
+    assert.equal(huge.truncated, true);
+    // A budget smaller than the minimum still cuts, and a multi-byte cut is clean.
+    const accented = await readInstructions(root, { maxBytes: 256 });
+    assert.doesNotMatch(accented.text, /\uFFFD/);
+    await fs.writeFile(path.join(root, 'AGENTS.md'), 'righe con accenti: àéîõü · '.repeat(40) + 'end');
+    const small = await readInstructions(root, { maxBytes: 60 });
+    assert.ok(Buffer.byteLength(small.text, 'utf8') <= 60);
+    assert.doesNotMatch(small.text, /\uFFFD/);
+});

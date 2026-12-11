@@ -48,3 +48,33 @@ test('a turn commit takes only the turn files and leaves staged work alone', asy
     assert.equal(await repositoryRoot(outside), undefined);
     await assert.rejects(commitFiles(outside, ['a.txt'], 'x'), /not a Git repository/);
 });
+
+test('a turn commit works from a subfolder, stages deletions and skips gone files', async t => {
+    const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'proxima-commit-sub-')));
+    t.after(() => fs.rm(root, { recursive: true, force: true }));
+    await git(root, 'init', '-q');
+    await git(root, 'config', 'user.email', 'proxima@example.invalid');
+    await git(root, 'config', 'user.name', 'Proxima test');
+    await fs.mkdir(path.join(root, 'src'));
+    await fs.writeFile(path.join(root, 'src', 'a.txt'), 'one\n');
+    await fs.writeFile(path.join(root, 'src', 'gone.txt'), 'temp\n');
+    await git(root, 'add', '-A');
+    await git(root, 'commit', '-q', '-m', 'initial');
+    const sub = path.join(root, 'src');
+
+    // The turn edits one file, deletes another and creates one whose name needs
+    // quoting. ghost.txt was created by the turn and deleted by the user, and
+    // ../outside.txt is outside the project: both drop out instead of failing.
+    await fs.writeFile(path.join(sub, 'a.txt'), 'two\n');
+    await fs.rm(path.join(sub, 'gone.txt'));
+    await fs.writeFile(path.join(sub, 'con tene à.txt'), 'nuovo\n');
+
+    const result = await commitFiles(sub, ['a.txt', 'gone.txt', 'con tene à.txt', 'ghost.txt', '../outside.txt'], 'Turn work');
+    assert.equal(result.paths, 3);
+    assert.equal(result.skipped, 1);
+    const listed = (await git(sub, 'show', '--name-only', '--format=', 'HEAD')).trim().split('\n').sort();
+    assert.deepEqual(listed, ['src/a.txt', 'src/con tene à.txt', 'src/gone.txt']);
+    assert.equal((await git(sub, 'log', '-1', '--format=%s')).trim(), 'Turn work');
+
+    await assert.rejects(commitFiles(sub, ['ghost.txt'], 'x'), /no longer in the project/);
+});

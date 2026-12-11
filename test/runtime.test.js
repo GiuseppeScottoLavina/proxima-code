@@ -381,3 +381,38 @@ test('hiding the home folder hides file contents, not the network rules', {skip:
   const allowed = await run(launchCommand('/bin/cat', [path.join(secret, 'key.txt')], { mode:'edit', cwd: project, readable: [secret], home }));
   assert.equal(allowed, true, 'the allow list re-opens the path');
 });
+
+test('the brief carries the instructions and the hidden home folder', () => {
+  const { sessionBrief } = require('../src/runtime');
+  assert.equal(sessionBrief('full', false, 'Use tabs.'), sessionBrief('full', false) + '\n\nUse tabs.');
+  assert.equal(sessionBrief('full', false, ''), sessionBrief('full', false));
+  assert.match(sessionBrief('edit', false, undefined, true), /file reads are limited to the project[\s\S]*do not search outside the project/);
+  assert.doesNotMatch(sessionBrief('edit', false), /file reads are limited/);
+  assert.match(sessionBrief('full', false, 'Rules.', true), /do not search outside the project[\s\S]*\n\nRules\.$/);
+});
+
+test('a path with a quote in it stays one Seatbelt subpath', () => {
+  const { launchCommand } = require('../src/runtime');
+  const odd = '/Users/you/we"ird';
+  const cmd = launchCommand('/usr/bin/true', [], { mode: 'edit', cwd: odd, home: '/Users/you', readable: [odd] });
+  assert.ok(cmd.args[4].includes('(subpath "/Users/you/we\\"ird")'), cmd.args[4]);
+  // Five write paths, one deny for the home folder, one allow: the project is
+  // listed once for writes and once for reads, never twice for the reads.
+  assert.equal(cmd.args[4].split('(subpath ').length - 1, 7, 'every path appears exactly where it belongs');
+});
+
+test('the sandbox still reads a project whose name contains a quote', {skip: process.platform !== 'darwin'}, async t => {
+  const { launchCommand } = require('../src/runtime');
+  const { spawnSync } = require('node:child_process');
+  const os = require('node:os');
+  const fs = require('node:fs/promises');
+  const home = await realpath(await fs.realpath(os.homedir()));
+  const project = path.join(home, 'proxima-we"ird');
+  await fs.mkdir(project, { recursive: true });
+  t.after(() => fs.rm(project, { recursive: true, force: true }));
+  await fs.writeFile(path.join(project, 'f.txt'), 'ok\n');
+  const cmd = launchCommand('/bin/cat', [path.join(project, 'f.txt')], { mode: 'edit', cwd: project, home, readable: [project] });
+  const result = spawnSync(cmd.executable, cmd.args, { encoding: 'utf8' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout.trim(), 'ok');
+});

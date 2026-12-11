@@ -333,6 +333,7 @@ const italian = {
     "You": "Tu",
     "small": "piccolo",
     "A short name for this chat": "Un nome breve per questa chat",
+    "Files deleted since the turn were left out.": "I file eliminati dopo il turno sono esclusi.",
     "Chat title": "Titolo della chat",
     "lines. The model is ready.": "righe. Il modello è pronto.",
     "Changes from the last turn": "Modifiche dell’ultimo turno",
