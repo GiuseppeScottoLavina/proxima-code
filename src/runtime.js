@@ -176,11 +176,18 @@ const TASKPOLICY = '/usr/sbin/taskpolicy';
  * sandbox allows. Without it a blocked connection reads as a network outage.
  * @param {string} mode
  * @param {boolean} protectedRoot
+ * @param {string} [instructions] project instructions appended after the brief
  */
-function sessionBrief(mode, protectedRoot) {
+function sessionBrief(mode, protectedRoot, instructions) {
   const intro = 'You are a helpful coding assistant running inside ds4-agent, driven by the Proxima panel in VS Code.' +
     ' Reply in the language the user writes in.' +
     ' When you finish a task, end with a short summary of what you did, what you verified and what is left.';
+  const brief = sessionRules(mode, protectedRoot, intro);
+  return instructions ? brief + '\n\n' + instructions : brief;
+}
+
+/** @param {string} mode @param {boolean} protectedRoot @param {string} intro */
+function sessionRules(mode, protectedRoot, intro) {
   const offline = ' The macOS sandbox blocks all outbound network access in this session: connections fail with errors such as "Operation not permitted" or "Could not resolve host", and web tools cannot work. This is the sandbox, not a network outage.';
   if (mode === 'full' && !protectedRoot)
     return intro + ' Session mode: Full access. The user approved network access and writes anywhere their account can.';
@@ -190,23 +197,38 @@ function sessionBrief(mode, protectedRoot) {
     return intro + ' Session mode: ' + (mode === 'plan' ? 'Plan' : 'Read') + '. Only read, more, list and search work; other tools are refused and writes are blocked.' + offline + ' If a task needs more, say so and ask the user to switch Session mode.';
   return intro + ' Session mode: Edit. You can write only inside the project and temporary folders.' + offline + ' Do not retry network steps or diagnose the network: say what needs the network or files outside the project and ask the user to switch Session mode to Full access.';
 }
-/** @param {string} executable @param {string[]} args @param {{protectedRoot?: string, mode?: string, cwd?: string, home?: string}} [options] */
-function launchCommand(executable, args, { protectedRoot, mode = 'full', cwd, home = realHome() } = {}) {
+/**
+ * @param {string} executable @param {string[]} args
+ * @param {{protectedRoot?: string, mode?: string, cwd?: string, home?: string, readable?: string[]}} [options]
+ *   `readable` hides the rest of the user's home from file reads: only the
+ *   project and these paths keep their contents. Metadata stays allowed, so
+ *   listing and stat still work everywhere.
+ */
+function launchCommand(executable, args, { protectedRoot, mode = 'full', cwd, home = realHome(), readable } = {}) {
   const quote = value => JSON.stringify(value);
+  const subpaths = list => list.filter(Boolean).map(dir => ' (subpath ' + quote(dir) + ')').join('');
   let profile = '(version 1)(allow default)';
   if (mode !== 'full') {
     const writable = ['/dev', '/private/tmp', '/private/var/folders', path.join(home, '.ds4')];
     if (mode === 'edit' && cwd) writable.unshift(cwd);
-    profile += '(deny file-write*)(allow file-write*' + writable.map(dir => ' (subpath ' + quote(dir) + ')').join('') + ')';
+    profile += '(deny file-write*)(allow file-write*' + subpaths(writable) + ')';
   }
   if (protectedRoot) profile += '(deny file-write* (subpath ' + quote(protectedRoot) + '))';
+  // A later rule wins, so the allows re-open the blanket deny on the home
+  // folder. Only file contents are hidden: stat and listing still work, and
+  // `file-read-data` is the operation for reading a file's bytes.
+  const hidden = readable?.length ? home : '';
+  if (hidden) profile += '(deny file-read-data (subpath ' + quote(hidden) + '))' +
+    '(allow file-read-data' + subpaths([...new Set([cwd, ...readable])]) + ')';
   // taskpolicy execs in place (same PID) with the highest disk I/O tier, so
   // SSD expert streaming is never throttled by a policy inherited from VS Code.
   const prioritized = (program, rest) => require('node:fs').existsSync(TASKPOLICY) && require('node:fs').existsSync(program)
     ? { executable: TASKPOLICY, args: ['-d', 'important', program, ...rest] }
     : { executable: program, args: rest };
-  if (mode === 'full' && !protectedRoot) return prioritized(executable, args);
-  profile += '(deny network-outbound)';
+  if (mode === 'full' && !protectedRoot && !hidden) return prioritized(executable, args);
+  // Full access keeps the network, except when the project overlaps the engine
+  // checkout: that case stays read-only and offline in every mode.
+  if (mode !== 'full' || protectedRoot) profile += '(deny network-outbound)';
   return prioritized('/usr/bin/sandbox-exec', ['-p', profile, executable, ...args]);
 }
 
@@ -253,9 +275,9 @@ class AgentSession extends EventEmitter {
   /**
    * @param {{model: string, launcherDir?: string, launcher?: string, baseArgs?: string[], env?: Record<string,string>,
    *   cwd: string, protectedRoot?: string, tuning?: object, nativeSession?: string, snapshotFrequency?: string,
-   *   mode?: string, measureContext?: boolean}} options
+   *   mode?: string, measureContext?: boolean, instructions?: string, readable?: string[]}} options
    */
-  start({ model, launcherDir, launcher, baseArgs, env, cwd, protectedRoot, tuning, nativeSession, snapshotFrequency, mode = 'edit', measureContext = false }) {
+  start({ model, launcherDir, launcher, baseArgs, env, cwd, protectedRoot, tuning, nativeSession, snapshotFrequency, mode = 'edit', measureContext = false, instructions, readable }) {
     return this._serialize(async () => {
       const executable = launcher || resolveLauncher(launcherDir, model);
       if (!cwd || !path.isAbsolute(cwd)) throw new Error('Open a local folder to start ds4-agent.');
@@ -268,8 +290,8 @@ class AgentSession extends EventEmitter {
       try {
         const args = [...(baseArgs || PROFILES[model].args), ...tuningArgs(model,tuning), '--non-interactive'];
         if (measureContext) args.push('--trace', '/dev/fd/3');
-        args.push('-sys', sessionBrief(mode, Boolean(protectedRoot)));
-        const cmd = launchCommand(executable, args, { protectedRoot, mode, cwd });
+        args.push('-sys', sessionBrief(mode, Boolean(protectedRoot), instructions));
+        const cmd = launchCommand(executable, args, { protectedRoot, mode, cwd, readable });
         child = spawn(cmd.executable, cmd.args, {
           cwd, stdio: measureContext ? ['pipe','pipe','pipe','pipe'] : ['pipe','pipe','pipe'], detached: process.platform !== 'win32',
           env: { ...process.env, ...env, PROXIMA_MODE:nativeMode, PROXIMA_APPROVALS:approvalsAllowed ? '1' : '', PROXIMA_WEB_APPROVAL:approvalsAllowed ? '1' : '', PROXIMA_SESSIONS:'1', PROXIMA_SNAPSHOT_CADENCE:String(({everyTurn:1,everyThreeTurns:3,onStop:0,off:-1})[snapshotFrequency] ?? 1), PROXIMA_RESTORE_SHA:nativeSession || '', TERM: 'dumb', NO_COLOR: '1' },

@@ -45,6 +45,6 @@ async function directProfile(config, model) {
     if (!Object.keys(env).length) throw Error('No .metal shaders found in '+shaders);
     const profile = model==='qwen' ? ['--ctx','8192','--prefill-chunk','1024','--temp','0','--mtp'] :
         ['--ssd-streaming','--ssd-streaming-cache-experts','24GB','--ctx','16384','--prefill-chunk','512'];
-    return {launcher,runtime,env,baseArgs:['--metal','--model',weights,...profile]};
+    return {launcher,runtime,env,modelFile:weights,baseArgs:['--metal','--model',weights,...profile]};
 }
 module.exports = {absolute,directProfile};

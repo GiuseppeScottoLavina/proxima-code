@@ -2,7 +2,7 @@
 const vscode = require('vscode');
 const {loadHistory,checkpoint,recentTranscript,messageText,removeCheckpoint,placeChat}=require('./history');
 const path = require('node:path');
-const {directProfile} = require('./installation');
+const {directProfile,absolute} = require('./installation');
 const fs = require('node:fs/promises');
 const { stripVTControlCharacters } = require('node:util');
 const {StreamParser,TurnActivity,visibleText,excerptText,answerText}=require('./activity');
@@ -14,6 +14,7 @@ const { captureWorkspace, compareWorkspace, lineStats } = require('./diffs');
 const { panelHtml } = require('./panel');
 const {RenderCache} = require('./render-cache');
 const {restoreFile} = require('./revert-file');
+const {readInstructions, instructionPrompt} = require('./instructions');
 
 const labels = { stopped:'Stopped', loading:'Loading', ready:'Ready', busy:'Working', stopping:'Stopping', error:'Error', terminal:'Native terminal open' };
 const config = () => vscode.workspace.getConfiguration('proxima');
@@ -41,6 +42,9 @@ function activate(context) {
     // Lines added and removed by this chat's earlier turns; the last turn's changes stay in `changes`
     // until the next turn starts, so undoing them still lowers the total.
     let chatLines = {added:0, removed:0};
+    // The prompt of the finished turn, offered as the commit message, and a
+    // resume text set by the context compaction instead of the transcript tail.
+    let lastTurnPrompt = '', pinnedResume = '';
     // The running turn's lines so far, measured against its starting snapshot after each tool.
     let liveLines, liveTask, liveAgain = false;
     let interruptDraft, sendingFollowUp=false, launchStarted;
@@ -223,7 +227,7 @@ function activate(context) {
         if (!folder) return;
         if (folder.uri.scheme !== 'file') throw Error(t('Choose a folder on local disk for this model.'));
         const dir = config().get('launcherDirectory');
-        /** @type {{launcher: string, runtime: string, baseArgs: string[], env?: Record<string,string>}} */
+        /** @type {{launcher: string, runtime: string, baseArgs: string[], env?: Record<string,string>, modelFile?: string}} */
         let profile;
         if (config().get('agentPath')) {
             profile = await directProfile(config(),key);
@@ -238,7 +242,16 @@ function activate(context) {
         const isEngine = await fs.access(path.join(runtime,'ds4_agent.c')).then(()=>true,()=>false);
         const protectedRoot = isEngine && (within(runtime,cwd) || within(cwd,runtime)) ? runtime : undefined;
         if (!(await fs.stat(cwd)).isDirectory()) throw Error(t('The working directory is unavailable.'));
-        return { model:key, launcherDir:dir, ...profile, cwd, protectedRoot };
+        // Optional privacy hardening: hide the rest of the user's home from the
+        // agent's file reads. Only the project and what the engine needs stay readable.
+        const readable = config().get('hideHomeFromAgent',false)
+            ? [runtime, profile.modelFile && path.dirname(profile.modelFile), path.join(require('node:os').homedir(),'.ds4')].filter(Boolean)
+            : undefined;
+        const instructions = await readInstructions(cwd,{
+            setting: config().get('instructions','auto'),
+            maxBytes: config().get('instructionsBytes',8192)
+        }).catch(error=>{ throw Error(t('Project instructions: ')+error.message); });
+        return { model:key, launcherDir:dir, ...profile, cwd, protectedRoot, readable, instructions };
     }
     function diffUris(index) {
         const { relativePath, before, after } = changes[index];
@@ -306,6 +319,7 @@ function activate(context) {
                     ? await compareWorkspace(vscode, current.uri, current.snapshot)
                     : {changes:[],partial:false};
                 changes = result.changes; partial = result.partial; changesRoot=current.uri.fsPath; liveLines=undefined;
+                lastTurnPrompt = current.prompt || lastTurnPrompt;
                 for (const change of changes) Object.assign(change, lineStats(change.before, change.after));
                 postChanges();
                 log.appendLine('Diff finalization: '+Math.round(performance.now()-current.finalizingAt)+' ms');
@@ -476,23 +490,27 @@ function activate(context) {
         await stop();
         await saveChat();
         const restoring=messages.length > 0 && key===model && opt.cwd===archivedCwd && !native && !restart;
-        if(restoring) resumeText=resumeExcerpt();
+        if(restoring) resumeText = pinnedResume || resumeExcerpt();
+        pinnedResume = '';
         model=key; await context.workspaceState.update('model',key);
         if(!restoring){nativeSession=undefined;chatId=require("node:crypto").randomUUID();resumeText="";messages=[];}
         if (disposed) return;
         archivedCwd=opt.cwd;engineRoot=opt.protectedRoot;assistantId=undefined; clearDiffs(); if(!restoring) chatLines=savedLines(); sync();
         log.appendLine('\n'+PROFILES[key].label+' · '+opt.cwd);
+        if (opt.instructions) log.appendLine('Project instructions: '+opt.instructions.name+
+            ' · '+opt.instructions.bytes+' bytes'+(opt.instructions.truncated?' (truncated by proxima.instructionsBytes)':''));
+        if (opt.readable) log.appendLine('Agent file reads limited to the project (proxima.hideHomeFromAgent).');
         if (opt.protectedRoot) showNotice(t("Read-only ds4 checkout · outbound network disabled for this session."));
         const tuning=context.workspaceState.get('tuning.'+key,{});
         if (native) {
-            const cmd=launchCommand(opt.launcher,[...opt.baseArgs,...tuningArgs(key,tuning)],{protectedRoot:opt.protectedRoot,mode,cwd:opt.cwd});
+            const cmd=launchCommand(opt.launcher,[...opt.baseArgs,...tuningArgs(key,tuning)],{protectedRoot:opt.protectedRoot,mode,cwd:opt.cwd,readable:opt.readable});
             const nativeTerminal = vscode.window.createTerminal({name:'Proxima · '+PROFILES[key].label,cwd:opt.cwd,shellPath:cmd.executable,shellArgs:cmd.args,env:opt.env,isTransient:true});
             terminal=nativeTerminal; termState={phase:'terminal',model:key,cwd:opt.cwd,pid:null,detail:t('Interactive session in the integrated terminal')};
             nativeTerminal.show(); updateState();
             void nativeTerminal.processId.then(pid=>{if (nativeTerminal===terminal) {termState.pid=pid;updateState();}});
         } else {
             launchStarted=performance.now();
-            await session.start({...opt, tuning, nativeSession, mode, snapshotFrequency:config().get('nativeSnapshotFrequency'), measureContext:true});
+            await session.start({...opt, instructions:instructionPrompt(opt.instructions), tuning, nativeSession, mode, snapshotFrequency:config().get('nativeSnapshotFrequency'), measureContext:true});
         }
     }
     let cancelCapture=false;
@@ -568,7 +586,7 @@ function activate(context) {
             if(cancelCapture){showNotice(t("Send canceled."));return;}
             if (session.state.phase!=='ready') throw Error(t('The session closed during preparation.'));
             log.appendLine('Prompt preparation: '+Math.round(performance.now()-started)+' ms');
-            clearDiffs(); liveLines=undefined; turn={uri,snapshot,submittedAt:performance.now()}; assistantId=undefined;
+            clearDiffs(); liveLines=undefined; turn={uri,snapshot,submittedAt:performance.now(),prompt:text}; assistantId=undefined;
             lastSummary = undefined; activity.begin(savingSince ? 'waitingSave' : 'prefill'); publishActivity();
             turnSystem = system ? {read:system.read, peak:system.footprint, cpu:system.cpu, throttledCpu:system.throttledCpu} : undefined;
             try {session.send(resumeText ? "Previous conversation (recent excerpt):\n"+resumeText+"\n\nCurrent request:\n"+modePrompt(text) : modePrompt(text)); resumeText=""; nativeSession=undefined;} catch(e) {turn=undefined;throw e;}
@@ -637,6 +655,141 @@ function activate(context) {
                     vscode.workspace.textDocuments.some(doc=>doc.uri.scheme==='file' && doc.uri.fsPath===filename && doc.isDirty))
                     throw Error(t('Save unsaved edits before restoring. Engine checkout files are protected.'));
             }); } catch(error) { throw Error(t(error.message)); }
+    }
+    // Commit the files this turn changed. The prompt is offered as the message,
+    // and only these paths go in, so the user's own staged work is untouched.
+    async function commitTurn() {
+        await diffTask;
+        if (['busy','loading','stopping'].includes(session.state.phase) || terminal)
+            throw Error(t('Finish the current activity before committing.'));
+        if (!changes.length || !changesRoot) throw Error(t('No project changes to commit from the last turn.'));
+        const files = changes.map(change => change.relativePath);
+        const suggested = commitMessage(lastTurnPrompt);
+        const message = await vscode.window.showInputBox({
+            prompt: t('Commit message') + ' · ' + files.length + ' ' + t(files.length===1 ? 'file' : 'files'),
+            value: suggested, valueSelection: [suggested.length, suggested.length],
+            placeHolder: t('Summary of what the turn did')
+        });
+        if (message === undefined) return;
+        const trimmed = message.replace(/\s+/g,' ').trim();
+        if (!trimmed) throw Error(t('Enter a commit message.'));
+        const { commitFiles } = require('./git-commit');
+        const result = await commitFiles(changesRoot, files, trimmed);
+        log.appendLine('Committed '+result.sha+' · '+files.join(', '));
+        clearDiffs();
+        showNotice(t('Committed ')+result.sha+' · '+result.paths+' '+t(files.length===1 ? 'file changed' : 'files changed'));
+    }
+    /** First line of the prompt, short enough for `git log --oneline`. */
+    function commitMessage(prompt) {
+        const line = String(prompt || '').replace(/\r/g,'').split('\n').map(part=>part.trim()).filter(Boolean)[0] || '';
+        const text = line.replace(/^(plan mode|read mode):/i,'').replace(/\s+/g,' ').trim();
+        if (!text) return t('Changes from the last turn');
+        return text.length <= 72 ? text : text.slice(0,71).trimEnd()+'…';
+    }
+    // Free context without losing the chat: ask the model for a summary, then
+    // restart it with that summary instead of the whole transcript.
+    async function compactContext() {
+        if (terminal) throw Error(t('The native terminal has its own /compact.'));
+        if (session.state.phase !== 'ready' || capturing || turn)
+            throw Error(t('Wait for the model to be ready and finish the current turn.'));
+        if (messages.filter(message=>message.role!=='system').length < 3) throw Error(t('Nothing to compact yet.'));
+        const compact = t('Compact context');
+        if (await vscode.window.showWarningMessage(
+            t('Restart the model with a summary of this chat instead of the whole transcript?'),
+            {modal:true}, compact) !== compact) return;
+        await send(t('Summarize our work in this project so far in up to 25 lines: what changed, the decisions taken, and what is left to do. Do not use tools.'));
+        await waitForReady();
+        const last = [...messages].reverse().find(message=>message.role==='assistant');
+        const summary = last ? answerText(readMessage(last)).trim() : '';
+        if (!summary) throw Error(t('The model returned no summary, so the context is unchanged.'));
+        pinnedResume = 'Previous conversation (summary):\n'+summary.slice(0,8000);
+        nativeSession = undefined;
+        await launch(model);
+        append('system', t('Context compacted with a summary of ')+summary.split('\n').length+' '+t('lines. The model is ready.'));
+        sync(true);
+    }
+    async function renameChat(id) {
+        const chat = history.find(item=>item.id===id) || (id===chatId ? {id:chatId,title:chatTitle()} : undefined);
+        if (!chat) return;
+        const title = await vscode.window.showInputBox({
+            prompt: t('Chat title'), value: chat.title || '', placeHolder: t('A short name for this chat')
+        });
+        if (title === undefined) return;
+        const trimmed = title.trim().slice(0,90);
+        if (!trimmed) throw Error(t('Enter a chat title.'));
+        await saveChat();
+        const target = history.find(item=>item.id===chat.id);
+        if (target) target.title = trimmed;
+        await persistHistory();
+        post({type:'historyList',items:history.map(({id,title,time,model})=>({id,title,time,model}))});
+        showNotice(t('Chat renamed.'));
+    }
+    async function deleteChat(id) {
+        if (!id) return;
+        const at = history.findIndex(item=>item.id===id);
+        if (at < 0) throw Error(t('Chat not found.'));
+        const chat = history[at];
+        const confirm = t('Delete chat');
+        if (await vscode.window.showWarningMessage(chat.title,{modal:true,detail:t('The transcript and its saved state are removed.')},confirm)!==confirm) return;
+        history.splice(at,1);
+        if (historyDir) removeCheckpoint(historyDir,id);
+        await persistHistory();
+        if (id===chatId) {
+            chatId=require('node:crypto').randomUUID(); resumeText=''; nativeSession=undefined;
+            messages=[]; assistantId=undefined; chatLines=savedLines(); clearDiffs(); sync();
+        }
+        post({type:'historyList',items:history.map(({id,title,time,model})=>({id,title,time,model}))});
+        showNotice(t('Chat deleted: ')+chat.title);
+    }
+    async function persistHistory() {
+        await context.workspaceState.update('chatHistory',history.slice());
+    }
+    function chatTitle() {
+        const first = messages.find(message=>message.role==='user');
+        return first ? readMessage(first).slice(0,90) : t('New chat');
+    }
+    // Save the transcript as Markdown, so a chat can be reviewed or archived.
+    async function exportChat() {
+        if (!messages.length) throw Error(t('Nothing to export yet.'));
+        const when = new Date().toISOString().slice(0,16).replace('T',' ').replace(':','').slice(0,15);
+        const target = await vscode.window.showSaveDialog({
+            title: t('Export chat as Markdown'),
+            defaultUri: vscode.Uri.file(path.join(session.state.cwd || archivedCwd || vscode.workspace.workspaceFolders?.[0]?.uri.fsPath || process.cwd(), 'proxima-'+when+'.md')),
+            filters: { Markdown: ['md'] }
+        });
+        if (!target) return;
+        const head = ['# '+chatTitle(), '', '_Proxima · '+(PROFILES[model]?.label||model)+
+            ' · '+(session.state.cwd||archivedCwd||'')+' · '+new Date().toLocaleString()+'_', '',
+            '_Reasoning and tool output are left out._'];
+        const body = messages.filter(message=>message.role!=='system').map(message=>{
+            const text = message.role==='assistant' ? answerText(readMessage(message)).trim() : readMessage(message).trim();
+            return text ? '## '+(message.role==='user' ? t('You') : 'Proxima')+'\n\n'+text : undefined;
+        }).filter(Boolean);
+        await fs.writeFile(target.fsPath, [...head,...body].join('\n\n')+'\n');
+        await vscode.commands.executeCommand('vscode.open', target);
+        showNotice(t('Chat exported: ')+path.basename(target.fsPath));
+    }
+    // Pick a GGUF file for the selected profile, from the file picker instead
+    // of typing a path. Relative paths are kept when the models folder fits.
+    async function browseModel() {
+        const setting = model==='qwen' ? 'qwenModel' : 'deepseekModel';
+        const settings = config();
+        const modelsDir = settings.get('modelsDirectory');
+        const start = modelsDir ? path.dirname(absolute(modelsDir,'modelsDirectory')) : session.state.cwd || vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
+        const picked = await vscode.window.showOpenDialog({
+            canSelectFiles: true, canSelectFolders: false, canSelectMany: false,
+            openLabel: t('Use this model'), filters: { 'GGUF model': ['gguf'] },
+            defaultUri: start && vscode.Uri.file(start)
+        });
+        if (!picked?.[0]) return;
+        const file = picked[0];
+        let value = file.fsPath;
+        if (modelsDir) {
+            const relative = path.relative(absolute(modelsDir,'modelsDirectory'), file.fsPath);
+            if (relative && !relative.startsWith('..'+path.sep) && !path.isAbsolute(relative)) value = relative;
+        }
+        await settings.update(setting, value, vscode.ConfigurationTarget.Global);
+        showNotice(t('Model file set: ')+path.basename(file.fsPath)+t('. Start the model again to use it.'));
     }
     // Plan mode: switch to Edit, keep the conversation and ask the agent to proceed.
     async function implementPlan() {
@@ -745,10 +898,11 @@ function activate(context) {
         const actions={
             '/status':()=>report(), '/diff':()=>showChanges(), '/file':()=>attach(false),
             '/reset':()=>launch(model,false,true), '/clear':()=>{nativeSession=undefined;messages=[];assistantId=undefined;chatLines=savedLines();sync();},
-            '/help':()=>append('system',t('/status · /diff · /file · /clear · /reset. Use the native terminal for /compact, /save and /switch.'))
+            '/compact':()=>compactContext(), '/commit':()=>commitTurn(),
+            '/help':()=>append('system',t('/status · /diff · /file · /compact · /commit · /clear · /reset. Use the native terminal for /save and /switch.'))
         };
         if(Object.hasOwn(actions,slash)) { await actions[slash](); post({type:'sent',text}); return; }
-        if(/^\/(compact|save|list|quit|exit|new|power|think|steer|hints|switch|del|strip|history)(?:\s|$)/.test(slash)) {
+        if(/^\/(save|list|quit|exit|new|power|think|steer|hints|switch|del|strip|history)(?:\s|$)/.test(slash)) {
             showNotice(t('This command requires the terminal UI. Choose New native terminal to open an interactive session.')); return;
         }
         return send(text);
@@ -774,7 +928,13 @@ function activate(context) {
         transcript:liveTranscript,
         checkSetup:()=>setupCheck(),
         walkthrough:()=>vscode.commands.executeCommand('workbench.action.openWalkthrough','proxima.proxima-code#proxima.start',false),
-        undoTurn:()=>queue(()=>revertAll())
+        undoTurn:()=>queue(()=>revertAll()),
+        commitTurn:()=>queue(()=>commitTurn()),
+        compact:()=>queue(()=>compactContext()),
+        renameChat:id=>queue(()=>renameChat(typeof id==='string' ? id : chatId)),
+        deleteChat:id=>queue(()=>deleteChat(typeof id==='string' ? id : chatId)),
+        exportChat:()=>exportChat(),
+        browseModel:()=>browseModel()
     };
     for (const [name,fn] of Object.entries(actions))
         context.subscriptions.push(vscode.commands.registerCommand('proxima.'+name,guarded(fn)));
@@ -860,6 +1020,11 @@ function activate(context) {
                 case 'revertChange': await queue(()=>revertChange(m.path));break;
                 case 'revertAll': await queue(()=>revertAll());break;
                 case 'keepChanges': await diffTask; clearDiffs(); break;
+                case 'commitTurn': await actions.commitTurn();break;
+                case 'compact': await actions.compact();break;
+                case 'renameChat': await actions.renameChat(m.id);break;
+                case 'deleteChat': await actions.deleteChat(m.id);break;
+                case 'exportChat': await actions.exportChat();break;
                 case 'copyMessage': if(Number.isSafeInteger(m.id)) await copyMessage(m.id);break;
                 case 'resend': await queue(()=>resendLast());break;
                 case 'implementPlan': await implementPlan();break;

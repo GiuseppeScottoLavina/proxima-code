@@ -91,8 +91,12 @@ button.icon:active:enabled,.toolbar button:active:enabled,.compose-actions butto
 #history-pop{width:min(330px,calc(100vw - 16px));padding:8px}
 #history-search{width:100%;font:inherit;color:inherit;background:transparent;border:0;border-bottom:1px solid var(--line);padding:8px}
 #history-list{padding:6px 0;max-height:52vh;overflow:auto;color:var(--muted)}
-.history-row{width:100%;display:flex;justify-content:space-between;gap:8px;background:transparent;color:inherit;border:0;text-align:start;border-radius:6px;padding:6px}
+.history-row{width:100%;display:flex;align-items:center;gap:2px;border-radius:6px;padding:0 2px}
+.history-open{flex:1;min-width:0;display:flex;justify-content:space-between;gap:8px;background:transparent;color:inherit;border:0;text-align:start;border-radius:6px;padding:6px}
+.history-open:hover:enabled{background:var(--hover)}
 .history-row span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.history-row small{flex:none;color:var(--muted);font-variant-numeric:tabular-nums}
+.history-row button.icon{opacity:.55}
+.history-row:hover button.icon,.history-row:focus-within button.icon{opacity:1}
 main{padding:4px 14px;min-height:0;flex:1;scrollbar-width:thin}
 #empty{height:100%;display:grid;place-items:center;text-align:center;color:var(--vscode-foreground);font-size:clamp(17px,5vw,24px);font-weight:550;letter-spacing:-.035em}
 .message{border:0;padding:10px 0}.message[data-role=user]{background:color-mix(in srgb,currentColor 8%,transparent);width:fit-content;max-width:90%;margin:10px 0 10px auto;padding:8px 12px;border-radius:16px}.message .author{display:none}

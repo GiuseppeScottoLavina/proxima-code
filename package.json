@@ -136,6 +136,37 @@
         "command": "proxima.undoTurn",
         "title": "%undoTurn.title%",
         "category": "%category%"
+      },
+      {
+        "command": "proxima.commitTurn",
+        "title": "%commitTurn.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "proxima.compact",
+        "title": "%compact.title%",
+        "category": "%category%",
+        "icon": "$(collapse-all)"
+      },
+      {
+        "command": "proxima.exportChat",
+        "title": "%exportChat.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "proxima.browseModel",
+        "title": "%browseModel.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "proxima.renameChat",
+        "title": "%renameChat.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "proxima.deleteChat",
+        "title": "%deleteChat.title%",
+        "category": "%category%"
       }
     ],
     "menus": {
@@ -154,6 +185,26 @@
         }
       ]
     },
+    "keybindings": [
+      {
+        "command": "proxima.open",
+        "key": "ctrl+alt+o",
+        "mac": "cmd+alt+o",
+        "when": "isWorkspaceTrusted"
+      },
+      {
+        "command": "proxima.sendSelection",
+        "key": "ctrl+alt+a",
+        "mac": "cmd+alt+a",
+        "when": "editorHasSelection && isWorkspaceTrusted"
+      },
+      {
+        "command": "proxima.compact",
+        "key": "ctrl+alt+shift+c",
+        "mac": "cmd+alt+c",
+        "when": "isWorkspaceTrusted"
+      }
+    ],
     "configuration": {
       "title": "%category%",
       "properties": {
@@ -255,6 +306,25 @@
           "default": true,
           "scope": "window",
           "description": "%notifyWhenDone.description%"
+        },
+        "proxima.instructions": {
+          "type": "string",
+          "default": "auto",
+          "scope": "window",
+          "markdownDescription": "%instructions.markdownDescription%"
+        },
+        "proxima.instructionsBytes": {
+          "type": "integer",
+          "minimum": 256,
+          "default": 8192,
+          "scope": "window",
+          "description": "%instructionsBytes.description%"
+        },
+        "proxima.hideHomeFromAgent": {
+          "type": "boolean",
+          "default": false,
+          "scope": "window",
+          "markdownDescription": "%hideHomeFromAgent.markdownDescription%"
         }
       }
     },

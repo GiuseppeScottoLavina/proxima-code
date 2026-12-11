@@ -37,11 +37,14 @@ function panelHtml(vscode, webview, mediaUri, language = 'en', preference = 'aut
     <button id="tune" title="${attribute(t("Model settings"))}" aria-haspopup="dialog" aria-label="${attribute(t("Model settings"))}">${icon('M4 7h7m4 0h5M4 17h2m4 0h10 M15 7a2 2 0 1 1-4 0 2 2 0 0 1 4 0 M10 17a2 2 0 1 1-4 0 2 2 0 0 1 4 0')}</button>
     <details id="tools"><summary title="${attribute(t("Session options"))}" aria-label="${attribute(t("Session options"))}">${icon('M4 12h.01 M12 12h.01 M20 12h.01')}</summary>
         <div class="actions">
-            <button id="native" type="button" title="${attribute(t("Open an interactive terminal for native commands such as /compact"))}">${attribute(t("New native terminal"))}</button>
+            <button id="native" type="button" title="${attribute(t("Open an interactive terminal for native commands such as /save"))}">${attribute(t("New native terminal"))}</button>
             <button id="stop" type="button" title="${attribute(t("Stop the agent and release memory"))}" hidden>${attribute(t("Stop model"))}</button>
             <button id="restart" type="button" title="${attribute(t("Close this session and restart the model"))}">${attribute(t("Restart"))}</button>
 
             <button id="search-chat" type="button">${attribute(t('Search chat'))}</button>
+            <button id="compact" type="button" title="${attribute(t("Restart the model with a summary of this chat, freeing context"))}">${attribute(t("Compact context"))}</button>
+            <button id="export-chat" type="button" title="${attribute(t("Save this chat as a Markdown file"))}">${attribute(t("Export chat"))}</button>
+            <button id="browse-model" type="button" title="${attribute(t("Choose a GGUF file for the selected profile"))}">${attribute(t("Choose model file"))}</button>
             <button id="logs" type="button">${attribute(t("Diagnostics"))}</button>
             <button id="check-setup" type="button">${attribute(t("Check setup"))}</button>
             <button id="clear" type="button" title="${attribute(t("Clear the messages in this view"))}">${attribute(t("Clear chat"))}</button>
@@ -89,6 +92,7 @@ function panelHtml(vscode, webview, mediaUri, language = 'en', preference = 'aut
         <div class="change-actions">
             <button id="review-all" type="button" class="icon" title="${attribute(t('Review every change in one multi-diff editor'))}" aria-label="${attribute(t('Review changes'))}">${icon('M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z')}</button>
             <button id="undo-all" type="button" class="icon" title="${attribute(t('Undo the turn: restore every file to its state before it'))}" aria-label="${attribute(t('Undo the turn'))}">${icon('M9 14 4 9l5-5 M4 9h10.5a5.5 5.5 0 0 1 0 11H11')}</button>
+            <button id="commit-turn" type="button" title="${attribute(t('Commit these files with git, using the prompt as the message'))}" aria-label="${attribute(t('Commit the turn'))}">${icon('M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M8.5 12l2.5 2.5 4.5-5')}<span>${attribute(t('Commit'))}</span></button>
             <button id="keep-all" type="button" title="${attribute(t('Keep the changes and hide this list'))}">${icon('M5 12.5l4.5 4.5L19 7')}<span>${attribute(t('Keep'))}</span></button>
         </div>
     </div>

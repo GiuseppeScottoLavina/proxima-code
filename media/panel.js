@@ -197,7 +197,8 @@
         search: 'M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14z M20.5 20.5l-4.5-4.5',
         think: 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z M18.5 16l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z',
         file: 'M14 3H6v18h12V7z M14 3v4h4',
-        web: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M3.5 9h17 M3.5 15h17 M12 3c2.4 2.6 3.6 5.6 3.6 9s-1.2 6.4-3.6 9c-2.4-2.6-3.6-5.6-3.6-9S9.6 5.6 12 3z'
+        web: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M3.5 9h17 M3.5 15h17 M12 3c2.4 2.6 3.6 5.6 3.6 9s-1.2 6.4-3.6 9c-2.4-2.6-3.6-5.6-3.6-9S9.6 5.6 12 3z',
+        trash: 'M4.5 7.5h15 M9 7.5V4.5h6v3 M6.5 7.5l1 12h9l1-12'
     };
     const glyph = (name, cls = '') => '<svg class="glyph' + (cls ? ' ' + cls : '') + '" aria-hidden="true" viewBox="0 0 24 24"><path d="' + PATHS[name] + '"/></svg>';
     const num = v => v.toLocaleString(language);
@@ -367,9 +368,19 @@
         const list=$('history-list'); list.replaceChildren();
         const query=$('history-search').value.trim().toLocaleLowerCase();
         for(const h of historyItems.filter(v=>v.title.toLocaleLowerCase().includes(query))) {
-            const row=el('button','history-row'), title=el('span'), date=el('small');
+            const row=el('div','history-row'), open=el('button','history-open'), title=el('span'), date=el('small');
+            open.type='button';
             title.textContent=h.title; date.textContent=historyTime(h.time); date.title=new Intl.DateTimeFormat(language,{dateStyle:'full',timeStyle:'short'}).format(h.time);
-            row.append(title,date);row.onclick=()=>{closeHistory();post('history',{id:h.id});};list.append(row);
+            open.append(title,date);open.onclick=()=>{closeHistory();post('history',{id:h.id});};
+            // Rename and delete act on this chat without opening it first.
+            for (const [icon, label, type] of [['edit',t('Rename chat'),'renameChat'],['trash',t('Delete chat'),'deleteChat']]) {
+                const action=el('button','icon');
+                action.type='button'; action.innerHTML=glyph(icon);
+                action.title=label; action.setAttribute('aria-label',label+' · '+h.title);
+                action.onclick=()=>{closeHistory();post(type,{id:h.id});};
+                row.append(action);
+            }
+            row.prepend(open); list.append(row);
         }
         if(!list.children.length) list.textContent=query?t('No matching chats'):t('No saved chats');
     }
@@ -456,6 +467,8 @@
         $('send').disabled = !!requestedModel || state.phase !== 'ready' || !!state.pending || sentDraft !== null || (!draft.value.trim() && !attachments.length);
         $('stop').disabled = state.phase === 'stopping';
         $('restart').disabled = state.phase === 'stopping';
+        // Compacting needs a quiet, ready model with something to summarize.
+        $('compact').disabled = state.phase !== 'ready' || processing || !!state.pending;
         $('dot').dataset.phase = state.phase;
         const status = state.pending && state.phase === 'ready' ? t('Preparing turn') : phases[state.phase] || t('Waiting');
         $('phase').textContent = status + (active() && names[state.model] ? ' · ' + names[state.model] : '');
@@ -1205,7 +1218,7 @@
         const changes = Array.isArray(items) ? items : [];
         $('review').hidden = !changes.length && !partial;
         $('partial').hidden = !partial;
-        for (const id of ['review-all','undo-all','keep-all']) $(id).hidden = !changes.length;
+        for (const id of ['review-all','undo-all','commit-turn','keep-all']) $(id).hidden = !changes.length;
         const n = changes.length;
         $('change-title').textContent = n === 1 ? t('1 file') : n + ' ' + t('files');
         const sum = key => changes.reduce((total, change) => total + (change[key] || 0), 0);
@@ -1482,7 +1495,11 @@
     button('review-all',()=>post('diff',{path:'*'}));
     button('thread-lines',()=>post('diff',{path:'*'}));
     button('undo-all',()=>post('revertAll'));
+    button('commit-turn',()=>post('commitTurn'));
     button('keep-all',()=>post('keepChanges'));
+    button('compact',()=>post('compact'));
+    button('export-chat',()=>post('exportChat'));
+    button('browse-model',()=>post('browseModel'));
     button('implement-plan',()=>post('implementPlan'));
     button('check-setup',()=>post('checkSetup'));
     button('send',()=>send());

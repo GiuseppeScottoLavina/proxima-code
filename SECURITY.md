@@ -17,6 +17,16 @@ Edit mode blocks commands that need the network or write outside the project, su
 
 If the project and the ds4 engine checkout overlap, writes to the checkout and outbound network access stay blocked in every mode, including Full access.
 
+## What the agent can read
+
+The Seatbelt profile limits writes and the network, not reads: by default the agent reads any file your account can read. Set **proxima.hideHomeFromAgent** to deny `file-read-data` under your home folder, with the project, the runtime and model folders, the temporary folders and `~/.ds4` re-opened by later allow rules. Only file *contents* are hidden — `stat` and directory listings still succeed, so the agent reports a missing file instead of a permission error. The setting is off by default because it changes what the model can see, and it hides nothing that lives outside your home folder.
+
+macOS privacy permissions (Apple Menu → *Privacy & Security* → *Files and Folders*, *Removable Volumes*) are granted to VS Code, and the agent inherits them: if VS Code may not open your Desktop, Documents or a mounted volume, neither can the agent, in any mode. `proxima.hideHomeFromAgent` narrows access further; it never widens it.
+
+## Trust model
+
+Everything the agent does runs as your user, with your account's permissions, and the model decides what to run. A file it reads, a page it fetches or a command's own output can contain text that steers it, so treat tool results as untrusted input. The mitigations are the mode sandbox, the confirmation before a mode with more access, the per-turn diff with one-click undo, Chrome starting only after you approve it, and the fact that you review and commit the turn yourself. **Commit the turn** adds and commits only the files the turn touched, never the files you had staged. Project instructions (`PROXIMA.md`, `AGENTS.md` or `CLAUDE.md`) are sent with every prompt and follow the same rule: they are your own file, so keep them yours.
+
 ## Other safeguards
 
 - The extension requires a trusted, local workspace. Restricted and virtual workspaces are not supported.
@@ -24,6 +34,8 @@ If the project and the ds4 engine checkout overlap, writes to the checkout and o
 - The webview uses a strict Content Security Policy. Model output is inserted as text, never as HTML. Blocks restored from the render cache are rebuilt from a list of allowed elements.
 - **Restore file** checks the file against the captured result. It refuses unsaved editor changes, symbolic links and the protected engine checkout.
 - File links in replies open only regular files inside the open workspace folders.
+- The extension itself makes no network requests: it talks to the local binary through pipes, and the VSIX ships without runtime dependencies.
+- **Commit the turn** runs `git add` and `git commit` in the project's own root, with `GIT_TERMINAL_PROMPT=0`, so a missing credential fails instead of waiting for a terminal.
 
 ## Data on disk
 
@@ -33,6 +45,8 @@ If the project and the ds4 engine checkout overlap, writes to the checkout and o
 | Render cache for long replies | A private temporary folder, deleted when the view closes |
 | Native session snapshots (KV state) | `~/.ds4/kvcache`, managed by DwarfStar |
 | Diff snapshots in Git projects | Blob and tree objects in the repository's object store, through a temporary index. Your index and refs are never changed; Git removes the objects during garbage collection |
+| Project instructions | Read from the project root at each session start. Proxima never writes to the file |
+| Exported chat | A Markdown file in the folder you choose; nothing is exported automatically |
 
 ## Reporting a vulnerability
 

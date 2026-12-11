@@ -6,6 +6,14 @@
 - Stopping a model no longer fails with “ds4-agent did not finish shutting down” when the engine takes a few seconds to free its memory, or when a command the model started in the background keeps running.
 - The panel shows when the Mac overheats and macOS lowers CPU and GPU clocks (**Hot**, **Overheating**), and when Low Power Mode slows a turn. Hover **Ready** for the thermal state.
 - The agent replies in the language you write in, and ends a finished task with a short summary of what it did, what it verified and what is left.
+- Project instructions. A short `PROXIMA.md`, `AGENTS.md` or `CLAUDE.md` in the project root is read and sent with every prompt, so the agent keeps your conventions without being told twice. See `proxima.instructions` and `proxima.instructionsBytes`.
+- **Commit the turn** in the changes bar runs `git add` and `git commit` for the files of the last turn only, using your prompt as the message and leaving your own staged work alone. `/commit` does the same from the composer.
+- `/compact` works in the composer and in **Session options**: the model restarts with a summary of the chat instead of the whole transcript, freeing context without losing the thread.
+- Chat history can rename a chat with a title of its own, delete it, and **Export chat** saves the open transcript as a Markdown file.
+- Keyboard shortcuts for **Open Chat**, **Attach Selection to Chat** and **Compact context**.
+- **Session options → Choose model file** picks the GGUF file for the selected profile with the file picker instead of typing its name in **Model settings**.
+- Optional `proxima.hideHomeFromAgent` limits the agent's file reads to the project, the runtime and model folders, temporary folders and `~/.ds4`, hiding the rest of your home folder.
+- `npm run smoke` now works when run from a VS Code terminal, where `ELECTRON_RUN_AS_NODE` is set.
 
 ## 1.0.0
 

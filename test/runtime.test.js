@@ -345,3 +345,39 @@ test('prefill progress markers become events and stay out of diagnostics', async
   assert.deepEqual(markers, ['+PROXIMA_PREFILL 512 8112 310']);
   assert.deepEqual(diagnostics.join(''), 'loading weights\n+PROXIMA_PREFILL x\n');
 });
+
+test('hiding the home folder hides file contents, not the network rules', {skip: process.platform !== 'darwin'}, async t => {
+  const { launchCommand } = require('../src/runtime');
+  const os = require('node:os');
+  const fs = require('node:fs/promises');
+  const { execFile } = require('node:child_process');
+  const { mkdtemp, rm, realpath } = require('node:fs/promises');
+  const home = await realpath(os.homedir());
+  const project = await realpath(await mkdtemp(path.join(os.tmpdir(), 'proxima-project-')));
+  const secret = await realpath(await mkdtemp(path.join(home, 'proxima-secret-')));
+  t.after(() => Promise.all([rm(project, {recursive:true, force:true}), rm(secret, {recursive:true, force:true})]));
+  await fs.writeFile(path.join(secret, 'key.txt'), 'secret\n');
+  const profile = cmd => cmd.args[4];
+
+  // Edit mode keeps its own rules and adds the read deny with its allows.
+  const edit = launchCommand('/usr/bin/true', [], { mode:'edit', cwd: project, readable: [secret], home });
+  const quoted = value => JSON.stringify(value);
+  assert.ok(profile(edit).includes(`(deny file-read-data (subpath ${quoted(home)}))`), 'the home folder is hidden');
+  assert.ok(profile(edit).includes(`(allow file-read-data (subpath ${quoted(project)}) (subpath ${quoted(secret)}))`), 'the allows re-open it');
+  assert.match(profile(edit), /deny network-outbound/);
+  // Full access keeps the network but still needs the sandbox for the reads.
+  const full = launchCommand('/usr/bin/true', [], { mode:'full', cwd: project, readable: [secret], home });
+  assert.equal(full.args[2], '/usr/bin/sandbox-exec');
+  assert.match(profile(full), /deny file-read-data/);
+  assert.doesNotMatch(profile(full), /deny network-outbound/);
+  // An engine checkout in Full access stays offline, as SECURITY.md documents.
+  assert.match(profile(launchCommand('/usr/bin/true', [], { mode:'full', protectedRoot: project })), /deny network-outbound/);
+  assert.equal(launchCommand('/usr/bin/true', [], { mode:'full' }).executable, '/usr/sbin/taskpolicy');
+
+  const run = cmd => new Promise(resolve => execFile(cmd.executable, cmd.args, error => resolve(!error)));
+  const hidden = target => run(launchCommand('/bin/cat', [target], { mode:'edit', cwd: project, readable: [project], home }));
+  assert.equal(await hidden(path.join(secret, 'key.txt')), false, 'a home file outside the project is hidden');
+  assert.equal(await hidden('/etc/hosts'), true, 'system files stay readable');
+  const allowed = await run(launchCommand('/bin/cat', [path.join(secret, 'key.txt')], { mode:'edit', cwd: project, readable: [secret], home }));
+  assert.equal(allowed, true, 'the allow list re-opens the path');
+});

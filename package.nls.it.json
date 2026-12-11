@@ -43,5 +43,14 @@
   "walkthrough.companion.title": "Compila l’agente companion (consigliato)",
   "walkthrough.companion.description": "Aggiunge interruzione del turno, messaggi in coda, modalità Lettura e Piano, snapshot di sessione e attività in tempo reale.\n[Leggi le istruzioni](https://github.com/GiuseppeScottoLavina/proxima-code/blob/HEAD/docs/manual.md#enable-cancellation-of-a-single-turn)",
   "walkthrough.open.title": "Inizia a chattare",
-  "walkthrough.open.description": "Apri la chat, scegli un modello e premi ▶. Quando vedi Pronto, scrivi un prompt.\n[Apri chat](command:proxima.open)"
+  "walkthrough.open.description": "Apri la chat, scegli un modello e premi ▶. Quando vedi Pronto, scrivi un prompt.\n[Apri chat](command:proxima.open)",
+  "commitTurn.title": "Comita le modifiche del turno",
+  "compact.title": "Comprime il contesto",
+  "exportChat.title": "Esporta chat in Markdown",
+  "browseModel.title": "Scegli file modello",
+  "renameChat.title": "Rinomina chat corrente",
+  "deleteChat.title": "Elimina chat corrente",
+  "instructions.markdownDescription": "Istruzioni di progetto persistenti date all’agente a ogni turno. **auto** legge il primo di `PROXIMA.md`, `AGENTS.md` o `CLAUDE.md` nella cartella del progetto. Inserisci un percorso per scegliere il file, relativo al progetto, oppure **off** per disattivare. Il file occupa token di contesto a ogni turno.",
+  "instructionsBytes.description": "Dimensione massima delle istruzioni di progetto inviate all’agente. I file più lunghi sono tagliati a inizio riga.",
+  "hideHomeFromAgent.markdownDescription": "Nasconde il resto della cartella home alle letture dell’agente: vede il progetto e il motore ma non file come `~/.ssh` o `~/Library`. Le elencazioni e i metadati restano disponibili. Attivala per tenere i segreti fuori portata; disattivala se il motore deve leggere qualcosa nella home."
 }

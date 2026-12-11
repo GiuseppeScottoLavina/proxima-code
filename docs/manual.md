@@ -49,9 +49,15 @@ After a reply in Plan mode, **Implement plan** switches to Edit (with the usual 
 
 Read and Plan require the panel-enabled binary. In Edit, commands that need the network or write elsewhere fail with “Operation not permitted”. Switch to Full access for those steps. Proxima tells the agent which mode it runs in and what the sandbox blocks, so the model reports a blocked connection as the sandbox, not as a network outage, and asks you to switch mode instead of retrying. The [security model](../SECURITY.md) lists every limit.
 
+By default the agent may read any file your account can open. **proxima.hideHomeFromAgent** narrows that: file reads are then limited to the project, the runtime and model folders, temporary folders and `~/.ds4`, while the rest of your home folder stays invisible to the agent. Listing and file names still work, so the agent sees a missing file rather than a permission error. In Full access the network and the other freedoms are unchanged; only file contents are hidden.
+
 ### Permission requests
 
 In Full access, the panel shows native permission requests from the panel-enabled agent. Today the agent asks before it starts its Chrome research browser: choose **Allow Chrome** or **Deny**. Other request types show the native question with **Allow** or **Deny**. Dismissing the request, waiting 30 seconds or stopping the turn denies it. The agent keeps Chrome open after the session ends; close its window when you are done. With a stock agent, use **New native terminal** for interactive approval.
+
+### Project instructions
+
+Proxima reads a short instruction file from the project root and sends it with every new session, so the agent follows your project's conventions without being told twice. In **auto** (the default) it uses the first file it finds among `PROXIMA.md`, `AGENTS.md` and `CLAUDE.md`. Set **proxima.instructions** to `off` to ignore them, or to one relative path to always use that file; a named file that does not exist is reported when the model starts. **proxima.instructionsBytes** caps how much is sent (default 8,192 bytes, cut on a line boundary and marked as truncated in the prompt). **Diagnostics** logs the file it picked and how many bytes went in. Nothing is written to the project, and restarting the model picks up your edits.
 
 ## Conversation controls
 
@@ -60,11 +66,17 @@ In Full access, the panel shows native permission requests from the panel-enable
 | Enter | Send. While a turn runs with the panel-enabled binary, queue one follow-up |
 | Shift+Enter | New line |
 | ↑ on the first line, ↓ on the last line | Recall submitted prompts. Moving past the newest restores your draft |
+| `Cmd+Alt+O` | Open Proxima and focus the composer |
+| `Cmd+Alt+A` | Attach the editor selection to the chat |
+| `Cmd+Alt+C` | Compact the context |
 | `@` followed by part of a path | Suggest project files and folders. ↑/↓ choose, Enter or Tab insert |
 | **+** | Attach local file references |
 | **Interrupt and send** | Interrupt the current turn, then submit the draft when the agent is ready |
 | Stop (■, while a turn runs) | Cancel the turn at the next native polling point, keeping the model loaded |
 | **… → Stop model** | End the session and release memory |
+| **… → Compact context** | Restart the model with a summary of this chat, freeing context |
+| **… → Export chat** | Save the open transcript as a Markdown file |
+| **… → Choose model file** | Pick the profile's GGUF file with a file picker; start the model again to use it |
 | Dot before the model name | Grey stopped, blue loading, green ready, yellow under memory pressure, throttled or hot |
 
 The editor command **Attach Selection to Chat** inserts the active selection. A `@` reference is included in the prompt for the agent to read on demand. The search respects VS Code file exclusions and uses a bounded project index.
@@ -76,11 +88,13 @@ The editor command **Attach Selection to Chat** inserts the active selection. A 
 | `/status` | Show model, phase, PID and project |
 | `/diff` | Choose a changed file from the last turn, or review all changes |
 | `/file` | Insert a reference to the active editor file |
+| `/compact` | Restart the model with a summary of this chat, freeing context |
+| `/commit` | Commit the files from the last turn, using the prompt as the message |
 | `/clear` | Clear the messages in this view |
 | `/reset` | Restart the model with a fresh chat |
 | `/help` | List these commands |
 
-`/compact`, `/save`, `/switch` and the other native commands need the terminal interface. Choose **New native terminal**.
+`/save`, `/switch` and the other native commands need the terminal interface. Choose **New native terminal**.
 
 ### Live status
 
@@ -131,7 +145,7 @@ After each turn, the panel compares the project before and after the turn:
 - **In a Git work tree**, the snapshot covers every file that is not ignored, through a temporary index. Your index, staging area and branches do not change. Untracked files larger than 1 MiB and binary files are skipped, and the comparison is labelled partial.
 - **Elsewhere**, a bounded scan reads up to 768 text files of at most 256 KiB each, for up to 2.5 seconds. Larger trees are labelled partial.
 
-The header shows how many files changed and a five-block diffstat of added (green) and removed (red) lines; hover it, or a file's diffstat, for the exact counts. Select a file to open its diff. The eye (**Review**) opens every file in one multi-diff editor. **Keep** accepts the changes and hides the list. The undo arrow (**Undo the turn**) restores every file of the turn after one confirmation; files changed again since the turn are left alone and reported. The restore button on a row restores that file only. Concurrent edits in the editor during a turn also appear in the diff.
+The header shows how many files changed and a five-block diffstat of added (green) and removed (red) lines; hover it, or a file's diffstat, for the exact counts. Select a file to open its diff. The eye (**Review**) opens every file in one multi-diff editor. **Keep** accepts the changes and hides the list. The undo arrow (**Undo the turn**) restores every file of the turn after one confirmation; files changed again since the turn are left alone and reported. The restore button on a row restores that file only. **Commit the turn** runs `git add` and `git commit` for the files of the last turn only, using your prompt as the message, or one you type when the prompt was a question; work you had already staged stays out of the commit. Concurrent edits in the editor during a turn also appear in the diff.
 
 Restoring asks for confirmation. It checks the file against the captured result and refuses to overwrite unsaved changes, symbolic links or protected paths. Modified files are restored in place. Created files go to the Trash. Deleted files are recreated only when their folder still exists and the path is free.
 
@@ -147,7 +161,7 @@ Set `agentPath` to the resulting `native/proxima-agent` and `engineDirectory` to
 
 ## History and storage
 
-The extension keeps up to 30 conversations in VS Code workspace storage and checkpoints partial answers while they stream. Reopening a chat restores the saved transcript. **Chat history** lists them by last message, newest first, with the time of that message: only the time today, “yesterday” and the time, or the date and time. Opening a chat does not move it up the list. Each message is stored in its own file, with an index kept in memory. **Search chat** searches the whole open transcript, including unloaded blocks, and shows up to 100 matches. Normal selection and Find work on loaded content. DwarfStar may limit generation and tool output before the extension receives any text.
+The extension keeps up to 30 conversations in VS Code workspace storage and checkpoints partial answers while they stream. Reopening a chat restores the saved transcript. **Chat history** lists them by last message, newest first, with the time of that message: only the time today, “yesterday” and the time, or the date and time. Opening a chat does not move it up the list. Each row also offers **Rename chat** and **Delete chat**: a renamed chat keeps a short title of its own, shown in the list and in the header instead of the last message, and deleting removes the transcript and its saved state after one confirmation. **Export chat** writes the open transcript to a Markdown file anywhere you can write, prompts and answers in order, without reasoning or tool output. Each message is stored in its own file, with an index kept in memory. **Search chat** searches the whole open transcript, including unloaded blocks, and shows up to 100 matches. Normal selection and Find work on loaded content. DwarfStar may limit generation and tool output before the extension receives any text.
 
 With the panel-enabled binary, DwarfStar saves native snapshots at the selected frequency. A graceful stop saves outstanding state unless snapshots are off. Starting the same profile in the original project from a reopened chat tries to restore that snapshot. The engine checks snapshot compatibility. Snapshots can hold KV state and use disk space in DwarfStar’s session cache. Without a usable snapshot, the next prompt includes up to 6,000 UTF-8 bytes from the end of the chat.
 

@@ -7,6 +7,9 @@ const os = require('node:os');
 const path = require('node:path');
 
 async function main() {
+  // Inside a VS Code terminal, ELECTRON_RUN_AS_NODE makes the app behave as
+  // plain Node, which then reads the workspace folder as its entry script.
+  delete process.env.ELECTRON_RUN_AS_NODE;
   const root = path.resolve(__dirname, '..');
   const base = fs.mkdtempSync(path.join(os.tmpdir(), 'proxima-smoke-'));
   try {
