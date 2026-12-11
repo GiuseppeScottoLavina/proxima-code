@@ -45,6 +45,7 @@
   "walkthrough.open.title": "Inizia a chattare",
   "walkthrough.open.description": "Apri la chat, scegli un modello e premi ▶. Quando vedi Pronto, scrivi un prompt.\n[Apri chat](command:proxima.open)",
   "commitTurn.title": "Comita le modifiche del turno",
+  "rewind.title": "Riavvolgi la chat",
   "compact.title": "Comprime il contesto",
   "exportChat.title": "Esporta chat in Markdown",
   "browseModel.title": "Scegli file modello",

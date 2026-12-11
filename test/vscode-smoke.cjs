@@ -127,7 +127,7 @@ async function run() {
     await extension.activate();
     const commands = new Set(await vscode.commands.getCommands(true));
     for (const name of ['selectModel', 'status', 'prompt', 'stop', 'changes', 'transcript',
-      'commitTurn', 'compact', 'exportChat', 'renameChat', 'deleteChat', 'browseModel']) {
+      'commitTurn', 'rewind', 'compact', 'exportChat', 'renameChat', 'deleteChat', 'browseModel']) {
       assert(commands.has('proxima.' + name), 'Missing command proxima.' + name);
     }
     record('Extension activated and commands registered');

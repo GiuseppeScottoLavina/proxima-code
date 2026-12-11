@@ -53,7 +53,7 @@ By default the agent may read any file your account can open. **proxima.hideHome
 
 ### Permission requests
 
-In Full access, the panel shows native permission requests from the panel-enabled agent. Today the agent asks before it starts its Chrome research browser: choose **Allow Chrome** or **Deny**. Other request types show the native question with **Allow** or **Deny**. Dismissing the request, waiting 30 seconds or stopping the turn denies it. The agent keeps Chrome open after the session ends; close its window when you are done. With a stock agent, use **New native terminal** for interactive approval.
+In Full access, the panel shows native permission requests from the panel-enabled agent. Today the agent asks before it starts its Chrome research browser: choose **Allow Chrome** or **Deny**. Other request types show the native question with **Allow** or **Deny**. Choose the **… for this session** option and the same kind of request is answered for you until the model stops — the log shows what was allowed automatically, and a new model run asks again. Dismissing the request, waiting 30 seconds or stopping the turn denies it. The agent keeps Chrome open after the session ends; close its window when you are done. With a stock agent, use **New native terminal** for interactive approval.
 
 ### Project instructions
 
@@ -75,6 +75,7 @@ Proxima reads a short instruction file from the project root and sends it with e
 | Stop (■, while a turn runs) | Cancel the turn at the next native polling point, keeping the model loaded |
 | **… → Stop model** | End the session and release memory |
 | **… → Compact context** | Restart the model with a summary of this chat, freeing context |
+| **… → Rewind** | Take the files back to the start of any turn in this chat |
 | **… → Export chat** | Save the open transcript as a Markdown file |
 | **… → Choose model file** | Pick the profile's GGUF file with a file picker; start the model again to use it |
 | Dot before the model name | Grey stopped, blue loading, green ready, yellow under memory pressure, throttled or hot |
@@ -90,6 +91,7 @@ The editor command **Attach Selection to Chat** inserts the active selection. A 
 | `/file` | Insert a reference to the active editor file |
 | `/compact` | Restart the model with a summary of this chat, freeing context |
 | `/commit` | Commit the files from the last turn, using the prompt as the message |
+| `/rewind` | Take the files back to the start of any turn in this chat |
 | `/clear` | Clear the messages in this view |
 | `/reset` | Restart the model with a fresh chat |
 | `/help` | List these commands |
@@ -148,6 +150,8 @@ After each turn, the panel compares the project before and after the turn:
 The header shows how many files changed and a five-block diffstat of added (green) and removed (red) lines; hover it, or a file's diffstat, for the exact counts. Select a file to open its diff. The eye (**Review**) opens every file in one multi-diff editor. **Keep** accepts the changes and hides the list. The undo arrow (**Undo the turn**) restores every file of the turn after one confirmation; files changed again since the turn are left alone and reported. The restore button on a row restores that file only. **Commit the turn** runs `git add` and `git commit` for the files of the last turn only, using your prompt as the message, or one you type when the prompt was a question; work you had already staged stays out of the commit, and a file the turn created that you then deleted is left out with a note. Concurrent edits in the editor during a turn also appear in the diff.
 
 Restoring asks for confirmation. It checks the file against the captured result and refuses to overwrite unsaved changes, symbolic links or protected paths. Modified files are restored in place. Created files go to the Trash. Deleted files are recreated only when their folder still exists and the path is free.
+
+**Rewind** goes further back than **Undo the turn**. It lists the turns of this chat, newest first, with the prompt, the number of files and the line counts; choose one and the files go back to the state they had at the start of that turn — one restore per file, so a file several turns touched is restored once, from before the whole window. Files a turn created go to the Trash. The warning also offers **Restore files and cut the chat**, which removes the messages of those turns as well, so the conversation ends where the files do. The rewind window is in memory, like the render cache: reloading the window starts it fresh, while the transcript itself is saved.
 
 ## Enable cancellation of a single turn
 

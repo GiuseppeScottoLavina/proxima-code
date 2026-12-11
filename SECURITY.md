@@ -30,9 +30,10 @@ Everything the agent does runs as your user, with your account's permissions, an
 ## Other safeguards
 
 - The extension requires a trusted, local workspace. Restricted and virtual workspaces are not supported.
-- In Full access, the native agent asks before it starts Chrome. The extension shows the request with **Allow Chrome** (or **Allow** for other requests) and **Deny**. A request is denied if you dismiss it, wait 30 seconds or stop the turn.
+- In Full access, the native agent asks before it starts Chrome. The extension shows the request with **Allow Chrome** (or **Allow** for other requests) and **Deny**, plus a **… for this session** choice that answers later requests of the same kind without asking again. The memory lasts only for the running model: stopping or restarting it asks again, and **Diagnostics** logs each automatic allowance. A request is denied if you dismiss it, wait 30 seconds or stop the turn.
 - The webview uses a strict Content Security Policy. Model output is inserted as text, never as HTML. Blocks restored from the render cache are rebuilt from a list of allowed elements.
 - **Restore file** checks the file against the captured result. It refuses unsaved editor changes, symbolic links and the protected engine checkout.
+- **Rewind** restores the files of several turns at once, after one confirmation that lists the files. It uses the same checks as **Restore file** for every file, and the turn texts it keeps are held in memory only, up to a fixed budget (12 turns or 32 MiB), so a long chat cannot grow the extension host without limit.
 - File links in replies open only regular files inside the open workspace folders.
 - The extension itself makes no network requests: it talks to the local binary through pipes, and the VSIX ships without runtime dependencies.
 - **Commit the turn** runs `git add` and `git commit` in the project's own root, with `GIT_TERMINAL_PROMPT=0`, so a missing credential fails instead of waiting for a terminal.

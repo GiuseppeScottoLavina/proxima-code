@@ -43,6 +43,7 @@ function panelHtml(vscode, webview, mediaUri, language = 'en', preference = 'aut
 
             <button id="search-chat" type="button">${attribute(t('Search chat'))}</button>
             <button id="compact" type="button" title="${attribute(t("Restart the model with a summary of this chat, freeing context"))}">${attribute(t("Compact context"))}</button>
+            <button id="rewind" type="button" title="${attribute(t("Take the files back to the start of any turn in this chat"))}">${attribute(t("Rewind"))}</button>
             <button id="export-chat" type="button" title="${attribute(t("Save this chat as a Markdown file"))}">${attribute(t("Export chat"))}</button>
             <button id="browse-model" type="button" title="${attribute(t("Choose a GGUF file for the selected profile"))}">${attribute(t("Choose model file"))}</button>
             <button id="logs" type="button">${attribute(t("Diagnostics"))}</button>

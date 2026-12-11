@@ -14,6 +14,9 @@
 - **Session options → Choose model file** picks the GGUF file for the selected profile with the file picker instead of typing its name in **Model settings**.
 - Optional `proxima.hideHomeFromAgent` limits the agent's file reads to the project, the runtime and model folders, temporary folders and `~/.ds4`, hiding the rest of your home folder.
 - `npm run smoke` now works when run from a VS Code terminal, where `ELECTRON_RUN_AS_NODE` is set.
+- **Rewind** in **Session options** (and `/rewind`) lists the turns of this chat and takes the files back to the start of any one of them: one restore per file, files a turn created go to the Trash, and **Restore files and cut the chat** also removes the messages of those turns. The old **Undo the turn** remains for the last turn alone.
+- A permission request now offers **Allow for this session** (and **Allow Chrome for this session**): later requests of the same kind are answered for you until the model stops, with each automatic allowance written to **Diagnostics**.
+- A file a reply mentions is no longer opened when it is larger than 8 MiB; the notice says so with the size, instead of the editor spending seconds on a log or a generated bundle.
 
 ## 1.0.0
 

@@ -143,6 +143,11 @@
         "category": "%category%"
       },
       {
+        "command": "proxima.rewind",
+        "title": "%rewind.title%",
+        "category": "%category%"
+      },
+      {
         "command": "proxima.compact",
         "title": "%compact.title%",
         "category": "%category%",

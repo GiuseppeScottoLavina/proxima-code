@@ -15,8 +15,13 @@ const { panelHtml } = require('./panel');
 const {RenderCache} = require('./render-cache');
 const {restoreFile} = require('./revert-file');
 const {readInstructions, instructionPrompt} = require('./instructions');
+const {push: pushTurn, mergeChanges, totals, dropNewest, forgetFile, emptyStack} = require('./turn-stack');
+const {choices: approvalChoices, AllowedKinds} = require('./approvals');
 
 const labels = { stopped:'Stopped', loading:'Loading', ready:'Ready', busy:'Working', stopping:'Stopping', error:'Error', terminal:'Native terminal open' };
+// A path a reply mentions that is bigger than this is not opened from the chat:
+// the editor would spend seconds parsing a log or a generated bundle for nothing.
+const MAX_REFERENCE_BYTES = 8 * 1024 * 1024;
 const config = () => vscode.workspace.getConfiguration('proxima');
 const {within,resolveReference,referenceIndex} = require('./references');
 const {PromptHistory} = require('./prompt-history');
@@ -45,6 +50,13 @@ function activate(context) {
     // The prompt of the finished turn, offered as the commit message, and a
     // resume text set by the context compaction instead of the transcript tail.
     let lastTurnPrompt = '', pinnedResume = '';
+    // The turns of this chat, oldest first, so the files can go back to any
+    // point of the session and not only to the last turn. In memory, like the
+    // render cache: a reload starts a fresh rewind window.
+    let turnStack = emptyStack();
+    // Permission kinds the user allowed for this model run, so a long research
+    // turn does not ask for the same thing again.
+    const approvals = new AllowedKinds();
     // The running turn's lines so far, measured against its starting snapshot after each tool.
     let liveLines, liveTask, liveAgain = false;
     let interruptDraft, sendingFollowUp=false, launchStarted;
@@ -101,7 +113,7 @@ function activate(context) {
         if(!(await allowInterrupt())) return;
         await stop(); await saveChat();
 
-        model=h.model; chatId=h.id; archivedCwd=h.cwd;
+        model=h.model; chatId=h.id; archivedCwd=h.cwd; turnStack=emptyStack();
         messages=h.messages.map(m=>({...m})); nextId=Math.max(nextId,...messages.map(m=>m.id));
         assistantId=undefined;
         resumeText=resumeExcerpt();
@@ -130,7 +142,7 @@ function activate(context) {
     }
     const inserts = [], docs = new Map();
     const post = m => { if (viewReady && view && !disposed) void view.webview.postMessage(m); };
-    const state = () => ({ ...(termState || session.state), selectedMode:mode, pending: Boolean(capturing || turn?.finishing), followUpPending:Boolean(interruptDraft || sendingFollowUp) });
+    const state = () => ({ ...(termState || session.state), selectedMode:mode, pending: Boolean(capturing || turn?.finishing), followUpPending:Boolean(interruptDraft || sendingFollowUp), turns: turnStack.entries.length });
     const shortChanges = () => changes.map(({ relativePath, kind, added, removed }) => ({ relativePath, kind, added, removed }));
     const addLines = (total, lines) => ({added: total.added + (lines?.added || 0), removed: total.removed + (lines?.removed || 0)});
     const lineTotals = () => addLines(changes.reduce(addLines, chatLines), liveLines);
@@ -326,6 +338,13 @@ function activate(context) {
                 changes = result.changes; partial = result.partial; changesRoot=current.uri.fsPath; liveLines=undefined;
                 lastTurnPrompt = current.prompt || lastTurnPrompt;
                 for (const change of changes) Object.assign(change, lineStats(change.before, change.after));
+                // Keep the turn so the files can go back to before it later, with
+                // only the fields a restore needs: the paths and the two texts.
+                turnStack = pushTurn(turnStack, {
+                    at: current.finalizingWall, prompt: current.prompt, messageCount: current.messageCount ?? messages.length,
+                    root: current.uri.fsPath,
+                    changes: changes.map(({ relativePath, kind, before, after, added, removed }) => ({ relativePath, kind, before, after, added, removed }))
+                });
                 postChanges();
                 log.appendLine('Diff finalization: '+Math.round(performance.now()-current.finalizingAt)+' ms');
                 if (!disposed && changes.length===1 && config().get('autoOpenDiff')) await openDiff(changes[0].relativePath);
@@ -407,21 +426,20 @@ function activate(context) {
         let allow = false;
         try {
             const browser = kind === 'browser.start';
+            if (approvals.remembered(kind)) { allow = true; log.appendLine(t('Allowed for this session: ') + kind); return; }
             const question = browser
                 ? t('Allow ds4-agent to open Chrome for web research?')
                 : message.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,' ').trim();
             if (!question) return;
             if (!vscode.window.state.focused) void vscode.window.showWarningMessage('Proxima · '+t('The agent is waiting for your permission.'));
-            const options = [
-                {label:t('Deny'), allow:false},
-                {label:browser ? t('Allow Chrome') : t('Allow'), allow:true}
-            ];
+            const options = approvalChoices(kind, false).map(choice => ({ ...choice, label: t(choice.key) }));
             const selection = await vscode.window.showQuickPick(options,{
                 title:browser ? t('Proxima · Browser permission') : t('Proxima · Agent permission'),
                 placeHolder:question,
                 ignoreFocusOut:true
             },cancellation.token);
             allow = selection?.allow === true;
+            if (selection?.remember) approvals.remember(kind);
         } finally {
             signal.removeEventListener('abort', cancel);
             cancellation.dispose();
@@ -432,7 +450,7 @@ function activate(context) {
         watchAgent(s);
         if (s.phase==='loading' && !launchWall) { launchWall = Date.now(); loadLine = ''; stdoutParser = new StreamParser(); }
         if (s.phase!=='loading') launchWall = 0;
-        if (['stopped','error','stopping'].includes(s.phase)) { savingSince = 0; if (!turn) lastSummary = undefined; }
+        if (['stopped','error','stopping'].includes(s.phase)) { savingSince = 0; approvals.clear(); if (!turn) lastSummary = undefined; }
         if (s.phase==='ready' && launchStarted) {
             log.appendLine('Launch to ready: '+Math.round(performance.now()-launchStarted)+' ms');
             launchStarted=undefined;
@@ -498,7 +516,7 @@ function activate(context) {
         if(restoring) resumeText = pinnedResume || resumeExcerpt();
         pinnedResume = '';
         model=key; await context.workspaceState.update('model',key);
-        if(!restoring){nativeSession=undefined;chatId=require("node:crypto").randomUUID();resumeText="";messages=[];}
+        if(!restoring){nativeSession=undefined;chatId=require("node:crypto").randomUUID();resumeText="";messages=[];turnStack=emptyStack();}
         if (disposed) return;
         archivedCwd=opt.cwd;engineRoot=opt.protectedRoot;assistantId=undefined; clearDiffs(); if(!restoring) chatLines=savedLines(); sync();
         log.appendLine('\n'+PROFILES[key].label+' · '+opt.cwd);
@@ -591,7 +609,7 @@ function activate(context) {
             if(cancelCapture){showNotice(t("Send canceled."));return;}
             if (session.state.phase!=='ready') throw Error(t('The session closed during preparation.'));
             log.appendLine('Prompt preparation: '+Math.round(performance.now()-started)+' ms');
-            clearDiffs(); liveLines=undefined; turn={uri,snapshot,submittedAt:performance.now(),prompt:text}; assistantId=undefined;
+            clearDiffs(); liveLines=undefined; turn={uri,snapshot,submittedAt:performance.now(),prompt:text,messageCount:messages.length}; assistantId=undefined;
             lastSummary = undefined; activity.begin(savingSince ? 'waitingSave' : 'prefill'); publishActivity();
             turnSystem = system ? {read:system.read, peak:system.footprint, cpu:system.cpu, throttledCpu:system.throttledCpu} : undefined;
             try {session.send(resumeText ? "Previous conversation (recent excerpt):\n"+resumeText+"\n\nCurrent request:\n"+modePrompt(text) : modePrompt(text)); resumeText=""; nativeSession=undefined;} catch(e) {turn=undefined;throw e;}
@@ -631,6 +649,7 @@ function activate(context) {
         if (await vscode.window.showWarningMessage(relativePath,{modal:true,detail:prompt},confirm)!==confirm) return;
         await restoreChange(change);
         changes=changes.filter(item=>item!==change);
+        turnStack=forgetFile(turnStack,relativePath);
         postChanges();
         showNotice(t('File restored.'));
     }
@@ -644,22 +663,84 @@ function activate(context) {
         const detail=t('Restore the files this turn changed and move the files it created to the Trash?')+'\n\n'+changes.slice(0,12).map(c=>c.relativePath).join('\n')+(changes.length>12 ? '\n…' : '');
         if (await vscode.window.showWarningMessage(t('Undo all changes from the last turn?'),{modal:true,detail},confirm)!==confirm) return;
         const failed=[];
+        const restored=[];
         for (const change of changes.slice()) {
-            try { await restoreChange(change); changes=changes.filter(item=>item!==change); }
+            try { await restoreChange(change); changes=changes.filter(item=>item!==change); restored.push(change.relativePath); }
             catch(error) { failed.push(change.relativePath+': '+error.message); }
         }
+        // The turn is behind us now, so it leaves the rewind window. When some
+        // files would not go back, keep the turn but drop only what really moved.
+        turnStack = failed.length ? restored.reduce((stack,file)=>forgetFile(stack,file), turnStack) : dropNewest(turnStack,1);
         postChanges();
         if (failed.length) { log.appendLine(failed.join('\n')); throw Error(t('Some files were not restored because they changed after the turn: ')+failed.map(f=>f.split(':')[0]).join(', ')); }
         showNotice(t('Changes undone.'));
     }
-    async function restoreChange(change) {
-        try { await restoreFile(changesRoot,change,
+    async function restoreChange(change, root = changesRoot) {
+        try { await restoreFile(root,change,
             filename=>vscode.workspace.fs.delete(vscode.Uri.file(filename),{useTrash:true}),
             filename=>{
                 if ((engineRoot && within(engineRoot,filename)) ||
                     vscode.workspace.textDocuments.some(doc=>doc.uri.scheme==='file' && doc.uri.fsPath===filename && doc.isDirty))
                     throw Error(t('Save unsaved edits before restoring. Engine checkout files are protected.'));
             }); } catch(error) { throw Error(t(error.message)); }
+    }
+    // Rewind: go back to the start of any turn of this chat, not only the last
+    // one. Files a turn created go to the Trash, files it changed take the text
+    // they had before the window, and the chat can be cut back to that point.
+    async function rewindChat() {
+        await diffTask;
+        if (['busy','loading','stopping'].includes(session.state.phase) || terminal)
+            throw Error(t('Finish the current activity before restoring a file.'));
+        const entries = turnStack.entries;
+        if (!entries.length) throw Error(t('Nothing to rewind yet in this chat.'));
+        /** @type {(import('vscode').QuickPickItem & {index:number})[]} */
+        const picks = entries.map((entry,index)=>{
+            const lines = totals([entry]);
+            return {
+                index,
+                label: entry.prompt ? entry.prompt.split('\n')[0].slice(0,72) : t('A turn with no prompt'),
+                description: entry.changes.length
+                    ? entry.changes.length+' '+t(entry.changes.length===1 ? 'file' : 'files')+
+                      ' · +'+lines.added+' · −'+lines.removed
+                    : t('no file changes'),
+                detail: new Date(entry.at).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'})
+            };
+        }).reverse();
+        const pick = await vscode.window.showQuickPick(picks,
+            {title:t('Rewind to the start of a turn'),placeHolder:t('Files go back to before the turn you choose')});
+        if (!pick) return;
+        const window = entries.slice(pick.index);
+        const files = mergeChanges(window);
+        const restore = t('Restore files');
+        const both = t('Restore files and cut the chat');
+        const detail = t('Files go back to the text they had before these turns, and files a turn created go to the Trash.')+
+            '\n\n'+window.length+' '+t(window.length===1 ? 'turn' : 'turns')+'\n'+
+            files.slice(0,12).map(change=>change.relativePath).join('\n')+(files.length>12 ? '\n…' : '');
+        const answer = await vscode.window.showWarningMessage(t('Rewind the files to before the chosen turn?'),{modal:true,detail},restore,both);
+        if (answer !== restore && answer !== both) return;
+        const failed = [];
+        const root = window.at(-1).root || changesRoot || session.state.cwd || archivedCwd;
+        for (const change of files) {
+            try { await restoreChange(change, root); }
+            catch (error) { failed.push(change.relativePath + ': ' + error.message); }
+        }
+        // The line totals of the rewound turns leave the chat, and so do the
+        // turns themselves: the window now ends where the user chose.
+        const rewound = totals(window);
+        clearDiffs();
+        chatLines = { added: Math.max(0, chatLines.added - rewound.added), removed: Math.max(0, chatLines.removed - rewound.removed) };
+        turnStack = dropNewest(turnStack, window.length);
+        if (answer === both) {
+            messages = messages.slice(0, entries[pick.index].messageCount);
+            assistantId = undefined; nativeSession = undefined; resumeText = resumeExcerpt();
+        }
+        await saveChat();
+        sync(true);
+        if (failed.length) {
+            log.appendLine(failed.join('\n'));
+            throw Error(t('Some files were not restored because they changed after the turn: ')+failed.map(f=>f.split(':')[0]).join(', '));
+        }
+        showNotice(t('Rewound to before the chosen turn.')+(answer === both ? ' '+t('The chat was cut back to that point.') : ''));
     }
     // Commit the files this turn changed. The prompt is offered as the message,
     // and only these paths go in, so the user's own staged work is untouched.
@@ -742,7 +823,7 @@ function activate(context) {
         if (historyDir) removeCheckpoint(historyDir,id);
         await persistHistory();
         if (id===chatId) {
-            chatId=require('node:crypto').randomUUID(); resumeText=''; nativeSession=undefined;
+            chatId=require('node:crypto').randomUUID(); resumeText=''; nativeSession=undefined; turnStack=emptyStack();
             messages=[]; assistantId=undefined; chatLines=savedLines(); clearDiffs(); sync();
         }
         post({type:'historyList',items:history.map(({id,title,time,model})=>({id,title,time,model}))});
@@ -883,6 +964,9 @@ function activate(context) {
         const roots = [base,...(vscode.workspace.workspaceFolders || []).filter(f=>f.uri.scheme==='file').map(f=>f.uri.fsPath)];
         const file = await resolveReference(base,roots,reference);
         if (!file) { showNotice(t('File not found in the project: ')+String(reference).slice(0,200)); return; }
+        let size = 0;
+        try { size = (await vscode.workspace.fs.stat(vscode.Uri.file(file))).size; } catch { /* a file that vanished is simply not opened */ }
+        if (size > MAX_REFERENCE_BYTES) { showNotice(t('Large file not opened: ')+String(reference).slice(0,200)+' · '+Math.round(size/1048576)+' MiB'); return; }
         const document = await vscode.workspace.openTextDocument(vscode.Uri.file(file));
         const position = new vscode.Position(Math.max(0,Math.min(line-1,document.lineCount-1)),0);
         await vscode.window.showTextDocument(document,{selection:new vscode.Range(position,position),preview:true});
@@ -911,9 +995,9 @@ function activate(context) {
         const slash=text.trim();
         const actions={
             '/status':()=>report(), '/diff':()=>showChanges(), '/file':()=>attach(false),
-            '/reset':()=>launch(model,false,true), '/clear':()=>{nativeSession=undefined;messages=[];assistantId=undefined;chatLines=savedLines();sync();},
-            '/compact':()=>compactContext(), '/commit':()=>commitTurn(),
-            '/help':()=>append('system',t('/status · /diff · /file · /compact · /commit · /clear · /reset. Use the native terminal for /save and /switch.'))
+            '/reset':()=>launch(model,false,true), '/clear':()=>{nativeSession=undefined;messages=[];assistantId=undefined;chatLines=savedLines();turnStack=emptyStack();sync();},
+            '/compact':()=>compactContext(), '/commit':()=>commitTurn(), '/rewind':()=>rewindChat(),
+            '/help':()=>append('system',t('/status · /diff · /file · /compact · /commit · /rewind · /clear · /reset. Use the native terminal for /save and /switch.'))
         };
         if(Object.hasOwn(actions,slash)) { await actions[slash](); post({type:'sent',text}); return; }
         if(/^\/(save|list|quit|exit|new|power|think|steer|hints|switch|del|strip|history)(?:\s|$)/.test(slash)) {
@@ -944,6 +1028,7 @@ function activate(context) {
         walkthrough:()=>vscode.commands.executeCommand('workbench.action.openWalkthrough','proxima.proxima-code#proxima.start',false),
         undoTurn:()=>queue(()=>revertAll()),
         commitTurn:()=>queue(()=>commitTurn()),
+        rewind:()=>queue(()=>rewindChat()),
         compact:()=>queue(()=>compactContext()),
         renameChat:id=>queue(()=>renameChat(typeof id==='string' ? id : chatId)),
         deleteChat:id=>queue(()=>deleteChat(typeof id==='string' ? id : chatId)),
@@ -985,7 +1070,7 @@ function activate(context) {
                 case 'ready': viewReady=true;post({type:'promptHistory',items:promptHistory});sync();for(const text of inserts.splice(0)) insert(text);break;
                 case 'searchChat': await searchChat();break;
                 case 'history': await queue(()=>historyAction(m.id));break;
-                case 'fresh': await queue(async()=>{if(!(await allowInterrupt()))return; await stop();await saveChat();chatId=require('node:crypto').randomUUID();resumeText='';nativeSession=undefined;archivedCwd='';messages=[];assistantId=undefined;clearDiffs();chatLines=savedLines();sync();});break;
+                case 'fresh': await queue(async()=>{if(!(await allowInterrupt()))return; await stop();await saveChat();chatId=require('node:crypto').randomUUID();resumeText='';nativeSession=undefined;archivedCwd='';messages=[];assistantId=undefined;clearDiffs();chatLines=savedLines();turnStack=emptyStack();sync();});break;
                 case 'language':
                     await queue(async()=>{
                         if (!['auto','en','it'].includes(m.value)) return;
@@ -1035,6 +1120,7 @@ function activate(context) {
                 case 'revertAll': await queue(()=>revertAll());break;
                 case 'keepChanges': await diffTask; clearDiffs(); break;
                 case 'commitTurn': await actions.commitTurn();break;
+                case 'rewind': await actions.rewind();break;
                 case 'compact': await actions.compact();break;
                 case 'renameChat': await actions.renameChat(m.id);break;
                 case 'deleteChat': await actions.deleteChat(m.id);break;
