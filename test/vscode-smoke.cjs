@@ -8,6 +8,14 @@ const vscode = require('vscode');
 const call = (name, ...args) => vscode.commands.executeCommand('proxima.' + name, ...args);
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
 
+// The extension host shares this `vscode` object with the extension, so a test
+// can answer a picker or a modal without a human at the keyboard.
+function stub(target, name, value) {
+  const previous = Object.getOwnPropertyDescriptor(target, name);
+  Object.defineProperty(target, name, { value, configurable: true, writable: true });
+  return () => { if (previous) Object.defineProperty(target, name, previous); };
+}
+
 function requireTempDirectory(dir) {
   const roots = [os.tmpdir(), '/tmp'].filter(fs.existsSync).map(p => fs.realpathSync(p));
   const actual = fs.realpathSync(dir);
@@ -66,10 +74,19 @@ function fakeAgent() {
   const ready = () => process.stderr.write('+DWARFSTAR_WAITING\n');
   ready();
   readline.createInterface({ input: process.stdin }).on('line', line => {
+    // A prompt that carries a resume excerpt arrives as several lines, and the
+    // approval answer is a bare control byte: only the JSON request is a task.
+    if (!line.startsWith('{')) return;
     const task = JSON.parse(line);
     if (typeof task.file !== 'string' || path.basename(task.file) !== task.file ||
         !task.file.startsWith('smoke-')) throw new Error('Unsupported fixture filename');
     fs.writeFileSync(task.file, task.body, { flag: 'wx' });
+    // Two Chrome permission requests in one turn: the panel answers the first,
+    // and one answered "for this session" must answer the second as well.
+    if (task.approve) {
+      process.stderr.write('+PROXIMA_WEB_APPROVAL\n');
+      setTimeout(() => process.stderr.write('+PROXIMA_WEB_APPROVAL\n'), 250);
+    }
     process.stdout.write('Saved ' + task.reply + '\n', () => setTimeout(ready, 75));
   });
 }
@@ -127,7 +144,7 @@ async function run() {
     await extension.activate();
     const commands = new Set(await vscode.commands.getCommands(true));
     for (const name of ['selectModel', 'status', 'prompt', 'stop', 'changes', 'transcript',
-      'commitTurn', 'rewind', 'compact', 'exportChat', 'renameChat', 'deleteChat', 'browseModel']) {
+      'commitTurn', 'rewind', 'sessionMode', 'compact', 'exportChat', 'renameChat', 'deleteChat', 'browseModel']) {
       assert(commands.has('proxima.' + name), 'Missing command proxima.' + name);
     }
     record('Extension activated and commands registered');
@@ -146,6 +163,7 @@ async function run() {
       previousPid = status.pid;
       record(model + ' ready in the selected workspace');
       const nonce = randomBytes(12).toString('hex');
+      let createdFile;
       if (real) {
         const marker = 'evidence-' + randomBytes(12).toString('hex');
         const filename = 'smoke-' + model + '-' + nonce + '.txt';
@@ -158,6 +176,7 @@ async function run() {
       } else {
         const filename = 'smoke-' + model + ' "quoted" user\'s file ' + nonce + '.txt';
         const file = path.join(cwd, filename);
+        createdFile = file;
         const body = 'received ✓ "' + nonce + '"\n';
         assert(!fs.existsSync(file));
         owned.push(file);
@@ -174,6 +193,57 @@ async function run() {
         assert.equal(fs.readFileSync(file, 'utf8'), body);
         record(model + ' returned the response and the exact before/after diff');
       }
+      // Rewind: the finished turn joins the rewind stack, and rewinding it takes
+      // the files back to the state they had before the turn started.
+      await waitFor('Turn on the rewind stack', timeout, async () => (await call('status', false)).turns === 1);
+      const answerPick = stub(vscode.window, 'showQuickPick', async options => options[0]);
+      const answerModal = stub(vscode.window, 'showWarningMessage', async (...args) => args[2]);
+      try { await call('rewind'); } finally { answerPick(); answerModal(); }
+      assert.equal((await call('status', false)).turns, 0, 'the rewound turn left the stack');
+      if (createdFile) assert.ok(!fs.existsSync(createdFile), 'the file the turn created went back');
+      record(model + ' rewound to before the turn');
+    }
+    if (!real) {
+      // The second button of the warning also cuts the chat back to where the
+      // files go, so the conversation ends at the same point.
+      const before = (await call('transcript', false)).length;
+      const cutName = 'smoke-cut-' + randomBytes(6).toString('hex') + '.txt';
+      const cutFile = path.join(cwd, cutName);
+      owned.push(cutFile);
+      await call('prompt', JSON.stringify({ file: cutName, body: 'cut ✓\n', reply: 'cut' }));
+      await waitReady('deepseek', timeout, () => assistantContains('Saved cut'));
+      await waitFor('Turn on the rewind stack', timeout, async () => (await call('status', false)).turns === 1);
+      assert.ok(fs.existsSync(cutFile), 'the turn created the file');
+      let answerPick = stub(vscode.window, 'showQuickPick', async options => options[0]);
+      let answerModal = stub(vscode.window, 'showWarningMessage', async (...args) => args[3]);
+      try { await call('rewind'); } finally { answerPick(); answerModal(); }
+      assert.equal((await call('status', false)).turns, 0, 'the rewound turn left the stack');
+      assert.ok(!fs.existsSync(cutFile), 'the file the turn created went back');
+      assert.ok((await call('transcript', false)).length <= before, 'the chat was cut back to that point');
+      record('Rewind cut the chat back to the chosen turn');
+
+      // Full access is where the agent asks for permission. Two Chrome requests
+      // in one turn: the first is answered with "for this session", so the
+      // second has to be answered without showing the picker again.
+      const beforePid = (await call('status', false)).pid;
+      const confirmMode = stub(vscode.window, 'showWarningMessage', async (...args) => args[2]);
+      try { await call('sessionMode', 'full'); } finally { confirmMode(); }
+      await waitReady('deepseek', timeout, async () => (await call('status', false)).pid !== beforePid);
+      let asked = 0;
+      const answerChoice = stub(vscode.window, 'showQuickPick', async options => {
+        asked++;
+        return options.find(option => option.remember) ?? options[options.length - 1];
+      });
+      const approveName = 'smoke-approve-' + randomBytes(6).toString('hex') + '.txt';
+      const approveFile = path.join(cwd, approveName);
+      owned.push(approveFile);
+      try {
+        await call('prompt', JSON.stringify({ file: approveName, body: 'approved ✓\n', reply: 'approve', approve: true }));
+        await waitReady('deepseek', timeout, () => assistantContains('Saved approve'));
+      } finally { answerChoice(); }
+      assert.equal(asked, 1, 'the second request of the same kind was answered for the session');
+      assert.ok(fs.existsSync(approveFile), 'the turn ran to the end');
+      record('Session approval answered the second request without asking');
     }
     await call('stop');
     await waitFor('Agent stopped', 15_000, async () => (await call('status', false)).phase === 'stopped');

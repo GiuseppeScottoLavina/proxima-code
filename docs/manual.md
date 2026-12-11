@@ -36,7 +36,7 @@ Qwen supports automatic or explicit expert-cache budgets while streaming. Stream
 
 ## Session modes
 
-Choose **Session options (…) → Session mode**. Each mode runs the agent in a macOS sandbox. Switching to a mode with more access always asks for confirmation. Changing mode restarts a running model, tries to restore its native snapshot and never submits a prompt for you.
+Choose **Session options (…) → Session mode**, or run **Proxima: Set Session Mode** from the command palette. Each mode runs the agent in a macOS sandbox. Switching to a mode with more access always asks for confirmation. Changing mode restarts a running model, tries to restore its native snapshot and never submits a prompt for you.
 
 | Mode | Use it to | What the agent can do |
 | --- | --- | --- |

@@ -17,6 +17,7 @@
 - **Rewind** in **Session options** (and `/rewind`) lists the turns of this chat and takes the files back to the start of any one of them: one restore per file, files a turn created go to the Trash, and **Restore files and cut the chat** also removes the messages of those turns. The old **Undo the turn** remains for the last turn alone.
 - A permission request now offers **Allow for this session** (and **Allow Chrome for this session**): later requests of the same kind are answered for you until the model stops, with each automatic allowance written to **Diagnostics**.
 - A file a reply mentions is no longer opened when it is larger than 8 MiB; the notice says so with the size, instead of the editor spending seconds on a log or a generated bundle.
+- **Proxima: Set Session Mode** in the command palette switches the session mode without opening the panel's selector.
 
 ## 1.0.0
 

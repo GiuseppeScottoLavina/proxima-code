@@ -1029,6 +1029,7 @@ function activate(context) {
         undoTurn:()=>queue(()=>revertAll()),
         commitTurn:()=>queue(()=>commitTurn()),
         rewind:()=>queue(()=>rewindChat()),
+        sessionMode:value=>queue(()=>chooseMode(value)),
         compact:()=>queue(()=>compactContext()),
         renameChat:id=>queue(()=>renameChat(typeof id==='string' ? id : chatId)),
         deleteChat:id=>queue(()=>deleteChat(typeof id==='string' ? id : chatId)),

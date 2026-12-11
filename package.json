@@ -148,6 +148,11 @@
         "category": "%category%"
       },
       {
+        "command": "proxima.sessionMode",
+        "title": "%sessionMode.title%",
+        "category": "%category%"
+      },
+      {
         "command": "proxima.compact",
         "title": "%compact.title%",
         "category": "%category%",

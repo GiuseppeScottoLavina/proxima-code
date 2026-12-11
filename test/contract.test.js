@@ -101,9 +101,28 @@ test('every English string the extension can translate has an Italian entry', ()
         for (const match of source.matchAll(/\bt\(\s*'((?:[^'\\]|\\.)*)'/g)) used.add(JSON.parse('"' + match[1] + '"'));
         for (const match of source.matchAll(/\bt\(\s*"((?:[^"\\]|\\.)*)"/g)) used.add(JSON.parse('"' + match[1] + '"'));
     }
+    // The approval labels are plain strings in their own module, and the panel
+    // translates them by key, so they need entries like any other message.
+    for (const match of read('src/approvals.js').matchAll(/'((?:Allow|Deny)[^']*)'/g)) used.add(match[1]);
     const missing = [...used].filter(text => !keys.has(text));
     assert.deepEqual(missing, [], 'no Italian translation: ' + missing.join(' | '));
     assert.ok(used.size > 250, 'the scan found ' + used.size + ' strings');
+});
+
+test('a permission request offers the session choice and forgets it on stop', () => {
+    assert.match(extension, /approvalChoices\(kind, false\)/, 'the options must come from the shared choices module');
+    assert.match(extension, /approvals\.remembered\(kind\)/, 'an allowed kind must answer without asking again');
+    assert.match(extension, /if \(selection\?\.remember\) approvals\.remember\(kind\);/, 'the session choice must be remembered');
+    assert.match(extension, /\['stopped','error','stopping'\]\.includes\(s\.phase\)\)[^\n]*approvals\.clear\(\)/,
+        'a stopped or failed run must ask again');
+});
+
+test('a large file a reply mentions is not opened in the editor', () => {
+    const start = extension.indexOf('async function openReference');
+    const body = extension.slice(start, extension.indexOf('\n    }', start));
+    assert.match(body, /size > MAX_REFERENCE_BYTES/, 'the size of the file must be checked');
+    assert.ok(body.indexOf('MAX_REFERENCE_BYTES') < body.indexOf('openTextDocument'),
+        'the guard must run before the editor opens the file');
 });
 
 test('the packaged file list covers every module a packaged script requires', () => {
