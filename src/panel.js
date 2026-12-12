@@ -68,7 +68,7 @@ function panelHtml(vscode, webview, mediaUri, language = 'en', preference = 'aut
             <small id="project" hidden></small><small id="detail" hidden></small>
         </div>
     </details></div>
-    <section id="history-pop" aria-label="${attribute(t("Chat history"))}" hidden><input id="history-search" type="search" placeholder="${attribute(t("Search chats…"))}" aria-label="${attribute(t("Search chat history"))}"><div id="history-list"></div></section>
+    <section id="history-pop" aria-label="${attribute(t("Chat history"))}" hidden><input id="history-search" type="search" placeholder="${attribute(t("Search chats…"))}" aria-label="${attribute(t("Search chat history"))}"><div id="history-list"></div><div class="picker-keys">${t("⏎ to open · esc to close")}</div></section>
 </header>
 <dialog id="tuning-dialog" aria-labelledby="tuning-title">
     <form id="tuning-form"><div class="toolbar"><strong id="tuning-title">${attribute(t("Model settings"))}</strong><button id="tuning-close" type="button" aria-label="${attribute(t("Close"))}">×</button></div>

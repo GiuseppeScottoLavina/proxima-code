@@ -108,7 +108,7 @@ function activate(context) {
     async function historyAction(id) {
         await saveChat();
         if (!id) {
-            post({type:'historyList',items:history.map(({id,title,time,model})=>({id,title,time,model}))});
+            post({type:'historyList',items:historyItems()});
             return;
         }
         const h=history.find(item=>item.id===id);
@@ -893,7 +893,7 @@ function activate(context) {
         if (chat.id === chatId) await saveChat();
         else renameCheckpoint(historyDir, chat.id, trimmed, true);
         await persistHistory();
-        post({type:'historyList',items:history.map(({id,title,time,model})=>({id,title,time,model}))});
+        post({type:'historyList',items:historyItems()});
         if (chat.id === chatId) sync();
         showNotice(t('Chat renamed.'));
     }
@@ -927,7 +927,7 @@ function activate(context) {
         history.splice(at,1);
         if (historyDir) removeCheckpoint(historyDir,id);
         await persistHistory();
-        post({type:'historyList',items:history.map(({id,title,time,model})=>({id,title,time,model}))});
+        post({type:'historyList',items:historyItems()});
         showNotice(t('Chat deleted: ')+chat.title);
     }
     // /clear: an empty chat in the same project. The question about the running
@@ -945,6 +945,11 @@ function activate(context) {
     }
     async function persistHistory() {
         await context.workspaceState.update('chatHistory',history.slice());
+    }
+    // The rows of the chat picker: a Claude Code session row carries more than
+    // a title, so the panel gets the message count of each chat as well.
+    function historyItems() {
+        return history.map(({id,title,time,model,messages})=>({id,title,time,model,messages:(messages||[]).length}));
     }
     /** The title the user chose for this chat, or undefined when it is still unnamed. */
     function chatNamed() {

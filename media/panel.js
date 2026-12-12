@@ -370,7 +370,11 @@
         for(const h of historyItems.filter(v=>v.title.toLocaleLowerCase().includes(query))) {
             const row=el('div','history-row'), open=el('button','history-open'), title=el('span'), date=el('small');
             open.type='button';
-            title.textContent=h.title; date.textContent=historyTime(h.time); date.title=new Intl.DateTimeFormat(language,{dateStyle:'full',timeStyle:'short'}).format(h.time);
+            title.textContent=h.title;
+            // A session row carries more than a title, like the /resume picker.
+            const count = h.messages ? h.messages+' '+t(h.messages===1 ? 'message' : 'messages') : '';
+            date.textContent=historyTime(h.time)+(count ? ' · '+count : '');
+            date.title=new Intl.DateTimeFormat(language,{dateStyle:'full',timeStyle:'short'}).format(h.time);
             open.append(title,date);open.onclick=()=>{closeHistory();post('history',{id:h.id});};
             // Rename and delete act on this chat without opening it first.
             for (const [icon, label, type] of [['edit',t('Rename chat'),'renameChat'],['trash',t('Delete chat'),'deleteChat']]) {

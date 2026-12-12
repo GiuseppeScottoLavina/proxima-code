@@ -97,6 +97,7 @@ button.icon:active:enabled,.toolbar button:active:enabled,.compose-actions butto
 .history-row span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.history-row small{flex:none;color:var(--muted);font-variant-numeric:tabular-nums}
 .history-row button.icon{opacity:.55}
 .history-row:hover button.icon,.history-row:focus-within button.icon{opacity:1}
+.picker-keys{margin-top:6px;padding:4px 2px 0;border-top:1px solid var(--line);color:var(--muted);font-family:var(--vscode-editor-font-family,monospace);font-size:.85em;letter-spacing:.02em}
 main{padding:4px 14px;min-height:0;flex:1;scrollbar-width:thin}
 #empty{height:100%;display:grid;place-items:center;text-align:center;color:var(--vscode-foreground);font-size:clamp(17px,5vw,24px);font-weight:550;letter-spacing:-.035em}
 .message{border:0;padding:10px 0}.message[data-role=user]{background:color-mix(in srgb,currentColor 8%,transparent);width:fit-content;max-width:90%;margin:10px 0 10px auto;padding:8px 12px;border-radius:16px}.message .author{display:none}
