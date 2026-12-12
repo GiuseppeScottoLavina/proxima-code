@@ -10,15 +10,25 @@ const path = require('node:path');
 
 const MAX_BUFFER = 8 * 1024 * 1024;
 const TIMEOUT_MS = 15000;
+// A pre-commit hook belongs to the commit: a lint or a test suite can run for
+// minutes, and cutting it at fifteen seconds would report a failed commit for
+// a repository that was only slow.
+const COMMIT_TIMEOUT_MS = 5 * 60 * 1000;
 
-/** @param {string} cwd @param {string[]} args @returns {Promise<string>} */
-function run(cwd, args) {
+/**
+ * A path git has to match as written. Without it a name like `[ab].js` is a
+ * pattern, and `git add` would take `a.js` with it when that file also changed.
+ */
+const literal = file => ':(literal)' + file;
+
+/** @param {string} cwd @param {string[]} args @param {number} [timeout] @returns {Promise<string>} */
+function run(cwd, args, timeout = TIMEOUT_MS) {
     return new Promise((resolve, reject) => {
         execFile('git', ['-c', 'core.quotepath=off', ...args], {
             cwd,
             env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' },
             maxBuffer: MAX_BUFFER,
-            timeout: TIMEOUT_MS
+            timeout
         }, (error, stdout, stderr) => {
             if (error) {
                 // git writes its advice to stdout, so both streams are needed.
@@ -46,7 +56,7 @@ async function repositoryRoot(cwd) {
  */
 async function matchable(cwd, files) {
     // `git ls-files` prints paths relative to the working directory, not the root.
-    const listed = new Set((await run(cwd, ['ls-files', '--', ...files]))
+    const listed = new Set((await run(cwd, ['ls-files', '--', ...files.map(literal)]))
         .trim().split('\n').filter(Boolean).map(line => path.resolve(cwd, line)));
     return files.filter(file => listed.has(path.resolve(cwd, file)) || fs.existsSync(path.join(cwd, file)));
 }
@@ -63,12 +73,15 @@ async function commitFiles(cwd, paths, message) {
     if (!root) throw Error('This project is not a Git repository.');
     const staged = await matchable(cwd, files);
     if (!staged.length) throw Error('These files are no longer in the project.');
-    await run(cwd, ['add', '-A', '--', ...staged]);
+    await run(cwd, ['add', '-A', '--', ...staged.map(literal)]);
     try {
-        await run(cwd, ['commit', '--only', '-q', '-m', message, '--', ...staged]);
+        await run(cwd, ['commit', '--only', '-q', '-m', message, '--', ...staged.map(literal)], COMMIT_TIMEOUT_MS);
     } catch (error) {
         if (/nothing to commit|nothing added to commit|no changes added to commit/i.test(error.message))
             throw Error('These files are already committed.');
+        // The commit did not happen, so the turn does not leave its files behind
+        // in the index. The working tree is untouched by this.
+        await run(cwd, ['reset', '-q', '--', ...staged.map(literal)]).catch(() => {});
         throw error;
     }
     const sha = (await run(cwd, ['rev-parse', '--short', 'HEAD'])).trim();

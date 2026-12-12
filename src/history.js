@@ -78,6 +78,27 @@ function checkpoint(dir, chat) {
     return messages;
 }
 
+/**
+ * Change the title of a saved chat without touching its messages. The
+ * checkpoint file is what wins when VS Code starts again, so a rename that only
+ * updates the list in memory comes back as the old title after a restart.
+ * @returns {boolean} false when that chat has no file yet
+ */
+function renameCheckpoint(dir, id, title, named) {
+    if (!dir || !uuid.test(id)) return false;
+    const file = path.join(dir, id + '.json');
+    let chat;
+    try { chat = JSON.parse(fs.readFileSync(file, 'utf8')); }
+    catch (e) { if (e.code === 'ENOENT') return false; throw e; }
+    if (chat.id !== id || !Array.isArray(chat.messages)) return false;
+    const tmp = path.join(dir, '.' + randomUUID() + '.tmp');
+    try {
+        fs.writeFileSync(tmp, JSON.stringify({ ...chat, title, named: named ? true : undefined }), { mode: 0o600, flag: 'wx' });
+        fs.renameSync(tmp, file);
+    } finally { fs.rmSync(tmp, { force: true }); }
+    return true;
+}
+
 function removeCheckpoint(dir,id) {
     if (!uuid.test(id)) return;
     fs.rmSync(path.join(dir,id+'.json'),{force:true});
@@ -113,4 +134,4 @@ function placeChat(history, current, previous) {
     history.splice(at < 0 ? history.length : at, 0, current);
 }
 
-module.exports={loadHistory,checkpoint,recentTranscript,messageText,removeCheckpoint,placeChat};
+module.exports={loadHistory,checkpoint,recentTranscript,messageText,removeCheckpoint,placeChat,renameCheckpoint};

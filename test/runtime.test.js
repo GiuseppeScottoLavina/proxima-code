@@ -363,7 +363,8 @@ test('hiding the home folder hides file contents, not the network rules', {skip:
   const edit = launchCommand('/usr/bin/true', [], { mode:'edit', cwd: project, readable: [secret], home });
   const quoted = value => JSON.stringify(value);
   assert.ok(profile(edit).includes(`(deny file-read-data (subpath ${quoted(home)}))`), 'the home folder is hidden');
-  assert.ok(profile(edit).includes(`(allow file-read-data (subpath ${quoted(project)}) (subpath ${quoted(secret)}))`), 'the allows re-open it');
+  assert.ok(profile(edit).includes(`(allow file-read-data (literal ${quoted(home)}) (subpath ${quoted(project)}) (subpath ${quoted(secret)}))`),
+    'the allows re-open it, and the home folder itself stays listable');
   assert.match(profile(edit), /deny network-outbound/);
   // Full access keeps the network but still needs the sandbox for the reads.
   const full = launchCommand('/usr/bin/true', [], { mode:'full', cwd: project, readable: [secret], home });

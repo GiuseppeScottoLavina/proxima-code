@@ -1,6 +1,6 @@
 'use strict';
 const vscode = require('vscode');
-const {loadHistory,checkpoint,recentTranscript,messageText,removeCheckpoint,placeChat}=require('./history');
+const {loadHistory,checkpoint,recentTranscript,messageText,removeCheckpoint,placeChat,renameCheckpoint}=require('./history');
 const path = require('node:path');
 const {directProfile,absolute} = require('./installation');
 const fs = require('node:fs/promises');
@@ -260,9 +260,14 @@ function activate(context) {
         if (!(await fs.stat(cwd)).isDirectory()) throw Error(t('The working directory is unavailable.'));
         // Optional privacy hardening: hide the rest of the user's home from the
         // agent's file reads. Only the project and what the engine needs stay readable.
+        const home = require('node:os').homedir();
         const readable = config().get('hideHomeFromAgent',false)
             ? [runtime, launcherFile && path.dirname(launcherFile), profile.modelFile && path.dirname(profile.modelFile),
-               path.join(require('node:os').homedir(),'.ds4')].filter(Boolean)
+               path.join(home,'.ds4'),
+               // git has to read its own configuration: without ~/.gitconfig a
+               // commit fails for want of an identity, and ~/.gitignore_global
+               // would quietly stop applying to the project.
+               path.join(home,'.gitconfig'), path.join(home,'.gitignore_global')].filter(Boolean)
             : undefined;
         const instructions = await readInstructions(cwd,{
             setting: config().get('instructions','auto'),
@@ -497,7 +502,7 @@ function activate(context) {
         if (turn) await finishTurn();
         await diffTask;
     }
-    async function launch(key, native=false, restart=false) {
+    async function launch(key, native=false, restart=false, keepChat=false) {
         if (!key) {
             const choice=await vscode.window.showQuickPick(Object.entries(PROFILES).map(([id,p])=>({id,label:p.label,description:id==='qwen'?t('Fast Code · MTP · 8K context'):t('SSD · 24 GiB expert cache · 16K context')})),{placeHolder:t('Choose a local model')});
             key=choice?.id;
@@ -512,7 +517,9 @@ function activate(context) {
         if (!(await allowInterrupt())) return;
         await stop();
         await saveChat();
-        const restoring=messages.length > 0 && key===model && opt.cwd===archivedCwd && !native && !restart;
+        // A restart with keepChat is a compaction or a rewind: the panel keeps
+        // its transcript and the model starts again from the resume text.
+        const restoring=messages.length > 0 && key===model && opt.cwd===archivedCwd && !native && (!restart || keepChat);
         if(restoring) resumeText = pinnedResume || resumeExcerpt();
         pinnedResume = '';
         model=key; await context.workspaceState.update('model',key);
@@ -684,6 +691,17 @@ function activate(context) {
                     throw Error(t('Save unsaved edits before restoring. Engine checkout files are protected.'));
             }); } catch(error) { throw Error(t(error.message)); }
     }
+    // The model keeps its own memory of the conversation, so taking the chat
+    // back has to start the session again: without that it still answers as if
+    // the removed turns had happened. The panel transcript stays as it is.
+    async function restartSession() {
+        nativeSession = undefined;
+        assistantId = undefined;
+        resumeText = pinnedResume || resumeExcerpt();
+        pinnedResume = '';
+        if (terminal || !['ready','busy','loading'].includes(session.state.phase)) return;
+        await launch(model, false, true, true);
+    }
     // Rewind: go back to the start of any turn of this chat, not only the last
     // one. Files a turn created go to the Trash, files it changed take the text
     // they had before the window, and the chat can be cut back to that point.
@@ -719,10 +737,19 @@ function activate(context) {
         const answer = await vscode.window.showWarningMessage(t('Rewind the files to before the chosen turn?'),{modal:true,detail},restore,both);
         if (answer !== restore && answer !== both) return;
         const failed = [];
+        const restored = [];
         const root = window.at(-1).root || changesRoot || session.state.cwd || archivedCwd;
         for (const change of files) {
-            try { await restoreChange(change, root); }
+            try { await restoreChange(change, root); restored.push(change.relativePath); }
             catch (error) { failed.push(change.relativePath + ': ' + error.message); }
+        }
+        // A file that would not go back keeps its turns on the stack: the user
+        // saves the editor and rewinds the same window again.
+        if (failed.length) {
+            turnStack = restored.reduce((stack, file) => forgetFile(stack, file), turnStack);
+            clearDiffs();
+            log.appendLine(failed.join('\n'));
+            throw Error(t('Some files were not restored because they changed after the turn: ') + failed.map(f => f.split(':')[0]).join(', '));
         }
         // The line totals of the rewound turns leave the chat, and so do the
         // turns themselves: the window now ends where the user chose.
@@ -732,14 +759,10 @@ function activate(context) {
         turnStack = dropNewest(turnStack, window.length);
         if (answer === both) {
             messages = messages.slice(0, entries[pick.index].messageCount);
-            assistantId = undefined; nativeSession = undefined; resumeText = resumeExcerpt();
+            await restartSession();
         }
         await saveChat();
         sync(true);
-        if (failed.length) {
-            log.appendLine(failed.join('\n'));
-            throw Error(t('Some files were not restored because they changed after the turn: ')+failed.map(f=>f.split(':')[0]).join(', '));
-        }
         showNotice(t('Rewound to before the chosen turn.')+(answer === both ? ' '+t('The chat was cut back to that point.') : ''));
     }
     // Commit the files this turn changed. The prompt is offered as the message,
@@ -791,7 +814,9 @@ function activate(context) {
         if (!summary) throw Error(t('The model returned no summary, so the context is unchanged.'));
         pinnedResume = 'Previous conversation (summary):\n'+summary.slice(0,8000);
         nativeSession = undefined;
-        await launch(model);
+        // The restart has to be forced: the model is already ready, and a plain
+        // launch would return at once, leaving the context as full as it was.
+        await launch(model,false,true,true);
         append('system', t('Context compacted with a summary of ')+summary.split('\n').length+' '+t('lines. The model is ready.'));
         sync(true);
     }
@@ -804,9 +829,13 @@ function activate(context) {
         if (title === undefined) return;
         const trimmed = title.trim().slice(0,90);
         if (!trimmed) throw Error(t('Enter a chat title.'));
-        await saveChat();
         const target = history.find(item=>item.id===chat.id);
         if (target) { target.title = trimmed; target.named = true; }
+        // The saved file wins over the list when VS Code starts again, so the
+        // title goes to the file as well: the current chat through its own
+        // checkpoint, any other chat by rewriting just its title.
+        if (chat.id === chatId) await saveChat();
+        else renameCheckpoint(historyDir, chat.id, trimmed, true);
         await persistHistory();
         post({type:'historyList',items:history.map(({id,title,time,model})=>({id,title,time,model}))});
         if (chat.id === chatId) sync();
@@ -823,8 +852,10 @@ function activate(context) {
         if (historyDir) removeCheckpoint(historyDir,id);
         await persistHistory();
         if (id===chatId) {
-            chatId=require('node:crypto').randomUUID(); resumeText=''; nativeSession=undefined; turnStack=emptyStack();
-            messages=[]; assistantId=undefined; chatLines=savedLines(); clearDiffs(); sync();
+            chatId=require('node:crypto').randomUUID(); turnStack=emptyStack();
+            messages=[]; chatLines=savedLines(); clearDiffs();
+            await restartSession();
+            sync();
         }
         post({type:'historyList',items:history.map(({id,title,time,model})=>({id,title,time,model}))});
         showNotice(t('Chat deleted: ')+chat.title);
@@ -944,7 +975,7 @@ function activate(context) {
     function report(show) {
         const s=state();
         if(show!==false) void vscode.window.showInformationMessage([PROFILES[s.model || model]?.label,t(labels[s.phase] || s.phase),s.pid && 'PID '+s.pid,s.cwd,s.detail].filter(Boolean).join(' · '));
-        return {...s, sidebarReady:viewReady};
+        return {...s, sidebarReady:viewReady, title:chatTitle(), named:chatNamed(), chatId};
     }
     function insert(text) { if(viewReady) post({type:'insert',text}); else inserts.push(text); }
     const suggestFiles = referenceIndex(vscode);
@@ -995,7 +1026,7 @@ function activate(context) {
         const slash=text.trim();
         const actions={
             '/status':()=>report(), '/diff':()=>showChanges(), '/file':()=>attach(false),
-            '/reset':()=>launch(model,false,true), '/clear':()=>{nativeSession=undefined;messages=[];assistantId=undefined;chatLines=savedLines();turnStack=emptyStack();sync();},
+            '/reset':()=>launch(model,false,true), '/clear':async()=>{messages=[];chatLines=savedLines();turnStack=emptyStack();await restartSession();sync();},
             '/compact':()=>compactContext(), '/commit':()=>commitTurn(), '/rewind':()=>rewindChat(),
             '/help':()=>append('system',t('/status · /diff · /file · /compact · /commit · /rewind · /clear · /reset. Use the native terminal for /save and /switch.'))
         };
@@ -1013,12 +1044,16 @@ function activate(context) {
             return undefined;
         });
     }
+    // No comments between the keys: the contract test reads this table as the
+    // command list, and a comment would hide the key that follows it. Stop is
+    // outside the queue on purpose: a compaction can hold the queue while the
+    // model writes its summary, and Stop is how you leave that wait.
     const actions={
         configure:()=>vscode.commands.executeCommand('workbench.action.openSettings','@ext:proxima.proxima-code'),
         open:()=>vscode.commands.executeCommand("proximaView.focus"),
         selectModel:key=>queue(()=>launch(key)), qwen:()=>queue(()=>launch('qwen')), deepseek:()=>queue(()=>launch('deepseek')),
         restart:()=>queue(()=>launch(model,Boolean(terminal),true)),
-        stop:()=>queue(async()=>{await stop();await saveChat();resumeText=resumeExcerpt();}),
+        stop:async()=>{await stop();await saveChat();resumeText=resumeExcerpt();},
         native:(key=model)=>queue(()=>launch(key,true)), status:show=>report(show),
         changes:which=>showChanges(which), logs:()=>log.show(true),
         sendSelection:()=>attach(true), attachFile:()=>attach(false),

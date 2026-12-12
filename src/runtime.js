@@ -219,11 +219,12 @@ function launchCommand(executable, args, { protectedRoot, mode = 'full', cwd, ho
   }
   if (protectedRoot) profile += '(deny file-write* (subpath ' + quote(protectedRoot) + '))';
   // A later rule wins, so the allows re-open the blanket deny on the home
-  // folder. Only file contents are hidden: stat and listing still work, and
-  // `file-read-data` is the operation for reading a file's bytes.
+  // folder. Only file contents are hidden: stat and existence checks still
+  // work, and the home folder itself can still be listed (`literal`), while a
+  // folder inside it answers "Operation not permitted" to a listing.
   const hidden = readable?.length ? home : '';
   if (hidden) profile += '(deny file-read-data (subpath ' + quote(hidden) + '))' +
-    '(allow file-read-data' + subpaths([...new Set([cwd, ...readable])]) + ')';
+    '(allow file-read-data (literal ' + quote(hidden) + ')' + subpaths([...new Set([cwd, ...readable])]) + ')';
   // taskpolicy execs in place (same PID) with the highest disk I/O tier, so
   // SSD expert streaming is never throttled by a policy inherited from VS Code.
   const prioritized = (program, rest) => require('node:fs').existsSync(TASKPOLICY) && require('node:fs').existsSync(program)

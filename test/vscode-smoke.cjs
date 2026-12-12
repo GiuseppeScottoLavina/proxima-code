@@ -76,7 +76,12 @@ function fakeAgent() {
   readline.createInterface({ input: process.stdin }).on('line', line => {
     // A prompt that carries a resume excerpt arrives as several lines, and the
     // approval answer is a bare control byte: only the JSON request is a task.
-    if (!line.startsWith('{')) return;
+    if (!line.startsWith('{')) {
+      // A plain prompt is the compaction summary or a resumed chat: answer it,
+      // or the panel would wait for a reply that never comes.
+      if (line.trim()) process.stdout.write('Compacted summary\n', () => setTimeout(ready, 75));
+      return;
+    }
     const task = JSON.parse(line);
     if (typeof task.file !== 'string' || path.basename(task.file) !== task.file ||
         !task.file.startsWith('smoke-')) throw new Error('Unsupported fixture filename');
@@ -225,6 +230,8 @@ async function run() {
       // Full access is where the agent asks for permission. Two Chrome requests
       // in one turn: the first is answered with "for this session", so the
       // second has to be answered without showing the picker again.
+      // The cut restarted the model, so wait for it before asking for a mode.
+      await waitReady('deepseek', timeout);
       const beforePid = (await call('status', false)).pid;
       const confirmMode = stub(vscode.window, 'showWarningMessage', async (...args) => args[2]);
       try { await call('sessionMode', 'full'); } finally { confirmMode(); }
@@ -244,6 +251,30 @@ async function run() {
       assert.equal(asked, 1, 'the second request of the same kind was answered for the session');
       assert.ok(fs.existsSync(approveFile), 'the turn ran to the end');
       record('Session approval answered the second request without asking');
+
+      // Compaction has to start the model again, not only report a summary.
+      const compactPid = (await call('status', false)).pid;
+      const answerCompact = stub(vscode.window, 'showWarningMessage', async (...args) => args[2]);
+      try { await call('compact'); } finally { answerCompact(); }
+      assert.notEqual((await call('status', false)).pid, compactPid, 'compaction started the model again');
+      assert.ok((await call('transcript', false)).length, 'the transcript is still there');
+      record('Compaction restarted the model with the summary');
+
+      // The chat tools, with the file they touch rather than only the command.
+      const answerInput = stub(vscode.window, 'showInputBox', async () => 'Renamed by smoke');
+      try { await call('renameChat'); } finally { answerInput(); }
+      assert.equal((await call('status', false)).title, 'Renamed by smoke');
+      const exported = path.join(cwd, 'smoke-export-' + randomBytes(6).toString('hex') + '.md');
+      const answerSave = stub(vscode.window, 'showSaveDialog', async () => vscode.Uri.file(exported));
+      try { await call('exportChat'); } finally { answerSave(); }
+      assert.ok(fs.existsSync(exported), 'the exported Markdown file is on disk');
+      owned.push(exported);
+      const deleted = await call('status', false);
+      const answerDelete = stub(vscode.window, 'showWarningMessage', async (...args) => args[2]);
+      try { await call('deleteChat', deleted.chatId); } finally { answerDelete(); }
+      assert.equal((await call('transcript', false)).length, 0, 'the deleted chat is empty');
+      assert.notEqual((await call('status', false)).pid, deleted.pid, 'the model forgot the deleted chat');
+      record('Rename, export and delete did what they say');
     }
     await call('stop');
     await waitFor('Agent stopped', 15_000, async () => (await call('status', false)).phase === 'stopped');

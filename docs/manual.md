@@ -49,7 +49,7 @@ After a reply in Plan mode, **Implement plan** switches to Edit (with the usual 
 
 Read and Plan require the panel-enabled binary. In Edit, commands that need the network or write elsewhere fail with “Operation not permitted”. Switch to Full access for those steps. Proxima tells the agent which mode it runs in and what the sandbox blocks, so the model reports a blocked connection as the sandbox, not as a network outage, and asks you to switch mode instead of retrying. The [security model](../SECURITY.md) lists every limit.
 
-By default the agent may read any file your account can open. **proxima.hideHomeFromAgent** narrows that: file reads are then limited to the project, the runtime and model folders, temporary folders and `~/.ds4`, while the rest of your home folder stays invisible to the agent. Listing and file names still work, so the agent sees a missing file rather than a permission error. In Full access the network and the other freedoms are unchanged; only file contents are hidden.
+By default the agent may read any file your account can open. **proxima.hideHomeFromAgent** narrows that: file reads are then limited to the project, the runtime and model folders, temporary folders, `~/.ds4` and the git files `~/.gitconfig` and `~/.gitignore_global`, while the rest of your home folder stays invisible to the agent. Names and metadata still work and the home folder itself can still be listed, so the agent sees a missing file rather than a permission error; a folder deeper in the home answers “Operation not permitted” when listed. In Full access the network and the other freedoms are unchanged; only file contents are hidden.
 
 ### Permission requests
 

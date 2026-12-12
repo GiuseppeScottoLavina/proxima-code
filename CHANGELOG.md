@@ -6,7 +6,7 @@
 - Stopping a model no longer fails with “ds4-agent did not finish shutting down” when the engine takes a few seconds to free its memory, or when a command the model started in the background keeps running.
 - The panel shows when the Mac overheats and macOS lowers CPU and GPU clocks (**Hot**, **Overheating**), and when Low Power Mode slows a turn. Hover **Ready** for the thermal state.
 - The agent replies in the language you write in, and ends a finished task with a short summary of what it did, what it verified and what is left.
-- Project instructions. A short `PROXIMA.md`, `AGENTS.md` or `CLAUDE.md` in the project root is read and sent with every prompt, so the agent keeps your conventions without being told twice. See `proxima.instructions` and `proxima.instructionsBytes`.
+- Project instructions. A short `PROXIMA.md`, `AGENTS.md` or `CLAUDE.md` in the project root is read when the model starts and given to the agent for the whole session, so the agent keeps your conventions without being told twice; restart the model to pick up your edits. See `proxima.instructions` and `proxima.instructionsBytes`.
 - **Commit the turn** in the changes bar runs `git add` and `git commit` for the files of the last turn only, using your prompt as the message and leaving your own staged work alone; a file the turn created that you then deleted is left out with a note. `/commit` does the same from the composer.
 - `/compact` works in the composer and in **Session options**: the model restarts with a summary of the chat instead of the whole transcript, freeing context without losing the thread.
 - Chat history can rename a chat with a title of its own, shown in the list and in the header, delete it, and **Export chat** saves the open transcript as a Markdown file.
@@ -18,6 +18,11 @@
 - A permission request now offers **Allow for this session** (and **Allow Chrome for this session**): later requests of the same kind are answered for you until the model stops, with each automatic allowance written to **Diagnostics**.
 - A file a reply mentions is no longer opened when it is larger than 8 MiB; the notice says so with the size, instead of the editor spending seconds on a log or a generated bundle.
 - **Proxima: Set Session Mode** in the command palette switches the session mode without opening the panel's selector.
+- `/compact` really restarts the model now: it was asking for the summary and reporting “Context compacted” without a restart, because a launch of the model that is already ready returns at once. The context is freed, and the summary is used up by that restart instead of replacing a later one.
+- **Restore files and cut the chat**, **Clear chat** and deleting the current chat start the session again, so the model no longer answers as if the removed turns had happened. A rewind that could not restore a file keeps its turns on the stack, so saving the editor and rewinding again works; **Stop model** answers at once instead of waiting for a summary the model is still writing.
+- Renaming a chat now changes the saved chat file too, so the title survives a restart; before it came back as the old one.
+- `proxima.hideHomeFromAgent` keeps `~/.gitconfig` and `~/.gitignore_global` readable, so git still knows who is committing, and the home folder itself stays listable. The documents said a folder listing still worked everywhere in the home; it does not.
+- **Commit the turn** matches a file name as written, so `[ab].js` no longer takes `a.js` with it; a `pre-commit` hook has minutes instead of fifteen seconds; and when the commit fails, the turn's files are taken back out of the index.
 
 ## 1.0.0
 

@@ -2,7 +2,10 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { recentTranscript } = require('../src/history');
+const fs = require('node:fs/promises');
+const os = require('node:os');
+const path = require('node:path');
+const { checkpoint, loadHistory, messageText, renameCheckpoint, recentTranscript } = require('../src/history');
 
 test('chat resume bounds large transcripts and keeps the latest Unicode text', () => {
     const messages = [
@@ -65,4 +68,22 @@ test('loading corrects chats stamped when they were only opened', () => {
   fsSync.writeFileSync(pathMod.join(dir, id + '.json'), JSON.stringify({ id, time: 9_000_000, messages: [{ id: 1, role: 'user', bytes: 5 }] }));
   assert.equal(loadHistory(dir, [])[0].time, 1_000_000);
   fsSync.rmSync(dir, { recursive: true, force: true });
+});
+
+test('a renamed chat keeps its title when the history is read again', async () => {
+    const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'proxima-rename-')));
+    const id = '11111111-1111-4111-8111-111111111111';
+    const other = '22222222-2222-4222-8222-222222222222';
+    checkpoint(dir, { id, model: 'qwen', cwd: '/project', title: 'First prompt',
+        time: Date.now(), messages: [{ id: 1, role: 'user', text: 'hello' }] });
+
+    assert.ok(renameCheckpoint(dir, id, 'Retry the flaky test', true), 'the saved file is updated');
+    assert.equal(renameCheckpoint(dir, other, 'x', true), false, 'a chat with no file yet is simply skipped');
+
+    const reloaded = loadHistory(dir, []);
+    assert.equal(reloaded[0].title, 'Retry the flaky test');
+    assert.equal(reloaded[0].named, true);
+    // The rename touches the title alone: the transcript is still there.
+    assert.equal(messageText(dir, id, reloaded[0].messages[0]), 'hello');
+    await fs.rm(dir, { recursive: true, force: true });
 });

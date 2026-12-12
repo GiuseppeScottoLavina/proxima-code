@@ -52,7 +52,7 @@ Context, prefill, expert cache and the other settings are kept per project in **
 
 **Workflow.** Queue a follow-up while the agent works, or interrupt and send in one step. Resume chats from native snapshots without prefilling the context again. When the diff looks right, **Commit the turn** runs `git add` and `git commit` for exactly the files the turn touched. Went wrong further back? **Rewind** takes the files — and optionally the chat — back to the start of any turn. `/compact` restarts the model with a summary of the chat, freeing context without losing the thread. Proxima notifies you when a long turn ends or the agent asks for permission while you work elsewhere; **Allow for this session** stops the same question coming back.
 
-**Project instructions.** Put your conventions in a short `PROXIMA.md` (or `AGENTS.md`, `CLAUDE.md`) in the project root: Proxima reads it and sends it with every prompt, so you never have to repeat that a file needs a header or that tests run with `npm test`.
+**Project instructions.** Put your conventions in a short `PROXIMA.md` (or `AGENTS.md`, `CLAUDE.md`) in the project root: Proxima reads it when the model starts and hands it to the agent for the whole session, so you never have to repeat that a file needs a header or that tests run with `npm test`. Restart the model to pick up your edits.
 
 **Everyday comfort.** Long replies stay fast with dynamic rendering. Rename, delete or export a chat to Markdown. Keyboard shortcuts open the chat, attach the selection and compact the context. Dictation runs on the device, in English or Italian, with voice commands. The interface is in English and Italian, and screen readers announce when a reply completes.
 

@@ -49,6 +49,47 @@ test('a turn commit takes only the turn files and leaves staged work alone', asy
     await assert.rejects(commitFiles(outside, ['a.txt'], 'x'), /not a Git repository/);
 });
 
+test('a turn commit matches a bracketed name as written, not as a pattern', async t => {
+    const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'proxima-commit-glob-')));
+    t.after(() => fs.rm(root, { recursive: true, force: true }));
+    await git(root, 'init', '-q');
+    await git(root, 'config', 'user.email', 'proxima@example.invalid');
+    await git(root, 'config', 'user.name', 'Proxima test');
+    await fs.writeFile(path.join(root, 'a.js'), 'one\n');
+    await git(root, 'add', 'a.js');
+    await git(root, 'commit', '-q', '-m', 'initial');
+
+    // `[ab].js` is also the glob for a.js and b.js, so a plain pathspec would
+    // take a.js along: only the file the turn wrote belongs to the commit.
+    await fs.writeFile(path.join(root, '[ab].js'), 'bracket\n');
+    await fs.writeFile(path.join(root, 'a.js'), 'two\n');
+    const result = await commitFiles(root, ['[ab].js'], 'Bracket name');
+    assert.equal(result.paths, 1);
+    assert.deepEqual((await git(root, 'show', '--name-only', '--format=', 'HEAD')).trim().split('\n'), ['[ab].js']);
+    assert.ok((await git(root, 'status', '--porcelain')).includes(' M a.js'), 'the sibling file stays out of the index');
+});
+
+test('a turn commit that fails leaves nothing of the turn staged', async t => {
+    const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'proxima-commit-hook-')));
+    t.after(() => fs.rm(root, { recursive: true, force: true }));
+    await git(root, 'init', '-q');
+    await git(root, 'config', 'user.email', 'proxima@example.invalid');
+    await git(root, 'config', 'user.name', 'Proxima test');
+    await fs.writeFile(path.join(root, 'a.txt'), 'one\n');
+    await git(root, 'add', 'a.txt');
+    await git(root, 'commit', '-q', '-m', 'initial');
+    await fs.mkdir(path.join(root, '.git', 'hooks'), { recursive: true });
+    await fs.writeFile(path.join(root, '.git', 'hooks', 'pre-commit'), '#!/bin/sh\necho refusing >&2\nexit 1\n', { mode: 0o755 });
+
+    await fs.writeFile(path.join(root, 'a.txt'), 'two\n');
+    await fs.writeFile(path.join(root, 'b.txt'), 'new\n');
+    await assert.rejects(commitFiles(root, ['a.txt', 'b.txt'], 'Refused'), /refusing|hook|denied|not committed/i);
+    // The turn staged these paths itself, so it takes them back out again.
+    assert.equal((await git(root, 'diff', '--cached', '--name-only')).trim(), '');
+    assert.ok((await git(root, 'status', '--porcelain')).includes(' M a.txt'));
+    assert.ok((await git(root, 'status', '--porcelain')).includes('?? b.txt'));
+});
+
 test('a turn commit works from a subfolder, stages deletions and skips gone files', async t => {
     const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'proxima-commit-sub-')));
     t.after(() => fs.rm(root, { recursive: true, force: true }));
