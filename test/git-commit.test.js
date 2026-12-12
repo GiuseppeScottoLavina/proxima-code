@@ -164,3 +164,44 @@ test('a turn commit works from a subfolder, stages deletions and skips gone file
 
     await assert.rejects(commitFiles(sub, ['ghost.txt'], 'x'), /no longer in the project/);
 });
+
+// A name git would quote — a double quote here — is still the file the turn
+// wrote. Without -z, ls-files answers "we\"ird.txt" and a tracked file looks
+// new: a refused commit loses the user's staging of it, and deleting it fails
+// with "These files are no longer in the project".
+test('a file name that git would quote is still the file of the turn', async t => {
+    const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'proxima-commit-quote-')));
+    t.after(() => fs.rm(root, { recursive: true, force: true }));
+    await git(root, 'init', '-q');
+    await git(root, 'config', 'user.email', 'proxima@example.invalid');
+    await git(root, 'config', 'user.name', 'Proxima test');
+    await fs.writeFile(path.join(root, 'we"ird.txt'), 'one\n');
+    await fs.writeFile(path.join(root, 'gone"q.txt'), 'one\n');
+    await git(root, 'add', '-A');
+    await git(root, 'commit', '-q', '-m', 'initial');
+    await fs.mkdir(path.join(root, '.git', 'hooks'), { recursive: true });
+    const hook = path.join(root, '.git', 'hooks', 'pre-commit');
+    await fs.writeFile(hook, '#!/bin/sh\necho refusing >&2\nexit 1\n', { mode: 0o755 });
+
+    // The user stages a version of their own of the quoted file, the turn edits
+    // it again. The commit is refused, and the user's staging must stay.
+    await fs.writeFile(path.join(root, 'we"ird.txt'), 'user staged\n');
+    await git(root, 'add', '--', 'we"ird.txt');
+    await fs.writeFile(path.join(root, 'we"ird.txt'), 'turn version\n');
+    const before = await git(root, 'diff', '--cached');
+    assert.match(before, /user staged/);
+    await assert.rejects(commitFiles(root, ['we"ird.txt'], 'Refused'), /refusing|hook|denied/i);
+    assert.equal(await git(root, 'diff', '--cached'), before, 'the staged version of the quoted file survives');
+
+    // The same quoted name commits once the hook stops refusing, and a deletion
+    // of a quoted name goes with it instead of being refused.
+    await fs.writeFile(hook, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    await fs.writeFile(path.join(root, 'we"ird.txt'), 'turn version\n');
+    await fs.rm(path.join(root, 'gone"q.txt'));
+    const result = await commitFiles(root, ['we"ird.txt', 'gone"q.txt'], 'Quoted');
+    assert.equal(result.paths, 2);
+    assert.equal((await git(root, 'show', 'HEAD:we"ird.txt')).trim(), 'turn version');
+    // -z here too, because git quotes these names in its own listings.
+    assert.deepEqual((await git(root, 'show', '--name-only', '--format=', '-z', 'HEAD'))
+        .split('\0').filter(Boolean).sort(), ['gone"q.txt', 'we"ird.txt']);
+});

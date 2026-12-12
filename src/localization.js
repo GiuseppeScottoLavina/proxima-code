@@ -374,7 +374,7 @@ const italian = {
     "Compaction canceled: the summary did not finish, so the context is unchanged.": "Compattazione annullata: il riassunto non è terminato, il contesto resta invariato.",
     "Compaction stopped: the model is off and the context is unchanged.": "Compattazione interrotta: il modello è fermo e il contesto resta invariato.",
     "Compaction stopped: the model did not start again.": "Compattazione interrotta: il modello non si è riavviato.",
-    "The model stops with this chat, and the answer of the running turn is lost.": "Il modello si ferma con questa chat e la risposta del turno in corso va persa.",
+    "The model stops and starts again with an empty chat, and the answer of the running turn is lost.": "Il modello si ferma e riparte con una chat vuota; la risposta del turno in corso va persa.",
     "Delete chat": "Elimina chat",
     "Enter a chat title.": "Inserisci un titolo per la chat.",
     "Enter a commit message.": "Inserisci un messaggio per il commit.",

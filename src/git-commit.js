@@ -64,8 +64,10 @@ async function repositoryRoot(cwd) {
  */
 async function matchable(cwd, files) {
     // `git ls-files` prints paths relative to the working directory, not the root.
-    const listed = new Set((await run(cwd, ['ls-files', '--', ...files.map(literal)]))
-        .trim().split('\n').filter(Boolean).map(line => path.resolve(cwd, line)));
+    // -z matters: git always quotes a name holding a double quote, a backslash,
+    // a tab or a newline, and a tracked file that comes back quoted looks new.
+    const listed = new Set((await run(cwd, ['ls-files', '-z', '--', ...files.map(literal)]))
+        .split('\0').filter(Boolean).map(line => path.resolve(cwd, line)));
     const tracked = [], fresh = [];
     for (const file of files) {
         if (listed.has(path.resolve(cwd, file))) tracked.push(file);

@@ -47,9 +47,8 @@ function activate(context) {
     // Lines added and removed by this chat's earlier turns; the last turn's changes stay in `changes`
     // until the next turn starts, so undoing them still lowers the total.
     let chatLines = {added:0, removed:0};
-    // The prompt of the finished turn, offered as the commit message, and a
-    // resume text set by the context compaction instead of the transcript tail.
-    let lastTurnPrompt = '', pinnedResume = '';
+    // The prompt of the finished turn, offered as the message of the commit.
+    let lastTurnPrompt = '';
     // The turns of this chat, oldest first, so the files can go back to any
     // point of the session and not only to the last turn. In memory, like the
     // render cache: a reload starts a fresh rewind window.
@@ -512,7 +511,7 @@ function activate(context) {
         if (capturing) cancelCapture = true;
         if (session.interrupt()) { if (turn) turn.cancelRequested = true; showNotice(t('Requesting turn interruption…')); }
     }
-    async function launch(key, native=false, restart=false, keepChat=false) {
+    async function launch(key, native=false, restart=false, keepChat=false, options={}) {
         if (!key) {
             const choice=await vscode.window.showQuickPick(Object.entries(PROFILES).map(([id,p])=>({id,label:p.label,description:id==='qwen'?t('Fast Code · MTP · 8K context'):t('SSD · 24 GiB expert cache · 16K context')})),{placeHolder:t('Choose a local model')});
             key=choice?.id;
@@ -525,15 +524,19 @@ function activate(context) {
         if (!opt) return;
         if (!restart && !native && !terminal && session.state.model===key && session.state.mode===mode && session.state.cwd===opt.cwd && ['ready','busy','loading'].includes(session.state.phase)) return;
         if (!(await allowInterrupt())) return;
-        const asked = stopAsked;
+        // `summary` is the resume text of a compaction, given to the launch that
+        // performs it instead of kept in a variable: a launch that never starts
+        // a process simply drops it. `asked` is the stop counter of the caller,
+        // so an operation that stopped the model itself can still be cancelled
+        // by a Stop the user asks for while the model closes.
+        const { summary='', asked=stopAsked } = options;
         await stop();
         await saveChat();
         if (asked !== stopAsked) return;   // the user stopped while the model closed
         // A restart with keepChat is a compaction or a rewind: the panel keeps
         // its transcript and the model starts again from the resume text.
         const restoring=messages.length > 0 && key===model && opt.cwd===archivedCwd && !native && (!restart || keepChat);
-        if(restoring) resumeText = pinnedResume || resumeExcerpt();
-        pinnedResume = '';
+        if(restoring) resumeText = summary || resumeExcerpt();
         model=key; await context.workspaceState.update('model',key);
         if(!restoring){nativeSession=undefined;chatId=require("node:crypto").randomUUID();resumeText="";messages=[];turnStack=emptyStack();}
         if (disposed) return;
@@ -710,15 +713,15 @@ function activate(context) {
     // back has to start the session again: without that it still answers as if
     // the removed turns had happened. The panel transcript stays as it is.
     // `force` starts the model even when it is stopped, which is the case after
-    // the user's Stop ended a running turn for us.
-    async function restartSession(force=false) {
+    // the user's Stop ended a running turn for us, and `asked` carries the stop
+    // counter of the caller, so a Stop asked during this operation still wins.
+    async function restartSession(force=false, asked=stopAsked) {
         nativeSession = undefined;
         assistantId = undefined;
-        resumeText = pinnedResume || resumeExcerpt();
-        pinnedResume = '';
+        resumeText = resumeExcerpt();
         if (terminal) return;
         if (!force && !['ready','busy','loading'].includes(session.state.phase)) return;
-        await launch(model, false, true, true);
+        await launch(model, false, true, true, { asked });
     }
     // A chat with nothing left in it has no reason to stay in the history: the
     // entry and its saved file go, or the turns that were cut from the chat
@@ -855,15 +858,16 @@ function activate(context) {
         const fresh = messages.slice(before).find(message=>message.role==='assistant');
         const summary = fresh ? answerText(readMessage(fresh)).trim() : '';
         if (cancelled || !summary) {
-            pinnedResume = '';
             showNotice(t('Compaction canceled: the summary did not finish, so the context is unchanged.'));
             return;
         }
-        pinnedResume = 'Previous conversation (summary):\n'+summary.slice(0,8000);
         nativeSession = undefined;
         // The restart has to be forced: the model is already ready, and a plain
         // launch would return at once, leaving the context as full as it was.
-        await launch(model,false,true,true);
+        // The summary goes to this launch alone: a Stop or a start that fails
+        // leaves nothing behind for the next restart of another chat to reuse.
+        await launch(model,false,true,true,{
+            summary: 'Previous conversation (summary):\n'+summary.slice(0,8000), asked });
         if (stopAsked !== asked) { showNotice(t('Compaction stopped: the model is off and the context is unchanged.')); return; }
         // session.start resolves when the process is up, not when the model can
         // take a prompt: wait for that before saying the model is ready.
@@ -898,13 +902,18 @@ function activate(context) {
         const at = history.findIndex(item=>item.id===id);
         if (at < 0) throw Error(t('Chat not found.'));
         const chat = history[at];
+        // Read the stop counter and the phase before anything changes: a Stop
+        // asked during the dialog or while the model closes has to end with the
+        // model off, and a model that was already closing is not started again.
+        const asked = stopAsked;
+        const closing = session.state.phase === 'stopping';
         const running = Boolean(terminal) || ['busy','loading','stopping'].includes(session.state.phase);
         const confirm = t('Delete chat');
         // One confirmation for the whole operation: when the model is working on
-        // this chat, the dialog says it stops with it, instead of a second
+        // this chat, the dialog says what happens to it, instead of a second
         // question after the chat was already gone.
         const detail = t('The transcript and its saved state are removed.')+
-            (running && id===chatId ? '\n\n'+t('The model stops with this chat, and the answer of the running turn is lost.') : '');
+            (running && id===chatId ? '\n\n'+t('The model stops and starts again with an empty chat, and the answer of the running turn is lost.') : '');
         if (await vscode.window.showWarningMessage(chat.title,{modal:true,detail},confirm)!==confirm) return;
         if (id===chatId) {
             // Everything asked for: now the state changes, and nothing is left
@@ -912,7 +921,7 @@ function activate(context) {
             if (running) await stop();
             chatId=require('node:crypto').randomUUID(); turnStack=emptyStack();
             messages=[]; chatLines=savedLines(); clearDiffs();
-            await restartSession(running);
+            await restartSession(running && !closing, asked);
             sync();
         }
         history.splice(at,1);
@@ -925,11 +934,13 @@ function activate(context) {
     // turn comes before anything is cleared, so refusing it changes nothing, and
     // the answer of a turn that was stopped cannot land in the new chat.
     async function clearChat() {
+        const asked = stopAsked;
+        const closing = session.state.phase === 'stopping';
         const running = Boolean(terminal) || ['busy','loading','stopping'].includes(session.state.phase);
         if (running && !(await allowInterrupt())) return;
         if (running) await stop();
         messages=[]; chatLines=savedLines(); turnStack=emptyStack();
-        await restartSession(running);
+        await restartSession(running && !closing, asked);
         sync();
     }
     async function persistHistory() {

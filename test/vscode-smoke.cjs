@@ -92,6 +92,9 @@ function fakeAgent() {
       // The compaction summary writes a part of itself at once and takes the
       // rest of a second, so the panel can be interrupted while it is written.
       if (line.includes('Summarize our work')) {
+        // The panel stops the model to restart it with this summary: closing has
+        // to take a moment, so a test can ask for a Stop while it is happening.
+        exitDelay = 1500;
         process.stdout.write('Partial summary\n');
         pending = setTimeout(() => answer('Summary of the work'), 1200);
         return;
@@ -136,6 +139,10 @@ function fakeAgent() {
   // Closing stdin is the graceful stop. The agent leaves when it is asked to,
   // which is how a shutdown that takes its time looks from the outside.
   process.stdin.on('end', () => setTimeout(() => process.exit(0), exitDelay));
+  // A stop during a running turn skips the graceful wait and sends SIGTERM.
+  // With a slow exit asked for, the agent stays until the panel kills it, so a
+  // test has the moment to ask for a Stop while the model is still closing.
+  process.on('SIGTERM', () => { if (exitDelay) setTimeout(() => process.exit(0), exitDelay); else process.exit(0); });
 }
 
 function writeNew(p, body, mode, owned) {
@@ -403,6 +410,86 @@ async function run() {
       assert.ok(promptLog().includes('Previous conversation (summary):'), 'the new session was given the summary');
       assert.ok(promptLog().includes('Summary of the work'), 'the summary text itself went into the prompt');
       record('Compaction restarted the model with the summary');
+
+      // A Stop during the restart of a compaction must not leave that summary
+      // behind: the next start of this chat continues from its transcript, and
+      // the summary of one compaction does not travel to another chat.
+      const warmAgainName = 'smoke-warm2-' + randomBytes(6).toString('hex') + '.txt';
+      owned.push(path.join(cwd, warmAgainName));
+      await call('prompt', JSON.stringify({ file: warmAgainName, body: 'warm \u2713\n', reply: 'warm' }));
+      await waitReady('deepseek', timeout, () => assistantContains('Saved warm'));
+      const answerStopped = stub(vscode.window, 'showWarningMessage', async (...args) => args[2]);
+      const stoppedCompact = call('compact');
+      await waitFor('Summary turn of the stopped compaction', timeout, async () => (await call('status', false)).phase === 'busy');
+      await waitFor('Restart of the stopped compaction', timeout, async () => (await call('status', false)).phase === 'stopping');
+      await call('stop');
+      await stoppedCompact;
+      answerStopped();
+      await waitFor('Stopped after the interrupted compaction', timeout, async () => (await call('status', false)).phase === 'stopped');
+      await call('selectModel', 'deepseek');
+      await waitReady('deepseek', timeout);
+      clearLog();
+      await call('prompt', 'Continue the work');
+      await waitFor('Prompt after the stopped compaction', timeout, () => promptLog().includes('Continue the work'));
+      assert.ok(!promptLog().includes('Previous conversation (summary)'),
+        'the summary of the stopped compaction did not survive into the next start');
+      assert.ok(promptLog().includes('Previous conversation (recent excerpt)'),
+        'the next start continues from the transcript of the chat');
+      await waitReady('deepseek', timeout);
+      record('A restart after a stopped compaction uses the transcript');
+
+      // A delete while the model is still closing must not answer that Stop with
+      // a new agent: the chat goes, and the model stays stopped.
+      const closingName = 'smoke-closing-' + randomBytes(6).toString('hex') + '.txt';
+      owned.push(path.join(cwd, closingName));
+      await call('prompt', JSON.stringify({ file: closingName, body: 'close \u2713\n', reply: 'close', slowExit: 1500 }));
+      await waitReady('deepseek', timeout, () => assistantContains('Saved close'));
+      const closingChat = (await call('status', false)).chatId;
+      const closingStop = call('stop');
+      await waitFor('Stopping before the delete', timeout, async () => (await call('status', false)).phase === 'stopping');
+      const answerClosing = stub(vscode.window, 'showWarningMessage', async (...args) => args[2]);
+      await call('deleteChat', closingChat);
+      answerClosing();
+      await closingStop;
+      assert.ok(!(await call('status', false)).chats.some(chat => chat.id === closingChat),
+        'the chat deleted during the closing stop is gone');
+      assert.equal((await call('transcript', false)).length, 0, 'the deleted chat is empty');
+      await delay(2000);
+      assert.equal((await call('status', false)).phase, 'stopped',
+        'a delete while the model is closing leaves it stopped');
+      record('Deleting a chat while the model closes leaves it stopped');
+
+      // The same when the Stop arrives while the delete closes the model itself.
+      await call('selectModel', 'deepseek');
+      await waitReady('deepseek', timeout);
+      const delName = 'smoke-delturn-' + randomBytes(6).toString('hex') + '.txt';
+      const delFile = path.join(cwd, delName);
+      owned.push(delFile);
+      const delChat = (await call('status', false)).chatId;
+      const deletingTurn = call('prompt', JSON.stringify({ file: delName, body: 'del \u2713\n', reply: 'del', slowReply: 3000, slowExit: 1500 }));
+      await waitFor('Turn of the delete during a stop', timeout, async () => (await call('status', false)).phase === 'busy');
+      const answerDel = stub(vscode.window, 'showWarningMessage', async (...args) => args[2]);
+      const deletingChat = call('deleteChat', delChat);
+      await waitFor('Stopping of the delete', timeout, async () => (await call('status', false)).phase === 'stopping');
+      await call('stop');
+      await deletingChat;
+      answerDel();
+      await deletingTurn;
+      assert.ok(!(await call('status', false)).chats.some(chat => chat.id === delChat),
+        'the chat of the running turn is deleted');
+      await delay(2000);
+      assert.equal((await call('status', false)).phase, 'stopped',
+        'a Stop asked while the delete closes the model leaves it stopped');
+      record('A Stop during the delete of a working chat leaves it stopped');
+
+      // The chat tools below expect a model that is ready to work, on a chat of
+      // its own that the history already knows about.
+      await call('selectModel', 'deepseek');
+      await waitReady('deepseek', timeout);
+      const warmThreeName = 'smoke-warm3-' + randomBytes(6).toString('hex') + '.txt';
+      owned.push(path.join(cwd, warmThreeName));
+      await call('prompt', JSON.stringify({ file: warmThreeName, body: 'again \u2713\n', reply: 'again' }));
+      await waitReady('deepseek', timeout, () => assistantContains('Saved again'));
 
       // The chat tools, with the file they touch rather than only the command.
       const answerInput = stub(vscode.window, 'showInputBox', async () => 'Renamed by smoke');
