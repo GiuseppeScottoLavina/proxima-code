@@ -85,19 +85,40 @@ button.icon:active:enabled,.toolbar button:active:enabled,.compose-actions butto
 @keyframes rewind{45%{transform:rotate(-18deg)}}
 #tools{margin:0}summary::-webkit-details-marker{display:none}
 #tools .actions,#history-pop{position:absolute;right:8px;top:100%;background:var(--vscode-menu-background,var(--vscode-editorWidget-background));border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 28px #0003;padding:6px;z-index:3}
-#tools .actions{width:min(220px,94vw);display:flex;align-items:stretch;flex-direction:column;margin:0;gap:1px}
-#tools .actions button{display:block;text-align:start;padding-inline:8px}
+#tools .actions{width:min(240px,94vw);display:flex;align-items:stretch;flex-direction:column;margin:0;gap:2px;max-height:min(300px,50vh);overflow:auto}
+#tools .actions button{display:block;text-align:start;padding:4px 8px;min-height:28px;border:0;border-radius:4px;background:transparent;color:var(--vscode-foreground);font:inherit}
+#tools .actions button:hover:enabled{background:var(--vscode-list-hoverBackground,var(--hover));text-decoration:none}
+.menu-group{display:flex;align-items:stretch;flex-direction:column;gap:2px}
+.menu-group+.menu-group{margin-top:2px}
+.menu-header{padding:4px 12px;color:var(--vscode-foreground);opacity:.6;font-size:.9em}
+.menu-setting{display:flex;align-items:center;gap:8px;padding:2px 8px}
+.menu-setting label{margin:0;font-weight:400;font-size:.9em;color:var(--vscode-descriptionForeground);flex:1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.menu-setting select{flex:none;max-width:62%}
 #phase,#project,#detail{padding:2px 8px;font-size:11px;color:var(--muted);overflow-wrap:anywhere}
 #history-pop{width:min(330px,calc(100vw - 16px));padding:8px}
-#history-search{width:100%;font:inherit;color:inherit;background:transparent;border:0;border-bottom:1px solid var(--line);padding:8px}
-#history-list{padding:6px 0;max-height:52vh;overflow:auto;color:var(--muted)}
-.history-row{width:100%;display:flex;align-items:center;gap:2px;border-radius:6px;padding:0 2px}
-.history-open{flex:1;min-width:0;display:flex;justify-content:space-between;gap:8px;background:transparent;color:inherit;border:0;text-align:start;border-radius:6px;padding:6px}
-.history-open:hover:enabled{background:var(--hover)}
-.history-row span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}.history-row small{flex:none;color:var(--muted);font-variant-numeric:tabular-nums}
-.history-row button.icon{opacity:.55}
-.history-row:hover button.icon,.history-row:focus-within button.icon{opacity:1}
-.picker-keys{margin-top:6px;padding:4px 2px 0;border-top:1px solid var(--line);color:var(--muted);font-family:var(--vscode-editor-font-family,monospace);font-size:.85em;letter-spacing:.02em}
+.search-box{position:relative;display:flex;align-items:center}
+.search-box>svg:first-child{position:absolute;left:8px;width:14px;height:14px;color:var(--muted);opacity:.6;pointer-events:none}
+#history-search{width:100%;font:inherit;color:inherit;background:transparent;border:0;border-bottom:1px solid var(--line);padding:8px 28px 8px 28px}
+#history-clear{position:absolute;right:2px;display:flex;align-items:center;justify-content:center;width:20px;height:20px;padding:0;border:0;border-radius:4px;background:transparent;color:var(--muted)}
+#history-clear:hover,#history-clear:focus-visible{background:var(--vscode-toolbar-hoverBackground,var(--hover));color:var(--vscode-foreground)}
+#history-clear svg{width:12px;height:12px}
+#history-list{display:flex;flex-direction:column;gap:2px;padding:6px 0;max-height:52vh;overflow:auto;color:var(--muted)}
+.history-row{position:relative;display:flex;align-items:center;gap:8px;box-sizing:border-box;width:100%;min-width:0;height:28px;padding:0 8px;border-radius:6px}
+.history-row:hover,.history-row:focus-within,.history-row[data-highlighted]{background:var(--vscode-list-hoverBackground,var(--hover))}
+.history-row[data-active]{background:var(--vscode-list-activeSelectionBackground,var(--hover));color:var(--vscode-list-activeSelectionForeground,var(--vscode-foreground))}
+.history-open{flex:1;min-width:0;display:flex;align-items:center;height:28px;padding:0;background:transparent;color:inherit;border:0;text-align:start;border-radius:6px;font:inherit;cursor:pointer}
+.history-title{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--vscode-foreground)}
+.history-row[data-active] .history-title{font-weight:600;color:var(--vscode-list-activeSelectionForeground,var(--vscode-foreground))}
+.history-meta{display:grid;flex:none;place-items:center end;margin-left:auto}
+.history-age,.history-actions{grid-area:1/1}
+.history-age{opacity:.7;font-size:.9em;white-space:nowrap;font-variant-numeric:tabular-nums}
+.history-actions{display:flex;align-items:center;gap:2px;visibility:hidden}
+.history-row:hover .history-age,.history-row:focus-within .history-age,.history-row[data-highlighted] .history-age{visibility:hidden}
+.history-row:hover .history-actions,.history-row:focus-within .history-actions,.history-row[data-highlighted] .history-actions{visibility:visible}
+.history-actions button{display:flex;align-items:center;justify-content:center;padding:2px;border:0;border-radius:4px;background:transparent;color:var(--muted)}
+.history-actions button:hover{background:var(--vscode-toolbar-hoverBackground,var(--hover));color:var(--vscode-foreground)}
+.history-actions .glyph{width:16px;height:16px}
+.history-edit{outline:1px solid var(--vscode-focusBorder);outline-offset:1px;border-radius:3px;min-width:20px;padding:0 2px;cursor:text;color:var(--vscode-input-foreground)}
 main{padding:4px 14px;min-height:0;flex:1;scrollbar-width:thin}
 #empty{height:100%;display:grid;place-items:center;text-align:center;color:var(--vscode-foreground);font-size:clamp(17px,5vw,24px);font-weight:550;letter-spacing:-.035em}
 .message{border:0;padding:10px 0}.message[data-role=user]{background:color-mix(in srgb,currentColor 8%,transparent);width:fit-content;max-width:90%;margin:10px 0 10px auto;padding:8px 12px;border-radius:16px}.message .author{display:none}
@@ -426,6 +447,9 @@ body.vscode-light .brand-star{fill:#ef5a36}body.vscode-light .brand-planet{fill:
 #changes-toggle { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; background: transparent; border: 0; padding: 0 2px; color: var(--vscode-foreground); font-weight: 600; text-align: start; }
 #changes-toggle .chev { width: 6px; height: 6px; flex: none; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: rotate(-45deg); margin-inline: 2px; }
 #changes-toggle[aria-expanded="true"] .chev { transform: rotate(45deg); }
+/* The title gives way before the icons do: it ellipsizes instead of
+   sliding under the eye, and the words go before the icons. */
+#change-title { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .diffbar { display: inline-flex; gap: 1.5px; flex: none; }
 .diffbar i { width: 6px; height: 6px; border-radius: 1.5px; background: var(--vscode-panel-border); }
 .diffbar i.a { background: var(--vscode-gitDecoration-addedResourceForeground, #81b88b); }
@@ -435,7 +459,12 @@ body.vscode-light .brand-star{fill:#ef5a36}body.vscode-light .brand-planet{fill:
 .change-actions button.icon:hover { background: var(--hover); }
 #keep-all { display: inline-flex; align-items: center; gap: 4px; min-height: 24px; padding: 0 8px; border-radius: 5px; font-size: 12px; }
 #keep-all svg { width: 14px; height: 14px; color: var(--vscode-testing-iconPassed, #73c991); }
-@container (max-width: 260px) { #keep-all span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } #keep-all { padding: 0 5px; } }
+#commit-turn { display: inline-flex; align-items: center; gap: 4px; min-height: 24px; padding: 0 8px; border-radius: 5px; font-size: 12px; }
+#commit-turn svg { width: 14px; height: 14px; }
+/* The head has the title, the eye, the undo, the commit and the keep: when it
+   does not fit, the words go first and the icons stay, with their aria-label. */
+@container (max-width: 300px) { #keep-all span, #commit-turn span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } #keep-all, #commit-turn { padding: 0 5px; } }
+@container (max-width: 260px) { #changes-toggle .diffbar { display: none; } }
 #change-files .badge { flex: none; display: inline-flex; align-self: center; }
 #change-files .badge .glyph { width: 13px; height: 13px; }
 #change-files .badge.modified { color: var(--vscode-gitDecoration-modifiedResourceForeground, #e2c08d); }

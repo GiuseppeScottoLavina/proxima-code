@@ -108,7 +108,7 @@ function activate(context) {
     async function historyAction(id) {
         await saveChat();
         if (!id) {
-            post({type:'historyList',items:historyItems()});
+            post({type:'historyList',items:history.map(({id,title,time,model})=>({id,title,time,model})),chatId});
             return;
         }
         const h=history.find(item=>item.id===id);
@@ -876,13 +876,17 @@ function activate(context) {
         append('system', t('Context compacted with a summary of ')+summary.split('\n').length+' '+t('lines. The model is ready.'));
         sync(true);
     }
-    async function renameChat(id) {
+    // Rename a chat. The panel edits the title in the row and passes it, so the
+    // prompt is only for the palette command and the native terminal.
+    async function renameChat(id, title) {
         const chat = history.find(item=>item.id===id) || (id===chatId ? {id:chatId,title:chatTitle()} : undefined);
         if (!chat) return;
-        const title = await vscode.window.showInputBox({
-            prompt: t('Chat title'), value: chat.title || '', placeHolder: t('A short name for this chat')
-        });
-        if (title === undefined) return;
+        if (title === undefined) {
+            title = await vscode.window.showInputBox({
+                prompt: t('Chat title'), value: chat.title || '', placeHolder: t('A short name for this chat')
+            });
+            if (title === undefined) return;
+        }
         const trimmed = title.trim().slice(0,90);
         if (!trimmed) throw Error(t('Enter a chat title.'));
         const target = history.find(item=>item.id===chat.id);
@@ -893,7 +897,7 @@ function activate(context) {
         if (chat.id === chatId) await saveChat();
         else renameCheckpoint(historyDir, chat.id, trimmed, true);
         await persistHistory();
-        post({type:'historyList',items:historyItems()});
+        post({type:'historyList',items:history.map(({id,title,time,model})=>({id,title,time,model})),chatId});
         if (chat.id === chatId) sync();
         showNotice(t('Chat renamed.'));
     }
@@ -927,7 +931,7 @@ function activate(context) {
         history.splice(at,1);
         if (historyDir) removeCheckpoint(historyDir,id);
         await persistHistory();
-        post({type:'historyList',items:historyItems()});
+        post({type:'historyList',items:history.map(({id,title,time,model})=>({id,title,time,model})),chatId});
         showNotice(t('Chat deleted: ')+chat.title);
     }
     // /clear: an empty chat in the same project. The question about the running
@@ -945,11 +949,6 @@ function activate(context) {
     }
     async function persistHistory() {
         await context.workspaceState.update('chatHistory',history.slice());
-    }
-    // The rows of the chat picker: a Claude Code session row carries more than
-    // a title, so the panel gets the message count of each chat as well.
-    function historyItems() {
-        return history.map(({id,title,time,model,messages})=>({id,title,time,model,messages:(messages||[]).length}));
     }
     /** The title the user chose for this chat, or undefined when it is still unnamed. */
     function chatNamed() {
@@ -1156,7 +1155,7 @@ function activate(context) {
         rewind:()=>queue(()=>rewindChat()),
         sessionMode:value=>queue(()=>chooseMode(value)),
         compact:()=>queue(()=>compactContext()),
-        renameChat:id=>queue(()=>renameChat(typeof id==='string' ? id : chatId)),
+        renameChat:(id,title)=>queue(()=>renameChat(typeof id==='string' ? id : chatId, typeof title==='string' ? title : undefined)),
         deleteChat:id=>queue(()=>deleteChat(typeof id==='string' ? id : chatId)),
         exportChat:()=>exportChat(),
         browseModel:()=>browseModel()
@@ -1248,7 +1247,7 @@ function activate(context) {
                 case 'commitTurn': await actions.commitTurn();break;
                 case 'rewind': await actions.rewind();break;
                 case 'compact': await actions.compact();break;
-                case 'renameChat': await actions.renameChat(m.id);break;
+                case 'renameChat': await actions.renameChat(m.id, m.title);break;
                 case 'deleteChat': await actions.deleteChat(m.id);break;
                 case 'exportChat': await actions.exportChat();break;
                 case 'copyMessage': if(Number.isSafeInteger(m.id)) await copyMessage(m.id);break;

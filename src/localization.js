@@ -340,6 +340,18 @@ const italian = {
     "A short name for this chat": "Un nome breve per questa chat",
     "Files deleted since the turn were left out.": "I file eliminati dopo il turno sono esclusi.",
     "Chat title": "Titolo della chat",
+    // The chat picker groups its commands and shows the age of a chat in the
+    // short form of a session list. The singular has its own key so Italian can
+    // say "1 mese" while the plural says "4 mesi".
+    "Context": "Contesto",
+    "Chat": "Chat",
+    "Clear search": "Cancella ricerca",
+    "now": "adesso",
+    "1m": "1 min", "{n}m": "{n} min",
+    "1h": "1 h", "{n}h": "{n} h",
+    "1d": "1 g", "{n}d": "{n} g",
+    "1mo": "1 mese", "{n}mo": "{n} mesi",
+    "1y": "1 anno", "{n}y": "{n} anni",
     "lines. The model is ready.": "righe. Il modello è pronto.",
     "Changes from the last turn": "Modifiche dell’ultimo turno",
     "Chat deleted: ": "Chat eliminata: ",
@@ -376,9 +388,6 @@ const italian = {
     "Compaction stopped: the model did not start again.": "Compattazione interrotta: il modello non si è riavviato.",
     "The model stops and starts again with an empty chat, and the answer of the running turn is lost.": "Il modello si ferma e riparte con una chat vuota; la risposta del turno in corso va persa.",
     "Delete chat": "Elimina chat",
-    "⏎ to open · esc to close": "⏎ per aprire · esc per chiudere",
-    "message": "messaggio",
-    "messages": "messaggi",
     "Enter a chat title.": "Inserisci un titolo per la chat.",
     "Enter a commit message.": "Inserisci un messaggio per il commit.",
     "Export chat": "Esporta chat",

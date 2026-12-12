@@ -349,47 +349,122 @@
         $('engine-dot').dataset.tip = dotText; $('engine-dot').setAttribute('aria-label', dotText);
         if (hovered && stats.contains(hovered)) showTip(hovered);
     }
-    let historyItems=[];
+    let historyItems=[], currentChatId, activeId, historyWanted;
+    // The list arrives for two reasons: the button asked for it, and then the
+    // popover opens, or a rename or a delete refreshed it while it was open.
+    // Only the first one may clear the search and take the focus.
     function closeHistory(focus=false) {
         $('history-pop').hidden=true; $('history').setAttribute('aria-expanded','false');
         if(focus) $('history').focus();
     }
-    // Time of the last message: "14:32" today, "yesterday 09:05", "12 Nov 18:40".
-    function historyTime(time) {
-        const when = new Date(time), today = new Date();
-        const day = d => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-        const clock = new Intl.DateTimeFormat(language, {hour:'2-digit', minute:'2-digit'}).format(when);
-        const days = Math.round((day(today) - day(when)) / 86400000);
-        if (days === 0) return clock;
-        if (days === 1) return t('yesterday') + ' ' + clock;
-        return new Intl.DateTimeFormat(language, {day:'numeric', month:'short', ...(when.getFullYear() !== today.getFullYear() ? {year:'numeric'} : {})}).format(when) + ' ' + clock;
+    // The age of the last message in the short form of a session list: now, 5m,
+    // 2h, 3d, 4mo, 1y. The full date stays in the tooltip, and the singular has
+    // its own key so Italian can say "1 mese" while the plural says "4 mesi".
+    function age(value, unit) {
+        return t(value===1 ? '1'+unit : '{n}'+unit).replace('{n}', value);
+    }
+    function chatAge(time) {
+        const seconds = Math.max(0, Math.round((Date.now()-time)/1000));
+        if (seconds < 60) return t('now');
+        const minutes = Math.round(seconds/60);
+        if (minutes < 60) return age(minutes,'m');
+        const hours = Math.round(minutes/60);
+        if (hours < 24) return age(hours,'h');
+        const days = Math.round(hours/24);
+        if (days < 30) return age(days,'d');
+        const months = Math.round(days/30.44);
+        if (months < 12) return age(months,'mo');
+        return age(Math.round(months/12),'y');
+    }
+    function visibleChats() {
+        const query=$('history-search').value.trim().toLocaleLowerCase();
+        return historyItems.filter(chat=>(chat.title||'').toLocaleLowerCase().includes(query));
+    }
+    function openChat(chat) { historyWanted=false; closeHistory(); post('history',{id:chat.id}); }
+    // Rename in the row itself: Enter confirms, Escape puts the old title back.
+    // The palette command still asks in its own input.
+    function startRename(row, chat) {
+        const open=row.querySelector('.history-open');
+        if (!open || row.dataset.editing) return;
+        row.dataset.editing='1';
+        const editor=el('input','history-edit'); editor.type='text'; editor.value=chat.title||'';
+        editor.setAttribute('aria-label', t('Chat title'));
+        open.replaceWith(editor);
+        editor.focus(); editor.select();
+        const finish = confirmed => {
+            delete row.dataset.editing;
+            const value=editor.value.trim();
+            if (confirmed && value && value!==chat.title) post('renameChat',{id:chat.id,title:value});
+            drawHistory();
+        };
+        editor.onkeydown = e => {
+            e.stopPropagation();
+            if (e.key==='Enter') finish(true);
+            else if (e.key==='Escape') finish(false);
+        };
+        editor.onblur = () => { if (row.dataset.editing) finish(false); };
     }
     function drawHistory() {
         const list=$('history-list'); list.replaceChildren();
-        const query=$('history-search').value.trim().toLocaleLowerCase();
-        for(const h of historyItems.filter(v=>v.title.toLocaleLowerCase().includes(query))) {
-            const row=el('div','history-row'), open=el('button','history-open'), title=el('span'), date=el('small');
-            open.type='button';
-            title.textContent=h.title;
-            // A session row carries more than a title, like the /resume picker.
-            const count = h.messages ? h.messages+' '+t(h.messages===1 ? 'message' : 'messages') : '';
-            date.textContent=historyTime(h.time)+(count ? ' · '+count : '');
-            date.title=new Intl.DateTimeFormat(language,{dateStyle:'full',timeStyle:'short'}).format(h.time);
-            open.append(title,date);open.onclick=()=>{closeHistory();post('history',{id:h.id});};
-            // Rename and delete act on this chat without opening it first.
-            for (const [icon, label, type] of [['edit',t('Rename chat'),'renameChat'],['trash',t('Delete chat'),'deleteChat']]) {
-                const action=el('button','icon');
-                action.type='button'; action.innerHTML=glyph(icon);
-                action.title=label; action.setAttribute('aria-label',label+' · '+h.title);
-                action.onclick=()=>{closeHistory();post(type,{id:h.id});};
-                row.append(action);
-            }
-            row.prepend(open); list.append(row);
+        const rows=visibleChats();
+        $('history-clear').hidden = !$('history-search').value;
+        if (!rows.length) {
+            activeId=undefined; list.removeAttribute('aria-activedescendant');
+            list.textContent=$('history-search').value.trim()?t('No matching chats'):t('No saved chats');
+            return;
         }
-        if(!list.children.length) list.textContent=query?t('No matching chats'):t('No saved chats');
+        if (!rows.some(chat=>chat.id===activeId)) activeId=rows[0].id;
+        for (const chat of rows) {
+            const row=el('div','history-row');
+            row.id='history-row-'+chat.id; row.setAttribute('role','option');
+            row.setAttribute('aria-selected', chat.id===activeId ? 'true' : 'false');
+            if (chat.id===currentChatId) { row.dataset.active='true'; row.setAttribute('aria-current','true'); }
+            if (chat.id===activeId) row.dataset.highlighted='true';
+            const open=el('button','history-open'); open.type='button';
+            const title=el('span','history-title'); title.textContent=chat.title; title.title=chat.title;
+            open.append(title);
+            const meta=el('div','history-meta');
+            const when=el('span','history-age'); when.textContent=chatAge(chat.time);
+            when.title=new Intl.DateTimeFormat(language,{dateStyle:'full',timeStyle:'short'}).format(chat.time);
+            meta.append(when);
+            const actions=el('div','history-actions');
+            for (const [name,label,action] of [['edit',t('Rename chat'),'rename'],['trash',t('Delete chat'),'delete']]) {
+                const action$=el('button','icon'); action$.type='button'; action$.innerHTML=glyph(name);
+                action$.title=label; action$.setAttribute('aria-label',label+' · '+chat.title);
+                action$.onclick=()=>{
+                    if (action==='rename') startRename(row,chat);
+                    else { historyWanted=false; closeHistory(); post('deleteChat',{id:chat.id}); }
+                };
+                actions.append(action$);
+            }
+            meta.append(actions);
+            row.append(open,meta);
+            row.onclick=e=>{ if (row.dataset.editing || e.target.closest('.history-actions')) return; openChat(chat); };
+            list.append(row);
+        }
+        $('history-search').setAttribute('aria-activedescendant','history-row-'+activeId);
     }
-    $('history-search').oninput=drawHistory;
-    $('history').onclick=()=>{ if(!$('history-pop').hidden) return closeHistory(true); post('history'); };
+    const historySearch=$('history-search');
+    historySearch.oninput=()=>{ activeId=undefined; drawHistory(); };
+    // The list is a listbox and the field keeps the focus: the arrows move the
+    // highlight with aria-activedescendant, Enter opens the highlighted row.
+    historySearch.onkeydown=e=>{
+        const rows=visibleChats();
+        if (!rows.length) return;
+        if (e.key==='ArrowDown'||e.key==='ArrowUp') {
+            e.preventDefault();
+            const at=rows.findIndex(chat=>chat.id===activeId);
+            const next=e.key==='ArrowDown' ? Math.min(rows.length-1,at+1) : Math.max(0,at-1);
+            activeId=rows[next].id; drawHistory();
+            const row=document.getElementById('history-row-'+activeId);
+            if (row) row.scrollIntoView({block:'nearest'});
+            return;
+        }
+        if (e.key==='Enter'&&activeId) { e.preventDefault(); openChat(rows.find(chat=>chat.id===activeId)); }
+    };
+    $('history-clear').onclick=()=>{ historySearch.value=''; activeId=undefined; drawHistory(); historySearch.focus(); };
+    historySearch.onfocus=()=>{ if (!$('history-pop').hidden) drawHistory(); };
+    $('history').onclick=()=>{ if(!$('history-pop').hidden) return closeHistory(true); historyWanted=true; post('history'); };
     document.addEventListener('pointerdown',e=>{
         if(!e.target.closest('#history-pop,#history')) closeHistory();
         if(!e.target.closest('#tools')) $('tools').open=false;
@@ -1522,7 +1597,11 @@
         switch (data.type) {
             case 'historyList':
                 if ($('history').hidden) break;
-                historyItems=data.items; $('history-search').value='';drawHistory();$('tools').open=false;$('history-pop').hidden=false;$('history').setAttribute('aria-expanded','true');$('history-search').focus();break;
+                historyItems=data.items; currentChatId=data.chatId;
+                if (historyWanted) { historyWanted=false; $('history-search').value=''; activeId=undefined; }
+                drawHistory();
+                if (!$('history-pop').hidden) break;
+                $('tools').open=false;$('history-pop').hidden=false;$('history').setAttribute('aria-expanded','true');$('history-search').focus();break;
             case 'referenceSuggestions': showReferences(data);break;
             case 'revealMatch': revealMatch(data.id,data.offset);break;
             case 'renderCacheResult': receiveCachedBlock(data);break;

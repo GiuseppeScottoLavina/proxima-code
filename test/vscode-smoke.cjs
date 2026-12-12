@@ -495,6 +495,14 @@ async function run() {
       const answerInput = stub(vscode.window, 'showInputBox', async () => 'Renamed by smoke');
       try { await call('renameChat'); } finally { answerInput(); }
       assert.equal((await call('status', false)).title, 'Renamed by smoke');
+      // The panel edits the title in the row and hands it over: same file, same
+      // notice, but the prompt has to stay closed.
+      const inlineChatId = (await call('status', false)).chatId;
+      let askedForTitle = false;
+      const watchInput = stub(vscode.window, 'showInputBox', async () => { askedForTitle = true; return 'never used'; });
+      try { await call('renameChat', inlineChatId, 'Renamed in the row'); } finally { watchInput(); }
+      assert.equal(askedForTitle, false, 'a title from the row asked again');
+      assert.equal((await call('status', false)).title, 'Renamed in the row');
       const exported = path.join(cwd, 'smoke-export-' + randomBytes(6).toString('hex') + '.md');
       const answerSave = stub(vscode.window, 'showSaveDialog', async () => vscode.Uri.file(exported));
       try { await call('exportChat'); } finally { answerSave(); }
