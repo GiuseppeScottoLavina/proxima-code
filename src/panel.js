@@ -48,7 +48,7 @@ function panelHtml(vscode, webview, mediaUri, language = 'en', preference = 'aut
             <button id="browse-model" type="button" title="${attribute(t("Choose a GGUF file for the selected profile"))}">${attribute(t("Choose model file"))}</button>
             <button id="logs" type="button">${attribute(t("Diagnostics"))}</button>
             <button id="check-setup" type="button">${attribute(t("Check setup"))}</button>
-            <button id="clear" type="button" title="${attribute(t("Clear the messages in this view"))}">${attribute(t("Clear chat"))}</button>
+            <button id="clear" type="button" title="${attribute(t("Empty this chat and start the model again"))}">${attribute(t("Clear chat"))}</button>
             <button id="attach" title="${attribute(t("Insert the active file or selection"))}">${attribute(t("Attach from editor"))}</button>
             <button type="button" id="status">${attribute(t("Status and diagnostics"))}</button>
             <label for="session-mode">${attribute(t('Session mode'))}</label>

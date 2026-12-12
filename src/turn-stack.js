@@ -109,4 +109,23 @@ function forgetFile(stack, relativePath) {
     return stack;
 }
 
-module.exports = { push, mergeChanges, totals, dropNewest, forgetFile, emptyStack, changeBytes, MAX_TURNS, MAX_BYTES };
+/**
+ * Remove one file from every entry of the rewind window, so a file the user
+ * restored by hand leaves the window that is being rewound instead of coming
+ * back on the next attempt with an `after` that no longer matches the disk.
+ * Entries older than the window keep the file: they describe a point where it
+ * still was, and a rewind to them has to restore it again.
+ * @param {Stack} stack @param {string} relativePath @param {number} count entries in the window
+ * @returns {Stack}
+ */
+function forgetWindowFile(stack, relativePath, count) {
+    const from = Math.max(0, stack.entries.length - count);
+    const entries = stack.entries.map((entry, at) => {
+        if (at < from) return entry;
+        const changes = entry.changes.filter(change => change.relativePath !== relativePath);
+        return changes.length === entry.changes.length ? entry : { ...entry, changes, bytes: changeBytes(changes) };
+    });
+    return { entries, bytes: entries.reduce((total, entry) => total + entry.bytes, 0) };
+}
+
+module.exports = { push, mergeChanges, totals, dropNewest, forgetFile, forgetWindowFile, emptyStack, changeBytes, MAX_TURNS, MAX_BYTES };

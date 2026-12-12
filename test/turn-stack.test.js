@@ -2,7 +2,7 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { push, mergeChanges, totals, dropNewest, forgetFile, emptyStack, changeBytes, MAX_TURNS } = require('../src/turn-stack');
+const { push, mergeChanges, totals, dropNewest, forgetFile, forgetWindowFile, emptyStack, changeBytes, MAX_TURNS } = require('../src/turn-stack');
 
 const change = (relativePath, kind, before, after, added = 0, removed = 0) =>
     ({ relativePath, kind, before, after, added, removed });
@@ -94,4 +94,30 @@ test('rewound turns and restored files leave the stack', () => {
     assert.equal(forgotten.bytes, 4, 'the forgotten file stops counting against the budget');
     assert.equal(stack.entries.at(-2).changes.length, 1, 'the original stack is not changed');
     assert.equal(forgetFile(stack, 'zzz.txt'), stack);
+});
+
+test('a file restored by hand leaves the whole rewind window, not only its newest turn', () => {
+    let stack = emptyStack();
+    const both = (a, b) => [change('a.txt', 'modified', a, a + ' x'), change('b.txt', 'modified', b, b + ' x')];
+    stack = push(stack, turn('first', both('a1', 'b1')));
+    stack = push(stack, turn('second', both('a2', 'b2')));
+    stack = push(stack, turn('third', both('a3', 'b3')));
+
+    // The window is the two newest turns: a.txt went back to its text, b.txt
+    // did not. a.txt has to leave both turns of the window, or the next attempt
+    // offers it again with an `after` that no longer matches the disk.
+    const window = 2;
+    const after = forgetWindowFile(stack, 'a.txt', window);
+    assert.deepEqual(after.entries.map(entry => entry.changes.map(change => change.relativePath)),
+        [['a.txt', 'b.txt'], ['b.txt'], ['b.txt']], 'the turn before the window keeps its own record');
+    assert.deepEqual(mergeChanges(after.entries.slice(-window)).map(change => change.relativePath), ['b.txt'],
+        'the window now holds only the file that is still to restore');
+    assert.equal(after.bytes, 24, 'the restored file stops counting against the budget');
+    assert.deepEqual(stack.entries.at(-1).changes.map(change => change.relativePath), ['a.txt', 'b.txt'],
+        'the original stack is not changed');
+
+    // forgetFile keeps meaning what revertChange and revertAll need: the newest
+    // turn that holds the file, nothing else.
+    assert.deepEqual(forgetFile(stack, 'a.txt').entries.map(entry => entry.changes.map(change => change.relativePath)),
+        [['a.txt', 'b.txt'], ['a.txt', 'b.txt'], ['b.txt']]);
 });

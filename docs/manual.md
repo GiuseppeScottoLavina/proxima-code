@@ -51,6 +51,8 @@ Read and Plan require the panel-enabled binary. In Edit, commands that need the 
 
 By default the agent may read any file your account can open. **proxima.hideHomeFromAgent** narrows that: file reads are then limited to the project, the runtime and model folders, temporary folders, `~/.ds4` and the git files `~/.gitconfig` and `~/.gitignore_global`, while the rest of your home folder stays invisible to the agent. Names and metadata still work and the home folder itself can still be listed, so the agent sees a missing file rather than a permission error; a folder deeper in the home answers “Operation not permitted” when listed. In Full access the network and the other freedoms are unchanged; only file contents are hidden.
 
+Tools you installed inside your home folder are hidden with the rest of it: a Node from `~/.nvm`, a Python from `~/.pyenv` or an npm global under `~/.npm-global` will not be found, and the command fails as if the tool were not installed. Keep the setting off, or put those folders somewhere else, when the project's toolchain lives in your home folder.
+
 ### Permission requests
 
 In Full access, the panel shows native permission requests from the panel-enabled agent. Today the agent asks before it starts its Chrome research browser: choose **Allow Chrome** or **Deny**. Other request types show the native question with **Allow** or **Deny**. Choose the **… for this session** option and the same kind of request is answered for you until the model stops — the log shows what was allowed automatically, and a new model run asks again. Dismissing the request, waiting 30 seconds or stopping the turn denies it. The agent keeps Chrome open after the session ends; close its window when you are done. With a stock agent, use **New native terminal** for interactive approval.
@@ -72,7 +74,7 @@ Proxima reads a short instruction file from the project root and sends it with e
 | `@` followed by part of a path | Suggest project files and folders. ↑/↓ choose, Enter or Tab insert |
 | **+** | Attach local file references |
 | **Interrupt and send** | Interrupt the current turn, then submit the draft when the agent is ready |
-| Stop (■, while a turn runs) | Cancel the turn at the next native polling point, keeping the model loaded |
+| Stop (■, while a turn runs) | Cancel the turn at the next native polling point, keeping the model loaded. **Proxima: Interrupt Turn** in the palette runs the same action |
 | **… → Stop model** | End the session and release memory |
 | **… → Compact context** | Restart the model with a summary of this chat, freeing context |
 | **… → Rewind** | Take the files back to the start of any turn in this chat |
@@ -92,11 +94,13 @@ The editor command **Attach Selection to Chat** inserts the active selection. A 
 | `/compact` | Restart the model with a summary of this chat, freeing context |
 | `/commit` | Commit the files from the last turn, using the prompt as the message |
 | `/rewind` | Take the files back to the start of any turn in this chat |
-| `/clear` | Clear the messages in this view |
+| `/clear` | Empty this chat and start the model again, so it forgets what was cleared |
 | `/reset` | Restart the model with a fresh chat |
 | `/help` | List these commands |
 
 `/save`, `/switch` and the other native commands need the terminal interface. Choose **New native terminal**.
+
+**/clear** and **/reset** both end with an empty chat and a model that starts again: the model keeps its own memory of the conversation, so a chat that is only cleared in the view would still be answered as if those turns had happened. **/clear** asks before it stops a turn that is still running, and changes nothing when you refuse.
 
 ### Live status
 

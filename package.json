@@ -92,6 +92,11 @@
         "category": "%category%"
       },
       {
+        "command": "proxima.interrupt",
+        "title": "%interrupt.title%",
+        "category": "%category%"
+      },
+      {
         "command": "proxima.native",
         "title": "%native.title%",
         "category": "%category%"

@@ -90,6 +90,51 @@ test('a turn commit that fails leaves nothing of the turn staged', async t => {
     assert.ok((await git(root, 'status', '--porcelain')).includes('?? b.txt'));
 });
 
+test('a failed turn commit leaves the index exactly as the user left it', async t => {
+    const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'proxima-commit-index-')));
+    t.after(() => fs.rm(root, { recursive: true, force: true }));
+    await git(root, 'init', '-q');
+    await git(root, 'config', 'user.email', 'proxima@example.invalid');
+    await git(root, 'config', 'user.name', 'Proxima test');
+    await fs.writeFile(path.join(root, 'a.txt'), 'one\n');
+    await fs.writeFile(path.join(root, 'k.txt'), 'keep\n');
+    await git(root, 'add', '-A');
+    await git(root, 'commit', '-q', '-m', 'initial');
+    await fs.mkdir(path.join(root, '.git', 'hooks'), { recursive: true });
+    const hook = path.join(root, '.git', 'hooks', 'pre-commit');
+    await fs.writeFile(hook, '#!/bin/sh\necho refusing >&2\nexit 1\n', { mode: 0o755 });
+
+    // The user stages a version of their own, then the turn edits the same file
+    // and adds a new one. The turn commit is refused: none of that may move.
+    await fs.writeFile(path.join(root, 'a.txt'), 'user staged\n');
+    await git(root, 'add', 'a.txt');
+    await fs.writeFile(path.join(root, 'a.txt'), 'turn version\n');
+    await fs.writeFile(path.join(root, 'b.txt'), 'new file\n');
+    await fs.rm(path.join(root, 'k.txt'));
+    const before = await git(root, 'diff', '--cached');
+    await assert.rejects(commitFiles(root, ['a.txt', 'b.txt', 'k.txt'], 'Refused'), /refusing|hook|denied/i);
+    assert.equal(await git(root, 'diff', '--cached'), before, 'the staged version of the turn file survives');
+    assert.equal((await git(root, 'show', ':a.txt')).trim(), 'user staged', 'the index keeps the user version');
+    const status = await git(root, 'status', '--porcelain');
+    assert.ok(status.includes('?? b.txt'), 'the new file is untracked again');
+    assert.ok(status.includes(' D k.txt'), 'the deletion is back to unstaged');
+
+    // A hook that runs past the timeout is the same story: the commit did not
+    // happen, so the index is what it was.
+    await fs.writeFile(hook, '#!/bin/sh\nsleep 5\nexit 1\n', { mode: 0o755 });
+    await assert.rejects(commitFiles(root, ['a.txt', 'b.txt'], 'Slow hook', { timeout: 400 }), /did not answer in time/);
+    assert.equal(await git(root, 'diff', '--cached'), before, 'a timed-out commit leaves the index alone');
+
+    // The same turn commits once the hook stops refusing: the file the turn
+    // wrote goes in as written, and the new file goes with it.
+    await fs.writeFile(hook, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+    const result = await commitFiles(root, ['a.txt', 'b.txt'], 'Accepted');
+    assert.equal(result.paths, 2);
+    assert.equal((await git(root, 'show', 'HEAD:a.txt')).trim(), 'turn version');
+    assert.deepEqual((await git(root, 'show', '--name-only', '--format=', 'HEAD')).trim().split('\n').sort(),
+        ['a.txt', 'b.txt']);
+});
+
 test('a turn commit works from a subfolder, stages deletions and skips gone files', async t => {
     const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'proxima-commit-sub-')));
     t.after(() => fs.rm(root, { recursive: true, force: true }));

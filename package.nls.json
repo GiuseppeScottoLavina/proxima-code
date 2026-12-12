@@ -7,6 +7,7 @@
   "prompt.title": "Send Prompt",
   "restart.title": "Restart Session",
   "stop.title": "End Session",
+  "interrupt.title": "Interrupt Turn",
   "native.title": "Open Native Terminal",
   "sendSelection.title": "Attach Selection to Chat",
   "attachFile.title": "Attach Active File Reference",
