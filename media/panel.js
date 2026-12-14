@@ -381,68 +381,97 @@
         return historyItems.filter(chat=>(chat.title||'').toLocaleLowerCase().includes(query));
     }
     function openChat(chat) { historyWanted=false; closeHistory(); post('history',{id:chat.id}); }
-    // Rename in the row itself: Enter confirms, Escape puts the old title back.
-    // The palette command still asks in its own input.
+    // Rename in the row itself: Enter confirms, Escape puts the old title back,
+    // and the search field takes the focus again with the row still highlighted.
+    // The palette command still asks in its own input. What is being typed lives
+    // outside the row, because a refresh of the list rebuilds every row while
+    // the title is half written.
+    let editing, rebuilding;
     function startRename(row, chat) {
-        const open=row.querySelector('.history-open');
-        if (!open || row.dataset.editing) return;
-        row.dataset.editing='1';
-        const editor=el('input','history-edit'); editor.type='text'; editor.value=chat.title||'';
+        if (editing || row.querySelector('.history-edit')) return;
+        editing = { id: chat.id, value: chat.title || '' };
+        mountEditor(row, chat);
+    }
+    function mountEditor(row, chat) {
+        const open = row.querySelector('.history-open');
+        if (!open) return;
+        row.dataset.editing = '1';
+        const editor = el('input', 'history-edit');
+        editor.type = 'text'; editor.value = editing.value; editor.maxLength = 90;
         editor.setAttribute('aria-label', t('Chat title'));
         open.replaceWith(editor);
         editor.focus(); editor.select();
         const finish = confirmed => {
-            delete row.dataset.editing;
-            const value=editor.value.trim();
-            if (confirmed && value && value!==chat.title) post('renameChat',{id:chat.id,title:value});
+            const value = editor.value.trim(), id = chat.id;
+            editing = undefined;
+            if (confirmed && value && value !== chat.title) {
+                // The row carries the new title at once; a list that comes back
+                // with the old one, after a save that failed, takes it back.
+                const saved = historyItems.find(item => item.id === id);
+                if (saved) saved.title = value;
+                activeId = id;
+                post('renameChat', { id, title: value });
+            }
             drawHistory();
+            historySearch.focus();
+        };
+        editor.oninput = () => { if (editing) editing.value = editor.value; };
+        editor.onblur = () => {
+            if (!rebuilding && editing && editing.id === chat.id) { editing = undefined; finish(false); }
         };
         editor.onkeydown = e => {
             e.stopPropagation();
-            if (e.key==='Enter') finish(true);
-            else if (e.key==='Escape') finish(false);
+            if (e.key === 'Enter') finish(true);
+            else if (e.key === 'Escape') finish(false);
         };
-        editor.onblur = () => { if (row.dataset.editing) finish(false); };
     }
     function drawHistory() {
-        const list=$('history-list'); list.replaceChildren();
-        const rows=visibleChats();
+        const list = $('history-list');
+        rebuilding = true;
+        list.replaceChildren();
+        const rows = visibleChats();
         $('history-clear').hidden = !$('history-search').value;
+        if (editing && !rows.some(chat => chat.id === editing.id)) editing = undefined;
         if (!rows.length) {
-            activeId=undefined; list.removeAttribute('aria-activedescendant');
-            list.textContent=$('history-search').value.trim()?t('No matching chats'):t('No saved chats');
+            activeId = undefined; $('history-search').removeAttribute('aria-activedescendant');
+            list.textContent = $('history-search').value.trim() ? t('No matching chats') : t('No saved chats');
+            rebuilding = false;
             return;
         }
-        if (!rows.some(chat=>chat.id===activeId)) activeId=rows[0].id;
+        if (!rows.some(chat => chat.id === activeId)) activeId = rows[0].id;
         for (const chat of rows) {
-            const row=el('div','history-row');
-            row.id='history-row-'+chat.id; row.setAttribute('role','option');
-            row.setAttribute('aria-selected', chat.id===activeId ? 'true' : 'false');
-            if (chat.id===currentChatId) { row.dataset.active='true'; row.setAttribute('aria-current','true'); }
-            if (chat.id===activeId) row.dataset.highlighted='true';
-            const open=el('button','history-open'); open.type='button';
-            const title=el('span','history-title'); title.textContent=chat.title; title.title=chat.title;
+            const row = el('div', 'history-row');
+            row.id = 'history-row-' + chat.id; row.setAttribute('role', 'option');
+            row.setAttribute('aria-selected', chat.id === activeId ? 'true' : 'false');
+            if (chat.id === currentChatId) { row.dataset.active = 'true'; row.setAttribute('aria-current', 'true'); }
+            if (chat.id === activeId) row.dataset.highlighted = 'true';
+            const open = el('button', 'history-open'); open.type = 'button';
+            const title = el('span', 'history-title'); title.textContent = chat.title; title.title = chat.title;
             open.append(title);
-            const meta=el('div','history-meta');
-            const when=el('span','history-age'); when.textContent=chatAge(chat.time);
-            when.title=new Intl.DateTimeFormat(language,{dateStyle:'full',timeStyle:'short'}).format(chat.time);
+            const meta = el('div', 'history-meta');
+            const when = el('span', 'history-age'); when.textContent = chatAge(chat.time);
+            when.title = new Intl.DateTimeFormat(language, { dateStyle: 'full', timeStyle: 'short' }).format(chat.time);
             meta.append(when);
-            const actions=el('div','history-actions');
-            for (const [name,label,action] of [['edit',t('Rename chat'),'rename'],['trash',t('Delete chat'),'delete']]) {
-                const action$=el('button','icon'); action$.type='button'; action$.innerHTML=glyph(name);
-                action$.title=label; action$.setAttribute('aria-label',label+' · '+chat.title);
-                action$.onclick=()=>{
-                    if (action==='rename') startRename(row,chat);
-                    else { historyWanted=false; closeHistory(); post('deleteChat',{id:chat.id}); }
+            const actions = el('div', 'history-actions');
+            for (const [name, label, action] of [['edit', t('Rename chat'), 'rename'], ['trash', t('Delete chat'), 'delete']]) {
+                const action$ = el('button', 'icon'); action$.type = 'button'; action$.innerHTML = glyph(name);
+                action$.title = label; action$.setAttribute('aria-label', label + ' · ' + chat.title);
+                action$.onclick = () => {
+                    if (action === 'rename') startRename(row, chat);
+                    // A delete keeps the list open: the answer comes back as a
+                    // refreshed list, and the row that is gone is the only news.
+                    else post('deleteChat', { id: chat.id });
                 };
                 actions.append(action$);
             }
             meta.append(actions);
-            row.append(open,meta);
-            row.onclick=e=>{ if (row.dataset.editing || e.target.closest('.history-actions')) return; openChat(chat); };
+            row.append(open, meta);
+            row.onclick = e => { if (row.dataset.editing || e.target.closest('.history-actions')) return; openChat(chat); };
             list.append(row);
+            if (editing && chat.id === editing.id) mountEditor(row, chat);
         }
-        $('history-search').setAttribute('aria-activedescendant','history-row-'+activeId);
+        rebuilding = false;
+        $('history-search').setAttribute('aria-activedescendant', 'history-row-' + activeId);
     }
     const historySearch=$('history-search');
     historySearch.oninput=()=>{ activeId=undefined; drawHistory(); };
@@ -1598,9 +1627,9 @@
             case 'historyList':
                 if ($('history').hidden) break;
                 historyItems=data.items; currentChatId=data.chatId;
-                if (historyWanted) { historyWanted=false; $('history-search').value=''; activeId=undefined; }
+                if (!historyWanted) { if (!$('history-pop').hidden) drawHistory(); break; }
+                historyWanted=false; $('history-search').value=''; activeId=undefined;
                 drawHistory();
-                if (!$('history-pop').hidden) break;
                 $('tools').open=false;$('history-pop').hidden=false;$('history').setAttribute('aria-expanded','true');$('history-search').focus();break;
             case 'referenceSuggestions': showReferences(data);break;
             case 'revealMatch': revealMatch(data.id,data.offset);break;

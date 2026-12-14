@@ -72,7 +72,7 @@ const chats = () => [
 ];
 
 const now = Date.now();
-const sync = {
+const syncFor = count => ({
     type: 'sync', scrollToEnd: true, dynamicRendering: false, maxResponseCharacters: 0,
     configured: true, model: 'deepseek', partial: false,
     state: {
@@ -86,12 +86,11 @@ const sync = {
         { id: 1, role: 'user', text: 'Add a --json flag to the export command and document it.' },
         { id: 2, role: 'assistant', text: 'I added a `--json` flag to the export command.\n\n- `src/commands/export.js:18` parses the flag\n- `src/format/json.js` is a new formatter\n\nAll **42 tests** pass.' }
     ],
-    changes: [
-        { relativePath: 'docs/cli.md', kind: 'modified', added: 9, removed: 1 },
-        { relativePath: 'src/commands/export.js', kind: 'modified', added: 4, removed: 1 },
-        { relativePath: 'src/format/json.js', kind: 'created', added: 7, removed: 0 }
-    ]
-};
+    changes: Array.from({ length: count }, (_, i) => i % 3 === 0
+        ? { relativePath: 'docs/cli.md', kind: 'modified', added: 9, removed: 1 }
+        : i % 3 === 1 ? { relativePath: 'src/commands/export.js', kind: 'modified', added: 4, removed: 1 }
+            : { relativePath: 'src/format/json.js', kind: 'created', added: 7, removed: 0 })
+});
 
 // Headless Chrome will not open a window narrower than 500 px, so a narrow
 // sidebar is simulated by constraining the document. The two popovers measure
@@ -101,7 +100,8 @@ function narrow(width) {
         '#history-pop{width:min(330px,calc(100% - 16px))}#tuning-dialog{width:min(340px,calc(100% - 16px))}</style>';
 }
 
-function page({ language, theme, width = 0 }) {
+function page({ language, theme, width = 0, changes = 3 }) {
+    const sync = syncFor(changes);
     const vscode = { Uri: { joinPath: (base, name) => base + '/' + name } };
     const webview = { cspSource: 'file:', asWebviewUri: uri => ({ toString: () => String(uri) }) };
     const media = pathToFileURL(path.join(root, 'media')).href;
@@ -112,16 +112,22 @@ window.__posted = [];
 window.acquireVsCodeApi = () => {
     let first = true;
     const send = data => window.dispatchEvent(new MessageEvent('message', { data }));
+    const listMessage = () => ({ type: 'historyList', items: chats.map(({ id, title, time, model }) => ({ id, title, time, model })), chatId: 'chat-current' });
+    window.__chats = chats;
+    window.__send = () => send(listMessage());
     return { getState: () => ({}), setState() {}, postMessage(m) {
         window.__posted.push(m);
         if (m.type === 'ready' && first) { first = false; setTimeout(() => send(${JSON.stringify(sync)}), 0); }
-        if (m.type === 'history' && !m.id) setTimeout(() => send({ type: 'historyList', items: chats.map(({ id, title, time, model }) => ({ id, title, time, model })), chatId: 'chat-current' }), 0);
+        // The extension answers the same way for the list, a rename and a delete.
+        if (m.type === 'history' && !m.id) setTimeout(() => send(listMessage()), 0);
+        if (m.type === 'renameChat') { const chat = chats.find(item => item.id === m.id); if (chat) { chat.title = m.title; chat.named = true; } setTimeout(() => send(listMessage()), 0); }
+        if (m.type === 'deleteChat') { const at = chats.findIndex(item => item.id === m.id); if (at >= 0) chats.splice(at, 1); setTimeout(() => send(listMessage()), 0); }
     } };
 };</script>`;
     const driver = `<script>(function () {
 const $ = id => document.getElementById(id);
 const wait = ms => new Promise(done => setTimeout(done, ms));
-const box = el => { const r = el.getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height), right: Math.round(r.right) }; };
+const box = el => { const r = el.getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height), left: Math.round(r.x), right: Math.round(r.right), bottom: Math.round(r.bottom) }; };
 const style = (el, prop) => getComputedStyle(el)[prop];
 const posted = type => window.__posted.filter(m => m.type === type);
 const key = (el, k) => el.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
@@ -154,10 +160,21 @@ async function main() {
     if (stopAt === 'changes') return finish();
     $('tools').open = true; await wait(30);
     const actions = document.querySelector('#tools .actions'), item = $('compact'), header = document.querySelector('.menu-header');
+    const controls = [...actions.querySelectorAll('button,select,label')];
+    const fits = el => { const r = box(el); return r.right <= box(actions).right + 0.5 && r.left >= box(actions).left - 0.5; };
     report.menu = {
         popupH: box(actions).h, maxHeight: style(actions, 'maxHeight'), scrollable: actions.scrollHeight > actions.clientHeight,
+        scrollW: actions.scrollWidth, clientW: actions.clientWidth, scrollH: actions.scrollHeight, clientH: actions.clientHeight,
         itemH: box(item).h, itemBg: style(item, 'backgroundColor'), headerOpacity: style(header, 'opacity'),
-        groups: document.querySelectorAll('#tools .actions .menu-group').length, headers: [...document.querySelectorAll('.menu-header')].map(el => el.textContent)
+        groups: document.querySelectorAll('#tools .actions .menu-group').length, headers: [...document.querySelectorAll('.menu-header')].map(el => el.textContent),
+        // One column means every group starts at the same x; nothing may stick
+        // out sideways, and the last control has to answer to a vertical scroll.
+        columns: new Set([...document.querySelectorAll('.menu-group')].map(el => box(el).x)).size,
+        cutSideways: controls.filter(el => !fits(el)).length,
+        probe: { count: controls.length, popup: box(actions), bad: controls.filter(el => !fits(el)).map(el => el.tagName + ':' + box(el).x + '-' + box(el).right).slice(0, 6) },
+        lastVisible: (() => { const last = controls[controls.length - 1]; return box(last).bottom <= box(actions).bottom + 0.5; })(),
+        lastAfterScroll: (() => { const last = controls[controls.length - 1]; actions.scrollTop = actions.scrollHeight;
+            const seen = box(last).bottom <= box(actions).bottom + 0.5; actions.scrollTop = 0; return seen; })()
     };
     $('tools').open = false; await wait(10);
     if (stopAt === 'menu') { $('tools').open = true; await wait(20); return finish(); }
@@ -194,24 +211,70 @@ async function main() {
     report.closedAfterEnter = $('history-pop').hidden;
     $('history').click(); await wait(40);
     if (stopAt === 'history') return finish();
-    const row = $(report.beforeEnter);
-    row.querySelector('.history-actions button').click(); await wait(20);
-    const editor = row.querySelector('.history-edit');
+    // The editor has to look like the row it replaces, not like a browser input.
+    const editRow = $('history-row-chat-three');
+    const titleRoom = box(editRow.querySelector('.history-open')).w;
+    editRow.querySelector('.history-actions button').click(); await wait(20);
+    const editor = document.querySelector('.history-edit');
     report.editing = !!editor;
-    report.editorOutline = editor ? style(editor, 'outlineWidth') : 'none';
-    if (editor) { editor.value = 'Renamed chat'; key(editor, 'Enter'); await wait(30); }
+    if (editor) {
+        report.editor = {
+            font: style(editor, 'fontFamily'), size: style(editor, 'fontSize'),
+            background: style(editor, 'backgroundColor'), color: style(editor, 'color'),
+            border: style(editor, 'borderStyle') + ' ' + style(editor, 'borderWidth'),
+            outline: style(editor, 'outlineWidth'), width: box(editor).w, titleRoom,
+            rowH: box(editor.closest('.history-row')).h
+        };
+        editor.value = 'Renamed chat'; editor.dispatchEvent(new Event('input')); await wait(10);
+        if (stopAt === 'editing') return finish();
+        // A list that arrives while the title is half written keeps the field.
+        window.__send(); await wait(30);
+        const kept = document.querySelector('.history-edit');
+        report.throughRefresh = { kept: !!kept, value: kept ? kept.value : null, focused: document.activeElement === kept };
+        if (kept) { key(kept, 'Enter'); await wait(40); }
+    }
     report.renamed = posted('renameChat').slice(-1)[0] || null;
+    report.titleAfterEnter = (document.querySelector('#history-row-chat-three .history-title') || {}).textContent;
+    report.focusAfterEnter = document.activeElement.id;
+    report.highlightAfterEnter = search.getAttribute('aria-activedescendant');
+    // A save that failed answers with the old title, and the row takes it back.
+    window.__chats.find(chat => chat.id === 'chat-three').title = 'Rewind';
+    window.__send(); await wait(30);
+    report.titleAfterRefresh = (document.querySelector('#history-row-chat-three .history-title') || {}).textContent;
+    // Escape cancels: nothing is posted and the list stays open.
     const before = posted('renameChat').length;
-    const row2 = document.querySelector('.history-row');
+    const row2 = $('history-row-chat-four');
     row2.querySelector('.history-actions button').click(); await wait(20);
-    const editor2 = row2.querySelector('.history-edit');
+    const editor2 = document.querySelector('.history-edit');
     if (editor2) { editor2.value = 'Not this one'; key(editor2, 'Escape'); await wait(30); }
     report.cancelled = posted('renameChat').length === before;
     report.popoverStillOpen = !$('history-pop').hidden;
     report.editGone = !document.querySelector('.history-edit');
+    report.focusAfterEscape = document.activeElement.id;
+    // A delete keeps the list open and only drops the row.
+    const rowsBefore = document.querySelectorAll('.history-row').length;
+    $('history-row-chat-five').querySelectorAll('.history-actions button')[1].click(); await wait(40);
+    report.delete = {
+        posted: posted('deleteChat').slice(-1)[0] || null, open: !$('history-pop').hidden,
+        rowsBefore, rowsAfter: document.querySelectorAll('.history-row').length,
+        gone: !document.getElementById('history-row-chat-five')
+    };
+    // A list nobody asked for stays closed, and keeps the focus where it was.
+    key(search, 'Escape'); await wait(20);
+    const focusBefore = document.activeElement.id;
+    window.__send(); await wait(30);
+    report.refreshClosed = { open: !$('history-pop').hidden, focus: document.activeElement.id, focusBefore };
+    $('history').click(); await wait(40);
+    // The clear button appears with a query and gives the full list back.
     $('history-search').value = 'export'; $('history-search').dispatchEvent(new Event('input')); await wait(20);
     report.filtered = document.querySelectorAll('.history-row').length;
     report.clearVisible = !$('history-clear').hidden;
+    // Nothing matches: the field stops pointing at a row that is not there.
+    $('history-search').value = 'zzz'; $('history-search').dispatchEvent(new Event('input')); await wait(20);
+    report.noMatch = {
+        text: $('history-list').textContent, onSearch: $('history-search').getAttribute('aria-activedescendant'),
+        onList: $('history-list').getAttribute('aria-activedescendant')
+    };
     $('history-clear').click(); await wait(20);
     report.afterClear = document.querySelectorAll('.history-row').length;
     finish();
@@ -247,14 +310,16 @@ if (require.main === module) {
     const languages = process.env.LANGUAGE ? process.env.LANGUAGE.split(',') : ['en', 'it'];
     const theme = process.env.THEME || 'dark';
     const widths = (process.env.WIDTH || '460').split(',').map(Number);
+    const height = Number(process.env.HEIGHT || 860);
+    const changes = Number(process.env.CHANGES || 3);
     const shots = process.argv.includes('--shots');
     const out = path.resolve(process.env.SHOTS || path.join(root, 'dist', 'panel-ui'));
     fs.mkdirSync(out, { recursive: true });
-    const stops = process.env.STOP_AT ? [process.env.STOP_AT] : shots ? ['changes', 'menu', 'end'] : ['end'];
+    const stops = process.env.STOP_AT ? process.env.STOP_AT.split(',') : shots ? ['changes', 'menu', 'editing', 'end'] : ['end'];
     for (const language of languages) for (const width of widths) for (const stop of stops) {
         process.env.STOP_AT = stop;
-        const report = run({ language, theme, width, shot: shots ? path.join(out, language + '-' + theme + '-' + width + (stop === 'end' ? '' : '-' + stop) + '.png') : '' });
-        console.log('== ' + language + ' ' + theme + ' ' + width + 'px ' + stop);
+        const report = run({ language, theme, width, height, changes, shot: shots ? path.join(out, language + '-' + theme + '-' + width + (stop === 'end' ? '' : '-' + stop) + '.png') : '' });
+        console.log('== ' + language + ' ' + theme + ' ' + width + 'x' + height + ' ' + stop);
         console.log(JSON.stringify(report, null, 1));
     }
 }

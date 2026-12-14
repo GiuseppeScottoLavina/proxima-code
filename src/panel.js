@@ -102,7 +102,7 @@ function panelHtml(vscode, webview, mediaUri, language = 'en', preference = 'aut
         <div class="change-actions">
             <button id="review-all" type="button" class="icon" title="${attribute(t('Review every change in one multi-diff editor'))}" aria-label="${attribute(t('Review changes'))}">${icon('M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12z M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z')}</button>
             <button id="undo-all" type="button" class="icon" title="${attribute(t('Undo the turn: restore every file to its state before it'))}" aria-label="${attribute(t('Undo the turn'))}">${icon('M9 14 4 9l5-5 M4 9h10.5a5.5 5.5 0 0 1 0 11H11')}</button>
-            <button id="commit-turn" type="button" title="${attribute(t('Commit these files with git, using the prompt as the message'))}" aria-label="${attribute(t('Commit the turn'))}">${icon('M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M8.5 12l2.5 2.5 4.5-5')}<span>${attribute(t('Commit'))}</span></button>
+            <button id="commit-turn" type="button" title="${attribute(t('Commit these files with git, using the prompt as the message'))}" aria-label="${attribute(t('Commit the turn'))}">${icon('M12 8.6a3.4 3.4 0 1 0 0 6.8 3.4 3.4 0 0 0 0-6.8z M12 2.5v3.3 M12 18.2v3.3')}<span>${attribute(t('Commit'))}</span></button>
             <button id="keep-all" type="button" title="${attribute(t('Keep the changes and hide this list'))}">${icon('M5 12.5l4.5 4.5L19 7')}<span>${attribute(t('Keep'))}</span></button>
         </div>
     </div>

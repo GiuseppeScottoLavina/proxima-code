@@ -12,10 +12,26 @@ const { run } = require('../scripts/panel-ui.js');
 const chromePath = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const skip = fs.existsSync(chromePath) ? false : 'headless Chrome is not installed';
 
+// One page walk costs about a second, so the reports are gathered once and the
+// tests below only read them. The harness stops where a stop is asked for.
+const at = (stop, options) => {
+    const previous = process.env.STOP_AT;
+    process.env.STOP_AT = stop;
+    try { return run(options); } finally { process.env.STOP_AT = previous; }
+};
+const withChanges = (count, options) => at('changes', Object.assign({ changes: count }, options));
+
+const reports = skip ? {} : {
+    list: run({ language: 'it', theme: 'dark', width: 320 }),
+    menuWide: at('menu', { language: 'it', theme: 'dark', width: 320 }),
+    menuShort: at('menu', { language: 'en', theme: 'dark', width: 280, height: 420 }),
+    bar: [240, 330, 386].flatMap(width => ['it', 'en'].map(language =>
+        Object.assign({ width, language }, withChanges(12, { language, theme: 'dark', width }).changes)))
+};
+
 test('the chat list reads as a session list, in Italian', { skip }, () => {
-    const report = run({ language: 'it', theme: 'dark', width: 320 });
-    const list = report.history;
-    assert.equal(list.error, undefined, list.error);
+    const list = reports.list.history;
+    assert.equal(reports.list.error, undefined, String(reports.list.error));
 
     // The age of a chat in the short form, translated.
     assert.deepEqual(list.ages, ['adesso', '5 min', '2 h', '3 g', '4 mesi', '1 anno']);
@@ -35,44 +51,100 @@ test('the chat list reads as a session list, in Italian', { skip }, () => {
     assert.equal(list.clearVisible, false);
 
     // Arrows move the highlight from the field, Enter opens the highlighted row.
-    assert.equal(report.beforeEnter, 'history-row-chat-current');
-    assert.equal(report.afterDown, 'history-row-chat-two');
-    assert.equal(report.afterSecondDown, 'history-row-chat-three');
-    assert.equal(report.afterUp, 'history-row-chat-two');
-    assert.equal(report.opened.id, 'chat-two');
-    assert.equal(report.closedAfterEnter, true);
-
-    // Rename in the row: Enter confirms with the typed title, Escape cancels.
-    assert.ok(report.editing, 'the row did not open an editor');
-    assert.equal(report.editorOutline, '1px');
-    assert.deepEqual(report.renamed, { type: 'renameChat', id: 'chat-current', title: 'Renamed chat' });
-    assert.equal(report.cancelled, true, 'Escape posted a rename');
-    assert.equal(report.popoverStillOpen, true, 'Escape closed the popover');
-    assert.equal(report.editGone, true);
-    // The clear button appears with a query and gives the full list back.
-    assert.equal(report.filtered, 2);
-    assert.equal(report.clearVisible, true);
-    assert.equal(report.afterClear, 6);
+    assert.equal(reports.list.beforeEnter, 'history-row-chat-current');
+    assert.equal(reports.list.afterDown, 'history-row-chat-two');
+    assert.equal(reports.list.afterSecondDown, 'history-row-chat-three');
+    assert.equal(reports.list.afterUp, 'history-row-chat-two');
+    assert.equal(reports.list.opened.id, 'chat-two');
+    assert.equal(reports.list.closedAfterEnter, true);
 
     // The options menu is grouped, and its items are quiet rows like the
     // command menu of the reference.
-    assert.deepEqual(report.menu.headers, ['Contesto', 'Chat', 'Modello', 'Diagnostica']);
-    assert.equal(report.menu.itemH, 28);
-    assert.equal(report.menu.itemBg, 'rgba(0, 0, 0, 0)');
+    assert.deepEqual(reports.list.menu.headers, ['Contesto', 'Chat', 'Modello', 'Diagnostica']);
+    assert.equal(reports.list.menu.itemH, 28);
+    assert.equal(reports.list.menu.itemBg, 'rgba(0, 0, 0, 0)');
 });
 
-test('the changes bar stays in one row at a narrow width, in English', { skip }, () => {
-    for (const width of [280, 320]) {
-        const report = run({ language: 'en', theme: 'light', width });
-        const bar = report.changes;
-        assert.equal(report.error, undefined, String(report.error));
-        assert.equal(bar.text, '3 files');
-        assert.equal(bar.singleRow, true, 'the bar wrapped at ' + width + 'px');
-        assert.equal(bar.clearsIcons, true, 'the title slides under the eye at ' + width + 'px');
-        assert.equal(bar.inside, true, 'the bar leaves the panel at ' + width + 'px');
-        assert.equal(bar.titleTruncated, false, 'the title is cut at ' + width + 'px');
-        // What gives way first is the words, never the icons.
-        assert.equal(bar.commitLabelHidden, true);
-        assert.equal(bar.keepLabelHidden, true);
+test('the options menu keeps one column and scrolls only down', { skip }, () => {
+    for (const [name, report] of [['wide', reports.menuWide], ['short window', reports.menuShort]]) {
+        const menu = report.menu;
+        assert.equal(menu.columns, 1, name + ': the groups went into ' + menu.columns + ' columns');
+        assert.equal(menu.scrollW, menu.clientW, name + ': the popup scrolls sideways');
+        assert.equal(menu.cutSideways, 0, name + ': controls stick out of the popup');
+        assert.ok(menu.scrollH > menu.clientH, name + ': the tall menu does not scroll at all');
+        assert.equal(menu.lastAfterScroll, true, name + ': the last control is out of reach');
     }
+    // A low window is where the wrap hurt the most: the menu stops at the
+    // height it has and keeps every control behind a vertical scroll.
+    assert.ok(reports.menuShort.menu.popupH <= reports.menuShort.menu.clientH + 2);
+});
+
+test('the rename field is a row, not a browser input', { skip }, () => {
+    const editor = reports.list.editor;
+    assert.ok(reports.list.editing, 'the row did not open an editor');
+    assert.equal(editor.size, '13px', 'the editor does not take the font of the row: ' + editor.font);
+    assert.doesNotMatch(editor.font, /Arial/i, 'the editor falls back to a browser font');
+    assert.equal(editor.background, 'rgb(49, 49, 49)', 'the editor does not use the input background');
+    assert.equal(editor.color, 'rgb(204, 204, 204)', 'the editor does not use the input foreground');
+    assert.equal(editor.border, 'none 0px', 'the editor keeps the inset border of the browser');
+    assert.equal(editor.outline, '1px');
+    assert.equal(editor.width, editor.titleRoom, 'the editor is narrower than the title it replaces');
+    assert.equal(editor.rowH, 28, 'the row grew while the title was being typed');
+});
+
+test('the rename hands the title over and gives the focus back', { skip }, () => {
+    assert.deepEqual(reports.list.renamed, { type: 'renameChat', id: 'chat-three', title: 'Renamed chat' });
+    // The row carries the new title before the extension answers.
+    assert.equal(reports.list.titleAfterEnter, 'Renamed chat');
+    // The field of the search takes the focus again, with the row highlighted,
+    // so the arrows keep working without a click.
+    assert.equal(reports.list.focusAfterEnter, 'history-search');
+    assert.equal(reports.list.highlightAfterEnter, 'history-row-chat-three');
+    // A save that failed answers with the old title, and the row takes it back.
+    assert.equal(reports.list.titleAfterRefresh, 'Rewind');
+});
+
+test('a refreshed list keeps the title being typed', { skip }, () => {
+    assert.deepEqual(reports.list.throughRefresh, { kept: true, value: 'Renamed chat', focused: true });
+});
+
+test('a delete keeps the list open', { skip }, () => {
+    assert.deepEqual(reports.list.delete.posted, { type: 'deleteChat', id: 'chat-five' });
+    assert.equal(reports.list.delete.open, true, 'the list closed itself on a delete');
+    assert.equal(reports.list.delete.rowsBefore, 6);
+    assert.equal(reports.list.delete.rowsAfter, 5, 'the deleted row is still in the list');
+    assert.equal(reports.list.delete.gone, true);
+    assert.equal(reports.list.refreshClosed.open, false, 'a refresh opened a list nobody asked for');
+    assert.equal(reports.list.refreshClosed.focus, reports.list.refreshClosed.focusBefore, 'a refresh moved the focus');
+    // Escape cancels and leaves the list open as well.
+    assert.equal(reports.list.cancelled, true, 'Escape posted a rename');
+    assert.equal(reports.list.popoverStillOpen, true, 'Escape closed the popover');
+    assert.equal(reports.list.editGone, true);
+    assert.equal(reports.list.focusAfterEscape, 'history-search');
+});
+
+test('the changes bar keeps the count whole from 240 to 460', { skip }, () => {
+    for (const bar of reports.bar) {
+        const where = bar.language + ' ' + bar.width + 'px';
+        assert.equal(bar.text, bar.language === 'it' ? '12 file' : '12 files', where);
+        assert.equal(bar.titleTruncated, false, where + ': the count is cut');
+        assert.equal(bar.singleRow, true, where + ': the bar wrapped');
+        assert.equal(bar.clearsIcons, true, where + ': the title slides under the eye');
+        assert.equal(bar.inside, true, where + ': the bar leaves the panel');
+        assert.equal(bar.commit.h, bar.keep.h, where + ': Commit and Keep are not the same height');
+    }
+    // The words are what gives way, and they come back when there is room.
+    assert.equal(reports.bar.find(bar => bar.width === 240).commitLabelHidden, true);
+    assert.equal(reports.bar.find(bar => bar.width === 386).commitLabelHidden, false);
+});
+
+test('a search with no match stops pointing at a row', { skip }, () => {
+    const match = reports.list.noMatch;
+    assert.equal(match.text, 'Nessuna corrispondenza');
+    assert.equal(match.onSearch, null, 'the field still points at a row that is not there');
+    assert.equal(match.onList, null, 'the list should never carry aria-activedescendant');
+    // The clear button gives the whole list back.
+    assert.equal(reports.list.filtered, 2);
+    assert.equal(reports.list.clearVisible, true);
+    assert.equal(reports.list.afterClear, 5);
 });

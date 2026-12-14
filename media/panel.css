@@ -85,7 +85,7 @@ button.icon:active:enabled,.toolbar button:active:enabled,.compose-actions butto
 @keyframes rewind{45%{transform:rotate(-18deg)}}
 #tools{margin:0}summary::-webkit-details-marker{display:none}
 #tools .actions,#history-pop{position:absolute;right:8px;top:100%;background:var(--vscode-menu-background,var(--vscode-editorWidget-background));border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 28px #0003;padding:6px;z-index:3}
-#tools .actions{width:min(240px,94vw);display:flex;align-items:stretch;flex-direction:column;margin:0;gap:2px;max-height:min(300px,50vh);overflow:auto}
+#tools .actions{width:min(240px,94vw);display:flex;align-items:stretch;flex-wrap:nowrap;flex-direction:column;margin:0;gap:2px;max-height:min(300px,50vh);overflow:auto;overscroll-behavior:contain}
 #tools .actions button{display:block;text-align:start;padding:4px 8px;min-height:28px;border:0;border-radius:4px;background:transparent;color:var(--vscode-foreground);font:inherit}
 #tools .actions button:hover:enabled{background:var(--vscode-list-hoverBackground,var(--hover));text-decoration:none}
 .menu-group{display:flex;align-items:stretch;flex-direction:column;gap:2px}
@@ -118,7 +118,7 @@ button.icon:active:enabled,.toolbar button:active:enabled,.compose-actions butto
 .history-actions button{display:flex;align-items:center;justify-content:center;padding:2px;border:0;border-radius:4px;background:transparent;color:var(--muted)}
 .history-actions button:hover{background:var(--vscode-toolbar-hoverBackground,var(--hover));color:var(--vscode-foreground)}
 .history-actions .glyph{width:16px;height:16px}
-.history-edit{outline:1px solid var(--vscode-focusBorder);outline-offset:1px;border-radius:3px;min-width:20px;padding:0 2px;cursor:text;color:var(--vscode-input-foreground)}
+.history-edit{flex:1;min-width:0;box-sizing:border-box;height:28px;padding:0 2px;border:0;border-radius:3px;background:var(--vscode-input-background);color:var(--vscode-input-foreground);font:inherit;outline:1px solid var(--vscode-focusBorder);outline-offset:1px;cursor:text}
 main{padding:4px 14px;min-height:0;flex:1;scrollbar-width:thin}
 #empty{height:100%;display:grid;place-items:center;text-align:center;color:var(--vscode-foreground);font-size:clamp(17px,5vw,24px);font-weight:550;letter-spacing:-.035em}
 .message{border:0;padding:10px 0}.message[data-role=user]{background:color-mix(in srgb,currentColor 8%,transparent);width:fit-content;max-width:90%;margin:10px 0 10px auto;padding:8px 12px;border-radius:16px}.message .author{display:none}
@@ -462,8 +462,10 @@ body.vscode-light .brand-star{fill:#ef5a36}body.vscode-light .brand-planet{fill:
 #commit-turn { display: inline-flex; align-items: center; gap: 4px; min-height: 24px; padding: 0 8px; border-radius: 5px; font-size: 12px; }
 #commit-turn svg { width: 14px; height: 14px; }
 /* The head has the title, the eye, the undo, the commit and the keep: when it
-   does not fit, the words go first and the icons stay, with their aria-label. */
-@container (max-width: 300px) { #keep-all span, #commit-turn span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } #keep-all, #commit-turn { padding: 0 5px; } }
+   does not fit, the words go first and the icons stay, with their aria-label.
+   The count of files is what must never be cut, and the Italian words are the
+   longest, so the threshold is where "12 file" still fits with both labels. */
+@container (max-width: 360px) { #keep-all span, #commit-turn span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } #keep-all, #commit-turn { padding: 0 5px; } }
 @container (max-width: 260px) { #changes-toggle .diffbar { display: none; } }
 #change-files .badge { flex: none; display: inline-flex; align-self: center; }
 #change-files .badge .glyph { width: 13px; height: 13px; }

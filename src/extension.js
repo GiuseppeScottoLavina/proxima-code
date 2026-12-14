@@ -890,13 +890,22 @@ function activate(context) {
         const trimmed = title.trim().slice(0,90);
         if (!trimmed) throw Error(t('Enter a chat title.'));
         const target = history.find(item=>item.id===chat.id);
+        const before = target ? { title: target.title, named: target.named } : undefined;
         if (target) { target.title = trimmed; target.named = true; }
         // The saved file wins over the list when VS Code starts again, so the
         // title goes to the file as well: the current chat through its own
         // checkpoint, any other chat by rewriting just its title.
-        if (chat.id === chatId) await saveChat();
-        else renameCheckpoint(historyDir, chat.id, trimmed, true);
-        await persistHistory();
+        try {
+            if (chat.id === chatId) await saveChat();
+            else renameCheckpoint(historyDir, chat.id, trimmed, true);
+            await persistHistory();
+        } catch (e) {
+            // The panel shows the typed title right away, so a save that failed
+            // has to take it back rather than leave a name nothing has stored.
+            if (target) Object.assign(target, before);
+            post({type:'historyList',items:history.map(({id,title,time,model})=>({id,title,time,model})),chatId});
+            throw e;
+        }
         post({type:'historyList',items:history.map(({id,title,time,model})=>({id,title,time,model})),chatId});
         if (chat.id === chatId) sync();
         showNotice(t('Chat renamed.'));

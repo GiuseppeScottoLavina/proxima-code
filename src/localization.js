@@ -10,7 +10,6 @@ const italian = {
     "Processing the prompt": "Elaborazione del prompt",
     "about": "circa",
     "left": "rimanenti",
-    "yesterday": "ieri",
     "Tool call written in the reasoning, ignored": "Chiamata scritta nel ragionamento, ignorata",
     "The model wrote a tool call inside its reasoning. The agent does not run calls written there, so the model has to repeat it after the reasoning.": "Il modello ha scritto una chiamata a strumento dentro il ragionamento. L’agente non esegue le chiamate scritte lì, quindi il modello deve ripeterla dopo il ragionamento.",
     "Continue reading": "Continua lettura",
