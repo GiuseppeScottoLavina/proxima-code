@@ -117,6 +117,10 @@ button.icon:active:enabled,.toolbar button:active:enabled,.compose-actions butto
 .history-row:hover .history-actions,.history-row:focus-within .history-actions,.history-row[data-highlighted] .history-actions{visibility:visible}
 .history-actions button{display:flex;align-items:center;justify-content:center;padding:2px;border:0;border-radius:4px;background:transparent;color:var(--muted)}
 .history-actions button:hover{background:var(--vscode-toolbar-hoverBackground,var(--hover));color:var(--vscode-foreground)}
+/* The active row is painted with the colours of the selection, so the
+   pencil and the trash take the foreground of the selection as well. */
+.history-row[data-active] .history-actions button,
+.history-row[data-active] .history-actions button:hover{color:var(--vscode-list-activeSelectionForeground,var(--vscode-foreground))}
 .history-actions .glyph{width:16px;height:16px}
 .history-edit{flex:1;min-width:0;box-sizing:border-box;height:28px;padding:0 2px;border:0;border-radius:3px;background:var(--vscode-input-background);color:var(--vscode-input-foreground);font:inherit;outline:1px solid var(--vscode-focusBorder);outline-offset:1px;cursor:text}
 main{padding:4px 14px;min-height:0;flex:1;scrollbar-width:thin}

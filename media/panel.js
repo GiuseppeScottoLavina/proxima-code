@@ -389,7 +389,7 @@
     let editing, rebuilding;
     function startRename(row, chat) {
         if (editing || row.querySelector('.history-edit')) return;
-        editing = { id: chat.id, value: chat.title || '' };
+        editing = { id: chat.id, value: chat.title || '', start: 0, end: (chat.title || '').length, fresh: true };
         mountEditor(row, chat);
     }
     function mountEditor(row, chat) {
@@ -400,7 +400,11 @@
         editor.type = 'text'; editor.value = editing.value; editor.maxLength = 90;
         editor.setAttribute('aria-label', t('Chat title'));
         open.replaceWith(editor);
-        editor.focus(); editor.select();
+        editor.focus();
+        // The whole title is selected the first time, because the person is
+        // about to replace it. A redraw only puts the cursor back where it was.
+        if (editing.fresh) { editor.select(); editing.fresh = false; }
+        else editor.setSelectionRange(editing.start, editing.end);
         const finish = confirmed => {
             const value = editor.value.trim(), id = chat.id;
             editing = undefined;
@@ -415,9 +419,17 @@
             drawHistory();
             historySearch.focus();
         };
-        editor.oninput = () => { if (editing) editing.value = editor.value; };
+        const remember = () => { if (editing) { editing.value = editor.value; editing.start = editor.selectionStart; editing.end = editor.selectionEnd; } };
+        editor.oninput = remember;
+        editor.onkeyup = editor.onclick = remember;
         editor.onblur = () => {
-            if (!rebuilding && editing && editing.id === chat.id) { editing = undefined; finish(false); }
+            if (rebuilding || !editing || editing.id !== chat.id) return;
+            // The click that takes the focus away has to land: rebuilding the list
+            // here would pull the row under the pointer out of the page before the
+            // click arrives, and the first click on another row would be lost.
+            remember();
+            editing = undefined;
+            setTimeout(() => { if (!editing) drawHistory(); }, 0);
         };
         editor.onkeydown = e => {
             e.stopPropagation();
@@ -427,6 +439,13 @@
     }
     function drawHistory() {
         const list = $('history-list');
+        // A redraw throws away every row, the one under the cursor with them. If
+        // the focus was inside the list it goes back to the field that drives it;
+        // a focus that was somewhere else, like the prompt, stays where it is.
+        const hadFocus = $('history-pop').contains(document.activeElement);
+        const backToSearch = () => {
+            if (hadFocus && !editing && !$('history-pop').contains(document.activeElement)) historySearch.focus();
+        };
         rebuilding = true;
         list.replaceChildren();
         const rows = visibleChats();
@@ -436,6 +455,7 @@
             activeId = undefined; $('history-search').removeAttribute('aria-activedescendant');
             list.textContent = $('history-search').value.trim() ? t('No matching chats') : t('No saved chats');
             rebuilding = false;
+            backToSearch();
             return;
         }
         if (!rows.some(chat => chat.id === activeId)) activeId = rows[0].id;
@@ -472,6 +492,7 @@
         }
         rebuilding = false;
         $('history-search').setAttribute('aria-activedescendant', 'history-row-' + activeId);
+        backToSearch();
     }
     const historySearch=$('history-search');
     historySearch.oninput=()=>{ activeId=undefined; drawHistory(); };

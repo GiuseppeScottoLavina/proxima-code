@@ -7,7 +7,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
-const { run } = require('../scripts/panel-ui.js');
+const { run, withPage } = require('../scripts/panel-ui.js');
 
 const chromePath = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const skip = fs.existsSync(chromePath) ? false : 'headless Chrome is not installed';
@@ -93,9 +93,9 @@ test('the rename field is a row, not a browser input', { skip }, () => {
 });
 
 test('the rename hands the title over and gives the focus back', { skip }, () => {
-    assert.deepEqual(reports.list.renamed, { type: 'renameChat', id: 'chat-three', title: 'Renamed chat' });
+    assert.deepEqual(reports.list.renamed, { type: 'renameChat', id: 'chat-three', title: 'Nuovo' });
     // The row carries the new title before the extension answers.
-    assert.equal(reports.list.titleAfterEnter, 'Renamed chat');
+    assert.equal(reports.list.titleAfterEnter, 'Nuovo');
     // The field of the search takes the focus again, with the row highlighted,
     // so the arrows keep working without a click.
     assert.equal(reports.list.focusAfterEnter, 'history-search');
@@ -105,7 +105,11 @@ test('the rename hands the title over and gives the focus back', { skip }, () =>
 });
 
 test('a refreshed list keeps the title being typed', { skip }, () => {
-    assert.deepEqual(reports.list.throughRefresh, { kept: true, value: 'Renamed chat', focused: true });
+    // Half a title, the cursor at its end: the list that arrives keeps field,
+    // text and cursor, so typing goes on where it stopped instead of replacing.
+    assert.deepEqual(reports.list.throughRefresh, {
+        kept: true, value: 'Nuo', focused: true, start: 3, end: 3, typed: 'Nuovo', midStart: 2
+    });
 });
 
 test('a delete keeps the list open', { skip }, () => {
@@ -114,6 +118,12 @@ test('a delete keeps the list open', { skip }, () => {
     assert.equal(reports.list.delete.rowsBefore, 6);
     assert.equal(reports.list.delete.rowsAfter, 5, 'the deleted row is still in the list');
     assert.equal(reports.list.delete.gone, true);
+    // The row that is gone is the only news: the focus comes back to the field
+    // that drives the list, and the arrows answer again.
+    assert.equal(reports.list.delete.focus, 'history-search', 'the redraw dropped the focus on the body');
+    assert.equal(reports.list.afterDeleteArrow, 'history-row-chat-four');
+    // A focus that was outside the list is left where it is.
+    assert.equal(reports.list.promptFocus, 'draft', 'a refresh took the focus out of the prompt');
     assert.equal(reports.list.refreshClosed.open, false, 'a refresh opened a list nobody asked for');
     assert.equal(reports.list.refreshClosed.focus, reports.list.refreshClosed.focusBefore, 'a refresh moved the focus');
     // Escape cancels and leaves the list open as well.
@@ -147,4 +157,49 @@ test('a search with no match stops pointing at a row', { skip }, () => {
     assert.equal(reports.list.filtered, 2);
     assert.equal(reports.list.clearVisible, true);
     assert.equal(reports.list.afterClear, 5);
+});
+
+test('a delete keeps the focus where the arrows are typed', { skip }, async () => {
+    const seen = await withPage({ language: 'it', theme: 'dark', width: 320 }, async ({ evaluate, rect, click, key, sleep }) => {
+        await sleep(400);
+        evaluate(`document.getElementById('history').click()`);
+        await sleep(150);
+        const trash = await rect(`document.querySelectorAll('#history-row-chat-five .history-actions button')[1]`);
+        await click(trash.x, trash.y);
+        await sleep(150);
+        const before = await evaluate(`document.getElementById('history-search').getAttribute('aria-activedescendant')`);
+        await key('ArrowDown');
+        await sleep(60);
+        return {
+            focus: await evaluate(`document.activeElement.id`),
+            before, after: await evaluate(`document.getElementById('history-search').getAttribute('aria-activedescendant')`)
+        };
+    });
+    assert.equal(seen.focus, 'history-search', 'the focus was not where the arrows are typed');
+    assert.ok(seen.before && seen.before !== seen.after, 'ArrowDown did not move the highlight');
+});
+
+test('the first click on another row lands while a title is being typed', { skip }, async () => {
+    const seen = await withPage({ language: 'it', theme: 'dark', width: 320 }, async ({ evaluate, rect, click, sleep }) => {
+        await sleep(400);
+        evaluate(`document.getElementById('history').click()`);
+        await sleep(150);
+        const pencil = await rect(`document.querySelector('#history-row-chat-two .history-actions button')`);
+        await click(pencil.x, pencil.y);
+        await sleep(80);
+        evaluate(`(() => { const field = document.querySelector('.history-edit'); field.value = 'Half typed'; field.dispatchEvent(new Event('input')); })()`);
+        const row = await rect(`document.querySelector('#history-row-chat-three .history-open')`);
+        await click(row.x, row.y);
+        await sleep(150);
+        return {
+            editing: await evaluate(`!!document.querySelector('.history-edit')`),
+            open: await evaluate(`!document.getElementById('history-pop').hidden`),
+            opened: await evaluate(`(window.__posted.filter(m => m.type === 'history').slice(-1)[0] || {}).id || null`),
+            renamed: await evaluate(`window.__posted.some(m => m.type === 'renameChat')`)
+        };
+    });
+    assert.equal(seen.editing, false, 'the rename stayed open');
+    assert.equal(seen.renamed, false, 'the half written title was confirmed');
+    assert.equal(seen.open, false, 'the list is still open after a click on a row');
+    assert.equal(seen.opened, 'chat-three', 'the first click on the other row was lost');
 });

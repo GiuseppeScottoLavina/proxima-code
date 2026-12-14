@@ -7,7 +7,7 @@
 //   LANGUAGE=it THEME=light WIDTH=280 STOP_AT=menu node scripts/panel-ui.js
 // WIDTH accepts a comma separated list, SHOTS names the directory.
 
-const { execFileSync } = require('node:child_process');
+const { execFileSync, spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
@@ -100,7 +100,7 @@ function narrow(width) {
         '#history-pop{width:min(330px,calc(100% - 16px))}#tuning-dialog{width:min(340px,calc(100% - 16px))}</style>';
 }
 
-function page({ language, theme, width = 0, changes = 3 }) {
+function page({ language, theme, width = 0, changes = 3, driver = true }) {
     const sync = syncFor(changes);
     const vscode = { Uri: { joinPath: (base, name) => base + '/' + name } };
     const webview = { cspSource: 'file:', asWebviewUri: uri => ({ toString: () => String(uri) }) };
@@ -124,7 +124,7 @@ window.acquireVsCodeApi = () => {
         if (m.type === 'deleteChat') { const at = chats.findIndex(item => item.id === m.id); if (at >= 0) chats.splice(at, 1); setTimeout(() => send(listMessage()), 0); }
     } };
 };</script>`;
-    const driver = `<script>(function () {
+    const driverScript = `<script>(function () {
 const $ = id => document.getElementById(id);
 const wait = ms => new Promise(done => setTimeout(done, ms));
 const box = el => { const r = el.getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height), left: Math.round(r.x), right: Math.round(r.right), bottom: Math.round(r.bottom) }; };
@@ -225,13 +225,28 @@ async function main() {
             outline: style(editor, 'outlineWidth'), width: box(editor).w, titleRoom,
             rowH: box(editor.closest('.history-row')).h
         };
-        editor.value = 'Renamed chat'; editor.dispatchEvent(new Event('input')); await wait(10);
+        editor.value = 'Nuo'; editor.dispatchEvent(new Event('input'));
+        editor.setSelectionRange(3, 3); editor.dispatchEvent(new Event('keyup'));
+        await wait(10);
         if (stopAt === 'editing') return finish();
-        // A list that arrives while the title is half written keeps the field.
+        // A list that arrives while the title is half written keeps the field,
+        // the text and the cursor: typing goes on where it stopped.
         window.__send(); await wait(30);
         const kept = document.querySelector('.history-edit');
-        report.throughRefresh = { kept: !!kept, value: kept ? kept.value : null, focused: document.activeElement === kept };
-        if (kept) { key(kept, 'Enter'); await wait(40); }
+        report.throughRefresh = { kept: !!kept, value: kept ? kept.value : null, focused: document.activeElement === kept,
+            start: kept ? kept.selectionStart : null, end: kept ? kept.selectionEnd : null };
+        if (kept) {
+            document.execCommand('insertText', false, 'vo');
+            kept.dispatchEvent(new Event('input')); await wait(10);
+            report.throughRefresh.typed = kept.value;
+            // And a cursor in the middle of the word is put back there.
+            kept.setSelectionRange(2, 2); kept.dispatchEvent(new Event('keyup'));
+            window.__send(); await wait(30);
+            const again = document.querySelector('.history-edit');
+            report.throughRefresh.midStart = again ? again.selectionStart : null;
+            again.setSelectionRange(3, 3);
+            key(again, 'Enter'); await wait(40);
+        }
     }
     report.renamed = posted('renameChat').slice(-1)[0] || null;
     report.titleAfterEnter = (document.querySelector('#history-row-chat-three .history-title') || {}).textContent;
@@ -257,8 +272,15 @@ async function main() {
     report.delete = {
         posted: posted('deleteChat').slice(-1)[0] || null, open: !$('history-pop').hidden,
         rowsBefore, rowsAfter: document.querySelectorAll('.history-row').length,
-        gone: !document.getElementById('history-row-chat-five')
+        gone: !document.getElementById('history-row-chat-five'), focus: document.activeElement.id
     };
+    // The arrows answer again, without a click to get the focus back.
+    key(search, 'ArrowDown'); await wait(20);
+    report.afterDeleteArrow = $('history-search').getAttribute('aria-activedescendant');
+    // A refresh does not take the focus out of the prompt.
+    $('draft').focus(); await wait(10);
+    window.__send(); await wait(30);
+    report.promptFocus = document.activeElement.id;
     // A list nobody asked for stays closed, and keeps the focus where it was.
     key(search, 'Escape'); await wait(20);
     const focusBefore = document.activeElement.id;
@@ -286,7 +308,7 @@ main().catch(e => { report.error = String((e && e.stack) || e); finish(); });
         .replace(/<script type="module" src="([^"]+)"><\/script>/, () => '<script>' + fs.readFileSync(path.join(root, 'media/panel.js'), 'utf8') + '</script>')
         .replace(/<link rel="stylesheet" href="([^"]+)">/, () => '<style>' + fs.readFileSync(path.join(root, 'media/panel.css'), 'utf8') + '</style>')
         .replace('</head>', tokens + (width && width < 500 ? narrow(width) : '') + mock + '</head>')
-        .replace('</body>', '<script>window.__stopAt = ' + JSON.stringify(process.env.STOP_AT || 'end') + ';</script>' + driver + '</body>');
+        .replace('</body>', driver ? '<script>window.__stopAt = ' + JSON.stringify(process.env.STOP_AT || 'end') + ';</script>' + driverScript + '</body>' : '</body>');
 }
 
 function run(options) {
@@ -304,6 +326,69 @@ function run(options) {
     if (options.shot) execFileSync(chrome, [...args, pathToFileURL(file).href], { stdio: 'ignore' });
     fs.rmSync(dir, { recursive: true, force: true });
     return report;
+}
+
+// A live page over the DevTools protocol: real mouse and keyboard events, which
+// is the only way to see a click that the panel pulls out from under the cursor.
+async function connectCdp(port) {
+    const url = 'http://127.0.0.1:' + port + '/json/list';
+    let target = null;
+    for (let tries = 0; tries < 60 && !target; tries++) {
+        await new Promise(done => setTimeout(done, 100));
+        try {
+            const list = await (await fetch(url)).json();
+            target = list.find(item => item.type === 'page' && item.webSocketDebuggerUrl);
+        } catch (e) { /* Chrome is still answering the first time */ }
+    }
+    if (!target) throw Error('no DevTools target on port ' + port);
+    const socket = new WebSocket(target.webSocketDebuggerUrl);
+    await new Promise((done, fail) => { socket.onopen = done; socket.onerror = fail; });
+    let id = 0;
+    const waiting = new Map();
+    socket.onmessage = event => {
+        const message = JSON.parse(event.data);
+        if (waiting.has(message.id)) { waiting.get(message.id)(message); waiting.delete(message.id); }
+    };
+    return (method, params = {}) => new Promise((done, fail) => {
+        const number = ++id;
+        waiting.set(number, message => message.error ? fail(Error(method + ': ' + message.error.message)) : done(message.result));
+        socket.send(JSON.stringify({ id: number, method, params }));
+    });
+}
+
+async function withPage(options, fn) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'proxima-cdp-'));
+    const file = path.join(dir, 'panel.html');
+    fs.writeFileSync(file, page(Object.assign({ driver: false }, options)));
+    const port = 9400 + (process.pid % 90);
+    const child = spawn(chrome, ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--force-device-scale-factor=2',
+        '--window-size=' + Math.max(options.width, 500) + ',' + (options.height || 860), '--allow-file-access-from-files',
+        '--remote-debugging-port=' + port, '--user-data-dir=' + path.join(dir, 'profile'), pathToFileURL(file).href], { stdio: 'ignore' });
+    const send = await connectCdp(port).catch(e => { child.kill(); throw e; });
+    const sleep = ms => new Promise(done => setTimeout(done, ms));
+    try {
+        return await fn({
+            evaluate: async expression => (await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result.value,
+            rect: async expression => (await send('Runtime.evaluate', { expression: '(() => { const r = ' + expression + '.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()', returnByValue: true })).result.value,
+            // The actions of a row only show on hover, so a click has to move the
+            // pointer there first: without it the hit test walks past a control
+            // that is still invisible.
+            click: async (x, y) => {
+                await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+                await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1, buttons: 1 });
+                await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+            },
+            key: async key => {
+                await send('Input.dispatchKeyEvent', { type: 'keyDown', key });
+                await send('Input.dispatchKeyEvent', { type: 'keyUp', key });
+            },
+            sleep, send
+        });
+    } finally {
+        child.kill();
+        await sleep(120);
+        fs.rmSync(dir, { recursive: true, force: true });
+    }
 }
 
 if (require.main === module) {
@@ -324,4 +409,4 @@ if (require.main === module) {
     }
 }
 
-module.exports = { run, page, themes };
+module.exports = { run, page, themes, withPage };
