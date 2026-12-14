@@ -372,10 +372,13 @@ async function withPage(options, fn) {
             rect: async expression => (await send('Runtime.evaluate', { expression: '(() => { const r = ' + expression + '.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()', returnByValue: true })).result.value,
             // The actions of a row only show on hover, so a click has to move the
             // pointer there first: without it the hit test walks past a control
-            // that is still invisible.
+            // that is still invisible. The button is also held down for the time a
+            // hand holds it, because a press and release in the same tick answers
+            // every time, whether the page is right or wrong.
             click: async (x, y) => {
                 await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
                 await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1, buttons: 1 });
+                await sleep(90);
                 await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
             },
             key: async key => {

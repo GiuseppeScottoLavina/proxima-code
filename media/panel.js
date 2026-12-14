@@ -425,11 +425,12 @@
         editor.onblur = () => {
             if (rebuilding || !editing || editing.id !== chat.id) return;
             // The click that takes the focus away has to land: rebuilding the list
-            // here would pull the row under the pointer out of the page before the
-            // click arrives, and the first click on another row would be lost.
-            remember();
+            // here would pull the row under the pointer out of the page while the
+            // button is still held down, and the click never reaches it. Only the
+            // field goes back, the rows stay where they are.
             editing = undefined;
-            setTimeout(() => { if (!editing) drawHistory(); }, 0);
+            delete row.dataset.editing;
+            editor.replaceWith(open);
         };
         editor.onkeydown = e => {
             e.stopPropagation();

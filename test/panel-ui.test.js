@@ -179,27 +179,44 @@ test('a delete keeps the focus where the arrows are typed', { skip }, async () =
     assert.ok(seen.before && seen.before !== seen.after, 'ArrowDown did not move the highlight');
 });
 
+// A click that is held down for the time a hand holds it, on a row that is
+// being renamed: the rename lets go of the field, and the click has to land.
+const firstClick = target => withPage({ language: 'it', theme: 'dark', width: 320 }, async ({ evaluate, rect, click, sleep }) => {
+    await sleep(400);
+    evaluate(`document.getElementById('history').click()`);
+    await sleep(150);
+    const pencil = await rect(`document.querySelector('#history-row-chat-two .history-actions button')`);
+    await click(pencil.x, pencil.y);
+    await sleep(80);
+    evaluate(`(() => { const field = document.querySelector('.history-edit'); field.value = 'Half typed'; field.dispatchEvent(new Event('input')); })()`);
+    const spot = await rect(target);
+    await click(spot.x, spot.y);
+    await sleep(200);
+    return {
+        renamed: await evaluate(`window.__posted.some(m => m.type === 'renameChat')`),
+        editing: await evaluate(`(() => { const field = document.querySelector('.history-edit'); return field ? field.closest('.history-row').id : null; })()`),
+        open: await evaluate(`!document.getElementById('history-pop').hidden`),
+        opened: await evaluate(`(window.__posted.filter(m => m.type === 'history').slice(-1)[0] || {}).id || null`),
+        deleted: await evaluate(`(window.__posted.filter(m => m.type === 'deleteChat').slice(-1)[0] || {}).id || null`),
+        row: await evaluate(`!!document.getElementById('history-row-chat-three')`)
+    };
+});
+
 test('the first click on another row lands while a title is being typed', { skip }, async () => {
-    const seen = await withPage({ language: 'it', theme: 'dark', width: 320 }, async ({ evaluate, rect, click, sleep }) => {
-        await sleep(400);
-        evaluate(`document.getElementById('history').click()`);
-        await sleep(150);
-        const pencil = await rect(`document.querySelector('#history-row-chat-two .history-actions button')`);
-        await click(pencil.x, pencil.y);
-        await sleep(80);
-        evaluate(`(() => { const field = document.querySelector('.history-edit'); field.value = 'Half typed'; field.dispatchEvent(new Event('input')); })()`);
-        const row = await rect(`document.querySelector('#history-row-chat-three .history-open')`);
-        await click(row.x, row.y);
-        await sleep(150);
-        return {
-            editing: await evaluate(`!!document.querySelector('.history-edit')`),
-            open: await evaluate(`!document.getElementById('history-pop').hidden`),
-            opened: await evaluate(`(window.__posted.filter(m => m.type === 'history').slice(-1)[0] || {}).id || null`),
-            renamed: await evaluate(`window.__posted.some(m => m.type === 'renameChat')`)
-        };
-    });
-    assert.equal(seen.editing, false, 'the rename stayed open');
-    assert.equal(seen.renamed, false, 'the half written title was confirmed');
-    assert.equal(seen.open, false, 'the list is still open after a click on a row');
-    assert.equal(seen.opened, 'chat-three', 'the first click on the other row was lost');
+    const row = await firstClick(`document.querySelector('#history-row-chat-three .history-open')`);
+    assert.equal(row.renamed, false, 'the half written title was confirmed');
+    assert.equal(row.editing, null, 'the rename stayed open');
+    assert.equal(row.open, false, 'the list is still open after a click on a row');
+    assert.equal(row.opened, 'chat-three', 'the first click on the other row was lost');
+
+    const pencil = await firstClick(`document.querySelectorAll('#history-row-chat-three .history-actions button')[0]`);
+    assert.equal(pencil.renamed, false, 'the half written title was confirmed by a click on a pencil');
+    assert.equal(pencil.editing, 'history-row-chat-three', 'the pencil on the other row did not open its field');
+    assert.equal(pencil.open, true, 'a click on a pencil closed the list');
+
+    const trash = await firstClick(`document.querySelectorAll('#history-row-chat-three .history-actions button')[1]`);
+    assert.equal(trash.renamed, false, 'the half written title was confirmed by a click on a trash');
+    assert.equal(trash.editing, null, 'the rename stayed open after a click on a trash');
+    assert.equal(trash.deleted, 'chat-three', 'the first click on the other trash was lost');
+    assert.equal(trash.row, false, 'the row of the deleted chat is still there');
 });
