@@ -3,6 +3,7 @@ const fs = require('node:fs/promises');
 const {constants} = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
+const {ENCODER} = require('./attachments');
 
 function absolute(value, setting) {
     if (value.startsWith('~/')) value = path.join(os.homedir(),value.slice(2));
@@ -47,4 +48,43 @@ async function directProfile(config, model) {
         ['--ssd-streaming','--ssd-streaming-cache-experts','24GB','--ctx','16384','--prefill-chunk','512'];
     return {launcher,runtime,env,modelFile:weights,baseArgs:['--metal','--model',weights,...profile]};
 }
-module.exports = {absolute,directProfile};
+/**
+ * The vision encoder for Qwen, resolved the way the model file is: an absolute
+ * path, a `~/` path, or a name inside proxima.modelsDirectory. An empty setting
+ * looks for the file the download script names, so a Mac that has the encoder
+ * uses it without being asked. DeepSeek V4 Flash 0731 has no vision at all: the
+ * engine refuses to start when it is given --vision, so it never gets one.
+ * @param {{get:(key:string)=>any}} config
+ * @param {'qwen'|'deepseek'} model
+ * @param {string} [fallbackDir] where to look when modelsDirectory is unset
+ * @returns {Promise<{file?:string,error?:string}>}
+ */
+async function visionEncoder(config,model,fallbackDir) {
+    if (model!=='qwen') return {};
+    const directory = setting => config.get('modelsDirectory')
+        ? path.join(absolute(config.get('modelsDirectory'),'modelsDirectory'),setting)
+        : fallbackDir && path.join(fallbackDir,setting);
+    const selected = config.get('qwenVisionModel');
+    if (selected) {
+        const chosen = path.isAbsolute(selected)||selected.startsWith('~/')
+            ? absolute(selected,'qwenVisionModel') : directory(selected);
+        if (!chosen) return {error:'Set proxima.modelsDirectory, or give qwenVisionModel as an absolute path.'};
+        try {
+            return {file:await file(chosen,'qwenVisionModel',constants.R_OK)};
+        } catch {
+            return {error:chosen+' was not found.'};
+        }
+    }
+    const guess = directory(ENCODER);
+    if (!guess) return {};
+    try {
+        return {file:await file(guess,'qwenVisionModel',constants.R_OK)};
+    } catch {
+        return {};    // No encoder: the model starts as it always did, without vision.
+    }
+}
+
+/** The arguments that hand the encoder to the engine, for Qwen only. */
+const visionArgs = (model,file)=>model==='qwen' && file ? ['--vision',file] : [];
+
+module.exports = {absolute,directProfile,visionEncoder,visionArgs,ENCODER};

@@ -21,6 +21,7 @@
   "engineDirectory.description": "Cartella del motore che contiene metal/. Predefinita: la cartella dell’eseguibile.",
   "modelsDirectory.description": "Cartella di base per i percorsi GGUF relativi.",
   "qwenModel.description": "File GGUF di Qwen3.8 Flash Next, assoluto o relativo a modelsDirectory.",
+  "qwenVisionModel.description": "Encoder di visione per Qwen3.8 Flash Next, assoluto o relativo a modelsDirectory. Se vuoto viene cercato in modelsDirectory; senza, Qwen risponde solo a testo e non apre le immagini.",
   "deepseekModel.description": "File GGUF di DeepSeek V4 Flash, assoluto o relativo a modelsDirectory.",
   "maxResponseCharacters.markdownDescription": "Numero massimo di caratteri mostrati per ogni risposta. `0` significa nessun limite. Le chat salvate conservano sempre la risposta completa.",
   "language.description": "Lingua del pannello Proxima. «Automatica» segue la lingua di VS Code, se supportata. Ricarica la finestra dopo aver cambiato questa impostazione.",

@@ -21,6 +21,7 @@
   "engineDirectory.description": "Engine directory containing metal/. Defaults to the executable directory.",
   "modelsDirectory.description": "Base directory for relative GGUF paths.",
   "qwenModel.description": "Qwen3.8 Flash Next GGUF file, absolute or relative to modelsDirectory.",
+  "qwenVisionModel.description": "Vision encoder for Qwen3.8 Flash Next, absolute or relative to modelsDirectory. Left empty, it is looked for in modelsDirectory; without it Qwen answers in text only and cannot open images.",
   "deepseekModel.description": "DeepSeek V4 Flash GGUF file, absolute or relative to modelsDirectory.",
   "maxResponseCharacters.markdownDescription": "Maximum characters displayed per assistant response. Use `0` for unlimited. Saved chats always keep the complete response received from the agent.",
   "language.description": "Language of the Proxima panel. Auto follows the VS Code display language when supported. Reload the window after changing this setting.",

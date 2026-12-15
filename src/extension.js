@@ -2,7 +2,7 @@
 const vscode = require('vscode');
 const {loadHistory,checkpoint,recentTranscript,messageText,removeCheckpoint,placeChat,renameCheckpoint,savedContext}=require('./history');
 const path = require('node:path');
-const {directProfile,absolute} = require('./installation');
+const {directProfile,absolute,visionEncoder,visionArgs} = require('./installation');
 const fs = require('node:fs/promises');
 const { stripVTControlCharacters } = require('node:util');
 const {StreamParser,TurnActivity,visibleText,excerptText,answerText}=require('./activity');
@@ -17,6 +17,7 @@ const {restoreFile} = require('./revert-file');
 const {readInstructions, instructionPrompt} = require('./instructions');
 const {push: pushTurn, mergeChanges, totals, dropNewest, forgetFile, forgetWindowFile, emptyStack} = require('./turn-stack');
 const {choices: approvalChoices, AllowedKinds} = require('./approvals');
+const {MAX_BYTES,PER_MESSAGE,batchId,save:writeAttachment,cleanOrphans,splitBlock,batchesIn} = require('./attachments');
 
 const labels = { stopped:'Stopped', loading:'Loading', ready:'Ready', busy:'Working', stopping:'Stopping', error:'Error', terminal:'Native terminal open' };
 // A path a reply mentions that is bigger than this is not opened from the chat:
@@ -59,6 +60,13 @@ function activate(context) {
     // The running turn's lines so far, measured against its starting snapshot after each tool.
     let liveLines, liveTask, liveAgain = false;
     let interruptDraft, sendingFollowUp=false, launchStarted;
+    // Whether each model would start with an encoder: it decides what the
+    // panel says about an image, and what the session rules allow. Resolved for
+    // both profiles, so a stopped model answers the same way a running one does.
+    const visionCache = { qwen: undefined, deepseek: undefined };
+    // A chat that carries an image cannot have its native session saved, which
+    // is said once and not again every turn of that chat.
+    let chatHasImages=false, imageSaveNoticed=false;
     // Bumped every time the user asks to stop. A launch checks it after each
     // wait and before it starts the process: Stop always wins, even when the
     // agent takes its time to close and the launch is already past that wait.
@@ -72,6 +80,37 @@ function activate(context) {
     // a number from the session before would be a guess.
     let lastUsage;
     const historyDir=context.storageUri && path.join(context.storageUri.fsPath,'history');
+    // A pasted file has no path the webview could know, so its bytes are written
+    // here: a folder of the extension, outside the project, where a name from
+    // the clipboard can never reach outside it. Files the user chose with the +
+    // button are not kept here and are never removed.
+    const attachmentsDir=context.storageUri && path.join(context.storageUri.fsPath,'attachments');
+    const attachmentsRoot=attachmentsDir && vscode.Uri.file(attachmentsDir);
+    /** The batch folders one saved chat refers to. */
+    function citedBy(chat) {
+        if (!historyDir || !attachmentsDir) return [];
+        const found=new Set();
+        for (const message of chat?.messages||[]) {
+            let text='';
+            try { text=messageText(historyDir,chat.id,message); } catch { continue; }
+            for (const batch of batchesIn(text,attachmentsDir)) found.add(batch);
+        }
+        return [...found];
+    }
+    /** The batch folders every saved chat still refers to. */
+    const citedBatches = () => new Set(history.flatMap(citedBy));
+    async function removeAttachments(batches) {
+        if (!attachmentsDir) return;
+        for (const batch of batches) {
+            // Only a folder of ours is ever removed, and only inside the folder:
+            // a file the user chose with the + button stays where it is.
+            if (!/^[a-f0-9]{8}$/.test(batch)) continue;
+            await fs.rm(path.join(attachmentsDir,batch),{recursive:true,force:true}).catch(()=>{});
+        }
+    }
+    /** The webview can show a file of this folder; a file of the user, not. */
+    const attachmentUri = file => attachmentsDir && view && file.startsWith(attachmentsDir+path.sep)
+        ? view.webview.asWebviewUri(vscode.Uri.file(file)).toString() : '';
     const legacy=context.workspaceState.get('chatHistory',[]);
     const history=loadHistory(historyDir,legacy);
     // Newest first. Seed existing workspaces from their archived user messages.
@@ -84,8 +123,22 @@ function activate(context) {
         for (const chat of [...history].reverse())
             for (const message of chat.messages) if (message.role==='user') rememberPrompt(messageText(historyDir,chat.id,message));
     }
+    // Old folders nothing cites any more go away at startup. A folder written a
+    // moment ago keeps its chance to land in a message, and nothing outside this
+    // folder is ever touched.
+    if (attachmentsDir) void fs.mkdir(attachmentsDir,{recursive:true,mode:0o700})
+        .then(()=>cleanOrphans(attachmentsDir,citedBatches()))
+        .then(gone=>{ if(gone?.length) log.appendLine('Removed '+gone.length+' old attachment folder(s).'); })
+        .catch(()=>{});
     const readMessage = message => messageText(historyDir,chatId,message);
-    const liveTranscript = () => messages.map(message=>({id:message.id,role:message.role,text:readMessage(message)}));
+    const liveTranscript = () => messages.map(message=>{
+        const text=readMessage(message);
+        // The model reads the paths; the chat shows thumbnails in their place,
+        // so the panel gets the text without the block beside the full text.
+        const {display,images,files}=splitBlock(text);
+        const list = names => names.map(file=>({path:file,uri:attachmentUri(file)}));
+        return {id:message.id,role:message.role,text,display,images:list(images),files:list(files)};
+    });
     const resumeExcerpt = () => recentTranscript(messages,6000,message=>excerptText(readMessage(message)));
     let checkpointTimer;
     function saveChat() {
@@ -102,6 +155,8 @@ function activate(context) {
         const evicted=history.splice(30);
         if(historyDir) for(const old of evicted){
             removeCheckpoint(historyDir,old.id);
+            // A chat leaving the history takes the files it pasted with it.
+            void removeAttachments(citedBy(old));
         }
         if(!historyDir || evicted.some(old=>legacy.some(h=>h.id===old.id))) return context.workspaceState.update('chatHistory',history.slice());
     }
@@ -132,7 +187,12 @@ function activate(context) {
         // and a chat saved by an older version simply has none.
         lastUsage=savedContext(h);
         post({type:'usage',usage:lastUsage && { ...lastUsage, saved: true }});
-        clearDiffs();chatLines=savedLines(h.lines);sync(true);showNotice(t('Chat reopened. Start the model to continue this conversation.'));
+        clearDiffs();chatLines=savedLines(h.lines);
+        // A reopened chat has already heard what it needs to hear, or has not
+        // heard it at all: the images of its own messages decide which.
+        chatHasImages=messages.some(m=>m.role==='user' && splitBlock(readMessage(m)).images.length);
+        imageSaveNoticed=chatHasImages;
+        sync(true);showNotice(t('Chat reopened. Start the model to continue this conversation.'));
     }
     async function toggleVoice() {
         if(voice){voice.stdin.end('\n');return;}
@@ -161,6 +221,9 @@ function activate(context) {
         // A reopened chat shows the context it was left with, and a model that
         // is not running has no sample of its own to answer with.
         if (!s.usage && nativeSession && lastUsage) s.usage = { used:lastUsage.used, capacity:lastUsage.capacity, saved:true };
+        // Whether the model can see images decides what the panel says about an
+        // attachment, and it answers for the model that runs or would run.
+        s.vision = Boolean(visionCache[s.model || model]);
         return s;
     };
     const shortChanges = () => changes.map(({ relativePath, kind, added, removed }) => ({ relativePath, kind, added, removed }));
@@ -170,6 +233,7 @@ function activate(context) {
     const sync = (scrollToEnd=false) => post({ type:'sync', activity:currentActivity(), system, configured:isConfigured(config()), scrollToEnd, dynamicRendering:config().get('dynamicRendering',true), maxResponseCharacters:config().get('maxResponseCharacters',0), state:state(), model, messages:liveTranscript(), changes:shortChanges(), partial, lines:lineTotals(), named:chatNamed() });
     context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(event=>{
         if (['maxResponseCharacters','dynamicRendering','agentPath','launcherDirectory'].some(key=>event.affectsConfiguration('proxima.'+key))) sync();
+        if (['qwenVisionModel','modelsDirectory'].some(key=>event.affectsConfiguration('proxima.'+key))) void refreshVision();
     }));
     const showNotice = text => { log.appendLine(text); post({ type:'notice', text }); };
     // Live activity: what the agent is doing now, shown in the panel and status bar.
@@ -226,6 +290,15 @@ function activate(context) {
         const doing = describeActivity(a);
         statusBar.text = (doing ? '$(loading~spin) ' : '$(hubot) ') + label + ' · ' + (doing || t(labels[s.phase] || s.phase));
     }
+    /** What each model would see, for the chips and the prompt of a stopped model. */
+    async function refreshVision() {
+        const keys = /** @type {('qwen'|'deepseek')[]} */ (['qwen','deepseek']);
+        const found = await Promise.all(keys.map(async key =>
+            (await visionEncoder(config(),key).catch(()=>({file:undefined}))).file));
+        if (disposed) return;
+        visionCache.qwen = found[0]; visionCache.deepseek = found[1];
+        updateState();
+    }
     function updateState() {
         const s = state();
         updateStatusBar();
@@ -281,9 +354,15 @@ function activate(context) {
         // Optional privacy hardening: hide the rest of the user's home from the
         // agent's file reads. Only the project and what the engine needs stay readable.
         const home = require('node:os').homedir();
+        // Qwen can be given an encoder for its images; DeepSeek V4 Flash 0731
+        // has no vision and the engine refuses to start when it gets one.
+        const encoder = await visionEncoder(config(),key,profile.modelFile && path.dirname(profile.modelFile));
+        if (encoder.error) throw Error(t('Vision encoder: ')+encoder.error);
         const readable = config().get('hideHomeFromAgent',false)
             ? [runtime, launcherFile && path.dirname(launcherFile), profile.modelFile && path.dirname(profile.modelFile),
-               path.join(home,'.ds4'),
+               // The encoder sits with the models, and the pasted files sit under
+               // the home: both are hidden by this setting unless named here.
+               encoder.file && path.dirname(encoder.file), attachmentsDir,
                // git has to read its own configuration: without ~/.gitconfig a
                // commit fails for want of an identity, and ~/.gitignore_global
                // would quietly stop applying to the project.
@@ -293,7 +372,9 @@ function activate(context) {
             setting: config().get('instructions','auto'),
             maxBytes: config().get('instructionsBytes',8192)
         }).catch(error=>{ throw Error(t('Project instructions: ')+error.message); });
-        return { model:key, launcherDir:dir, ...profile, cwd, protectedRoot, readable, instructions };
+        return { model:key, launcherDir:dir, ...profile,
+            baseArgs:[...profile.baseArgs, ...visionArgs(key,encoder.file)],
+            cwd, protectedRoot, readable, instructions, vision:encoder.file };
     }
     function diffUris(index) {
         const { relativePath, before, after } = changes[index];
@@ -406,6 +487,15 @@ function activate(context) {
         savingSince = 0;
         if (turn && activity.current?.kind==='waitingSave') activity.set({kind:'prefill'});
         publishActivity();
+        // The engine cannot save a session that carries images, and it says so at
+        // every save. That is not a fault to repeat each turn, so a chat with
+        // images hears it once; any other failure keeps its own notice.
+        if (chatHasImages) {
+            if (imageSaveNoticed) return;
+            imageSaveNoticed = true;
+            showNotice(t('Chats with images start again from the recent text, because the engine cannot save their session yet.'));
+            return;
+        }
         showNotice(t('Native session could not be saved. The chat transcript is still available.'));
     });
     session.on('prefill', progress=>post({type:'prefill', progress:{...progress, at:Date.now()}}));
@@ -554,13 +644,15 @@ function activate(context) {
         const restoring=messages.length > 0 && key===model && opt.cwd===archivedCwd && !native && (!restart || keepChat);
         if(restoring) resumeText = resumeExcerpt();
         model=key; await context.workspaceState.update('model',key);
-        if(!restoring){nativeSession=undefined;chatId=require("node:crypto").randomUUID();resumeText="";messages=[];turnStack=emptyStack();lastUsage=undefined;}
+        if(!restoring){nativeSession=undefined;chatId=require("node:crypto").randomUUID();resumeText="";messages=[];turnStack=emptyStack();lastUsage=undefined;chatHasImages=false;imageSaveNoticed=false;}
         if (disposed) return;
         archivedCwd=opt.cwd;engineRoot=opt.protectedRoot;assistantId=undefined; clearDiffs(); if(!restoring) chatLines=savedLines(); sync();
         log.appendLine('\n'+PROFILES[key].label+' · '+opt.cwd);
         if (opt.instructions) log.appendLine('Project instructions: '+opt.instructions.name+
             ' · '+opt.instructions.bytes+' bytes'+(opt.instructions.truncated?' (truncated by proxima.instructionsBytes)':''));
         if (opt.readable) log.appendLine('Agent file reads limited to the project (proxima.hideHomeFromAgent).');
+        visionCache[key] = opt.vision;
+        if (opt.vision) log.appendLine('Vision encoder: '+opt.vision);
         if (opt.protectedRoot) showNotice(t("Read-only ds4 checkout · outbound network disabled for this session."));
         const tuning=context.workspaceState.get('tuning.'+key,{});
         // The last check before a process appears: a Stop that arrived while the
@@ -574,11 +666,12 @@ function activate(context) {
             void nativeTerminal.processId.then(pid=>{if (nativeTerminal===terminal) {termState.pid=pid;updateState();}});
         } else {
             launchStarted=performance.now();
-            await session.start({...opt, instructions:instructionPrompt(opt.instructions), tuning, nativeSession, mode, snapshotFrequency:config().get('nativeSnapshotFrequency'), measureContext:true, savedUsage:nativeSession?lastUsage:undefined});
+            await session.start({...opt, vision:Boolean(opt.vision), instructions:instructionPrompt(opt.instructions), tuning, nativeSession, mode, snapshotFrequency:config().get('nativeSnapshotFrequency'), measureContext:true, savedUsage:nativeSession?lastUsage:undefined});
         }
     }
     let cancelCapture=false;
     async function recordPrompt(text) {
+        if (splitBlock(text).images.length) chatHasImages = true;
         append('user',text);
         rememberPrompt(text);
         post({type:'promptRecorded',text:promptHistory[0],length:promptHistory.length});
@@ -891,6 +984,7 @@ function activate(context) {
         const at = history.findIndex(item=>item.id===id);
         if (at < 0) throw Error(t('Chat not found.'));
         const chat = history[at];
+        const batches = citedBy(chat);
         // Read the stop counter and the phase before anything changes: a Stop
         // asked during the dialog or while the model closes has to end with the
         // model off, and a model that was already closing is not started again.
@@ -915,6 +1009,7 @@ function activate(context) {
         }
         history.splice(at,1);
         if (historyDir) removeCheckpoint(historyDir,id);
+        await removeAttachments(batches);
         await persistHistory();
         post({type:'historyList',items:history.map(({id,title,time,model})=>({id,title,time,model})),chatId});
         showNotice(t('Chat deleted: ')+chat.title);
@@ -929,6 +1024,7 @@ function activate(context) {
         if (running && !(await allowInterrupt())) return;
         if (running) await stop();
         messages=[]; chatLines=savedLines(); turnStack=emptyStack();
+        chatHasImages=false; imageSaveNoticed=false;
         await restartSession(running && !closing, asked);
         sync();
     }
@@ -944,7 +1040,18 @@ function activate(context) {
         const named = chatNamed();
         if (named) return named;
         const first = messages.find(message=>message.role==='user');
-        return first ? readMessage(first).slice(0,90) : t('New chat');
+        if (!first) return t('New chat');
+        // The block of paths is not the title of a chat: a chat that opens with
+        // a screenshot is named for the picture, not for the block around it.
+        const {display,images,files} = splitBlock(readMessage(first));
+        const line = display.split('\n')[0].slice(0,90);
+        return line || path.basename([...images,...files][0] || '') || t('New chat');
+    }
+    /** A message for the Markdown export: the text, then the files it names. */
+    function attachmentText(text) {
+        const {display,images,files} = splitBlock(text);
+        const list = [...images.map(file=>'- !['+path.basename(file)+']('+file+')'),...files.map(file=>'- `'+file+'`')];
+        return [display,...list].filter(Boolean).join('\n').trim();
     }
     // Save the transcript as Markdown, so a chat can be reviewed or archived.
     async function exportChat() {
@@ -960,7 +1067,7 @@ function activate(context) {
             ' · '+(session.state.cwd||archivedCwd||'')+' · '+new Date().toLocaleString()+'_', '',
             '_Reasoning and tool output are left out._'];
         const body = messages.filter(message=>message.role!=='system').map(message=>{
-            const text = message.role==='assistant' ? answerText(readMessage(message)).trim() : readMessage(message).trim();
+            const text = message.role==='assistant' ? answerText(readMessage(message)).trim() : attachmentText(readMessage(message));
             return text ? '## '+(message.role==='user' ? t('You') : 'Proxima')+'\n\n'+text : undefined;
         }).filter(Boolean);
         await fs.writeFile(target.fsPath, [...head,...body].join('\n\n')+'\n');
@@ -1075,6 +1182,43 @@ function activate(context) {
         const position = new vscode.Position(Math.max(0,Math.min(line-1,document.lineCount-1)),0);
         await vscode.window.showTextDocument(document,{selection:new vscode.Range(position,position),preview:true});
     }
+    // What the webview hands over: bytes for a file it has no path for, and a
+    // list of paths for a drop from the Explorer or an editor. The host checks
+    // everything again: the panel is a client, not a guardian.
+    async function receiveBytes(message) {
+        const id = Number.isSafeInteger(message.id) ? message.id : 0;
+        const name = typeof message.name === 'string' ? message.name : '';
+        const fail = text => { post({type:'attachmentFailed',id}); showNotice(text); };
+        if (!attachmentsDir) return fail(t('Proxima has nowhere to keep this file.'));
+        const raw = message.bytes;
+        const bytes = raw instanceof ArrayBuffer ? Buffer.from(raw)
+            : ArrayBuffer.isView(raw) ? Buffer.from(raw.buffer,raw.byteOffset,raw.byteLength) : null;
+        if (!bytes || !bytes.length) return fail(t('The file is empty: ')+(name||'?'));
+        if (bytes.length > MAX_BYTES) return fail(t('The file is larger than 25 MB: ')+(name||'?'));
+        const result = await writeAttachment({dir:attachmentsDir,batch:batchId(),taken:new Set(),name,bytes,convert:{}})
+            .catch(error=>({path:'',kind:null,error:String(error?.message||error)}));
+        if (!result.path) return fail(t('The image could not be opened: ')+(result.error||'?'));
+        post({type:'attachmentSaved',id,path:result.path,name:path.basename(result.path),
+            image:result.kind!==null&&result.kind!==undefined,uri:attachmentUri(result.path)});
+        return result.path;
+    }
+    async function receivePaths(paths) {
+        const accepted = [];
+        for (const file of Array.isArray(paths) ? paths : []) {
+            if (typeof file !== 'string' || !file.startsWith(path.sep)) { showNotice(t('Only files on this Mac can be attached: ')+String(file)); continue; }
+            try {
+                const stat = await fs.stat(file);
+                if (!stat.isFile()) throw Error('');
+                if (stat.size > MAX_BYTES) { showNotice(t('The file is larger than 25 MB: ')+path.basename(file)); continue; }
+                accepted.push(file);
+            } catch { showNotice(t('The file is not available: ')+path.basename(file)); }
+        }
+        if (accepted.length) post({type:'files',paths:accepted});
+    }
+    async function openAttachment(target) {
+        if (typeof target !== 'string' || !target) return;
+        await vscode.commands.executeCommand('vscode.open', vscode.Uri.file(target));
+    }
     async function attach(withContent) {
         const editor=vscode.window.activeTextEditor;
         if(!editor || editor.document.uri.scheme!=='file') throw Error(t('Open a project file to attach a selection. You can start chatting with no files open.'));
@@ -1140,6 +1284,7 @@ function activate(context) {
         rewind:()=>queue(()=>rewindChat()),
         sessionMode:value=>queue(()=>chooseMode(value)),
         history:id=>queue(()=>historyAction(id)),
+        attachBytes:(id,name,bytes)=>receiveBytes({id,name,bytes}),
         renameChat:(id,title)=>queue(()=>renameChat(typeof id==='string' ? id : chatId, typeof title==='string' ? title : undefined)),
         deleteChat:id=>queue(()=>deleteChat(typeof id==='string' ? id : chatId)),
         exportChat:()=>exportChat(),
@@ -1156,7 +1301,7 @@ function activate(context) {
     const provider=vscode.window.registerWebviewViewProvider('proximaView',{
         resolveWebviewView(v) {
             view=v;viewReady=false;
-            v.webview.options={enableScripts:true,localResourceRoots:[media]};
+            v.webview.options={enableScripts:true,localResourceRoots:[media,attachmentsRoot].filter(Boolean)};
             v.webview.onDidReceiveMessage(guarded(async m=>{
                 if(!m || typeof m.type!=='string') return;
                 switch(m.type) {
@@ -1180,7 +1325,7 @@ function activate(context) {
                 case 'ready': viewReady=true;post({type:'promptHistory',items:promptHistory});sync();for(const text of inserts.splice(0)) insert(text);break;
                 case 'searchChat': await searchChat();break;
                 case 'history': await queue(()=>historyAction(m.id));break;
-                case 'fresh': await queue(async()=>{if(!(await allowInterrupt()))return; await stop();await saveChat();chatId=require('node:crypto').randomUUID();resumeText='';nativeSession=undefined;lastUsage=undefined;archivedCwd='';messages=[];assistantId=undefined;clearDiffs();chatLines=savedLines();turnStack=emptyStack();sync();});break;
+                case 'fresh': await queue(async()=>{if(!(await allowInterrupt()))return; await stop();await saveChat();chatId=require('node:crypto').randomUUID();resumeText='';nativeSession=undefined;lastUsage=undefined;archivedCwd='';messages=[];assistantId=undefined;clearDiffs();chatLines=savedLines();turnStack=emptyStack();chatHasImages=false;imageSaveNoticed=false;sync();});break;
                 case 'language':
                     await queue(async()=>{
                         if (!['auto','en','it'].includes(m.value)) return;
@@ -1206,6 +1351,9 @@ function activate(context) {
                     if(files?.length) post({type:'files',paths:files.map(f=>f.fsPath)});
                     break;
                 }
+                case 'attachBytes': await receiveBytes(m);break;
+                case 'attachPaths': await receivePaths(m.paths);break;
+                case 'openAttachment': await openAttachment(m.path);break;
                 case 'openTuning': {
                     const key=m.model;
                     post({type:'tuning',model:key,fields:fieldsFor(key),values:readSaved(key,context.workspaceState.get('tuning.'+key,{}))});
@@ -1261,6 +1409,7 @@ function activate(context) {
         const shutdown=session.stop({quick:true});
         try { saveChat(); } finally { await Promise.allSettled([shutdown,diffTask,renderCache.reset()]); saveChat(); }
     };
+    void refreshVision();
     updateState();
     if (!isConfigured(config()) && !context.globalState.get('walkthroughShown')) {
         void context.globalState.update('walkthroughShown',true);

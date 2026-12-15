@@ -74,8 +74,15 @@ function fakeAgent() {
     console.error('Unexpected launcher arguments for ' + model);
     process.exit(2);
   }
+  // DeepSeek V4 Flash has no vision: --vision would make the engine refuse to
+  // start, so the launcher must never hand it over for that model.
+  if (model === 'deepseek' && args.includes('--vision')) {
+    console.error('DeepSeek was started with --vision');
+    process.exit(3);
+  }
   const trace = fs.openSync(args[args.indexOf('--trace')+1], 'a');
   const prompts = args.includes('--prompts') ? fs.openSync(args[args.indexOf('--prompts')+1], 'a') : null;
+  if (prompts !== null) fs.writeSync(prompts, 'ARGS ' + args.join(' ') + '\n');
   const capacity = model==='qwen'?8192:16384;
   fs.writeSync(trace,'2026-11-25 12:00:00.001 agent worker start ctx='+capacity+' backend=metal\n2026-11-25 12:00:00.002 tokens label=initial_system_prompt start=0 len=412\n');
   const marker = token => process.stderr.write(token + '\n');
@@ -562,6 +569,67 @@ async function run() {
         'the history keeps nothing of the turns that were cut');
       assert.ok(!fs.existsSync(freshFile), 'the file of the cut turn went back');
       record('Cutting the whole chat leaves nothing of it in the history');
+
+      // A pasted file: the host writes the copy outside the project, the model
+      // reads the path out of the prompt, and the chat that cites it decides how
+      // long the copy lives. A file the user chose with + is not ours to delete.
+      const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00]);
+      const shot = await call('attachBytes', 1, 'screenshot.png', png);
+      assert(shot, 'the host answers with the path it wrote');
+      assert(fs.existsSync(shot), 'the bytes of the paste are on disk');
+      assert.equal(path.basename(shot), 'screenshot.png');
+      assert.equal(path.basename(path.dirname(path.dirname(shot))), 'attachments',
+        'the copy sits in a folder of the extension');
+      assert(!shot.startsWith(cwd + path.sep), 'and never inside the project');
+      const note = await call('attachBytes', 2, 'notes.md', new Uint8Array(Buffer.from('# notes\n')));
+      assert(fs.existsSync(note), 'the second file is there too');
+      assert.equal(await call('attachBytes', 3, 'empty.png', new Uint8Array(0)), undefined,
+        'an empty file is refused');
+      await waitReady('deepseek', timeout);
+      clearLog();
+      await call('prompt', 'Look at the picture\n\n'
+        + 'Attached images (open each one with view_image before answering):\n' + JSON.stringify(shot)
+        + '\n\nAttached local files (read from disk):\n' + JSON.stringify(note));
+      let sent = '';
+      await waitFor('The paths reach the model', timeout, async () => {
+        sent = promptLog();
+        return sent.includes(shot) && sent.includes(note);
+      });
+      assert(sent.includes(shot) && sent.includes(note), 'both paths reached the model');
+      assert(sent.includes('Attached images'), 'the images are apart from the other files');
+      const titled = await call('status', false);
+      assert.equal(titled.title, 'Look at the picture', 'the title is the text, not the block');
+      await delay(1200);      // the checkpoint of the turn is what remembers the copies
+      const plusFile = path.join(cwd, 'smoke-plus-' + randomBytes(4).toString('hex') + '.txt');
+      fs.writeFileSync(plusFile, 'a file the user chose with +');
+      owned.push(plusFile);
+      const copies = path.dirname(path.dirname(shot));
+      const answerCopies = stub(vscode.window, 'showWarningMessage', (...args) => Promise.resolve(args[2]));
+      try { await call('deleteChat', titled.chatId); } finally { answerCopies(); }
+      assert(!fs.existsSync(shot) && !fs.existsSync(note), 'the copies went away with the chat');
+      assert(fs.existsSync(plusFile), 'a file added with + stays where it is');
+      assert(!fs.readdirSync(copies).some(name => /^[0-9a-f]{8}$/.test(name)),
+        'no empty batch folder is left behind');
+      record('A pasted file reaches the model and goes with its chat');
+
+      // The vision encoder is a file the user points at. Qwen gets it, DeepSeek
+      // starts with exactly the arguments it had before.
+      const encoder = path.join(cwd, 'mmproj-Qwen3.8-Flash-Next-Q8_0.gguf');
+      fs.writeFileSync(encoder, 'a fake mmproj for the smoke');
+      owned.push(encoder);
+      await vscode.workspace.getConfiguration('proxima').update('qwenVisionModel', encoder,
+        vscode.ConfigurationTarget.Global);
+      clearLog();
+      await call('selectModel', 'qwen');
+      await waitReady('qwen', timeout);
+      assert(promptLog().includes('--vision ' + encoder), 'Qwen was started with the encoder');
+      clearLog();
+      await call('selectModel', 'deepseek');
+      await waitReady('deepseek', timeout);
+      assert(!promptLog().includes('--vision'), 'DeepSeek was started without it');
+      await vscode.workspace.getConfiguration('proxima').update('qwenVisionModel', undefined,
+        vscode.ConfigurationTarget.Global);
+      record('The vision encoder goes to Qwen and not to DeepSeek');
     }
     await call('stop');
     await waitFor('Agent stopped', 15_000, async () => (await call('status', false)).phase === 'stopped');

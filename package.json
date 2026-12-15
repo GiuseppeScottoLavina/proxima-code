@@ -206,6 +206,12 @@
         "key": "ctrl+alt+a",
         "mac": "cmd+alt+a",
         "when": "editorHasSelection && isWorkspaceTrusted"
+      },
+      {
+        "command": "editor.action.clipboardPasteAction",
+        "key": "ctrl+v",
+        "mac": "ctrl+v",
+        "when": "focusedView == 'proximaView' && isWorkspaceTrusted"
       }
     ],
     "configuration": {
@@ -246,6 +252,12 @@
           "scope": "machine",
           "default": "",
           "description": "%qwenModel.description%"
+        },
+        "proxima.qwenVisionModel": {
+          "type": "string",
+          "scope": "machine",
+          "default": "",
+          "description": "%qwenVisionModel.description%"
         },
         "proxima.deepseekModel": {
           "type": "string",

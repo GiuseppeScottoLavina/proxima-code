@@ -395,7 +395,27 @@ const italian = {
     "Summary of what the turn did": "Riassunto di ciò che il turno ha fatto",
     "The transcript and its saved state are removed.": "La trascrizione e il suo stato salvato vengono rimossi.",
     "Use this model": "Usa questo modello",
-    ". Start the model again to use it.": ". Riavvia il modello per usarlo."
+    ". Start the model again to use it.": ". Riavvia il modello per usarlo.",
+    "Vision encoder: ": "Encoder di visione: ",
+    "Chats with images start again from the recent text, because the engine cannot save their session yet.": "Le chat con immagini ripartono dal testo recente, perché il motore non può ancora salvarne la sessione.",
+    "Proxima has nowhere to keep this file.": "Proxima non ha una cartella dove tenere questo file.",
+    "The file is empty: ": "Il file è vuoto: ",
+    "The file is larger than 25 MB: ": "Il file è più grande di 25 MB: ",
+    "The image could not be opened: ": "L’immagine non può essere aperta: ",
+    "Only files on this Mac can be attached: ": "Si possono allegare solo file su questo Mac: ",
+    "The file is not available: ": "Il file non è disponibile: ",
+    "Hold Shift to drop files into Proxima": "Tieni premuto Maiusc per rilasciare i file in Proxima",
+    "This model cannot see images: it gets the path, not the picture.": "Questo modello non vede le immagini: riceve il percorso, non l’immagine.",
+    "Open in the editor": "Apri nell’editor",
+    "Open ": "Apri ",
+    "in the editor": "nell’editor",
+    "Saving…": "Salvataggio…",
+    "Remove attachment ": "Rimuovi allegato ",
+    "Attachment removed: ": "Allegato rimosso: ",
+    "The file could not be read.": "Il file non è stato letto.",
+    "A message carries at most 10 attachments.": "Un messaggio porta al massimo 10 allegati.",
+    "Attachment ready: ": "Allegato pronto: ",
+    "Attachment not added: ": "Allegato non aggiunto: ",
 };
 
 function resolveLanguage(preference, editorLanguage) {

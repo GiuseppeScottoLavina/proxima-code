@@ -58,9 +58,10 @@ test('the manifest commands and the extension actions are the same set', () => {
     const actions = actionNames();
     assert.ok(actions.size > 20, 'the action table has ' + actions.size + ' entries');
     assert.deepEqual([...declared].filter(name => !actions.has(name)), [], 'commands the extension does not register');
-    // `transcript` and `history` are API commands for tests and other extensions,
-    // with no palette entry: the chat list itself lives in the webview.
-    const internal = new Set(['transcript', 'history']);
+    // `transcript`, `history` and `attachBytes` are API commands for tests and
+    // other extensions, with no palette entry: the chat list and a pasted file
+    // live in the webview, which talks to the host with messages of its own.
+    const internal = new Set(['transcript', 'history', 'attachBytes']);
     assert.deepEqual([...actions].filter(name => !declared.has(name) && !internal.has(name)), [], 'actions missing from the manifest');
     assert.ok(declared.size > 20, 'the manifest declares ' + declared.size + ' commands');
 });
@@ -72,8 +73,11 @@ test('the manifest placeholders, keybindings and settings are complete', () => {
         keys(english, strip(command.title)); keys(italian, strip(command.title));
     }
     const declared = new Set(manifest.contributes.commands.map(command => command.command));
+    // Ctrl+V in the panel forwards a command of the workbench itself, which the
+    // manifest does not declare: it is how a paste reaches the webview at all.
+    const builtin = new Set(['editor.action.clipboardPasteAction']);
     for (const binding of manifest.contributes.keybindings || []) {
-        assert.ok(declared.has(binding.command), 'keybinding for an unknown command: ' + binding.command);
+        assert.ok(declared.has(binding.command) || builtin.has(binding.command), 'keybinding for an unknown command: ' + binding.command);
         assert.ok(binding.mac, 'a macOS-only extension needs a mac key: ' + binding.command);
         assert.match(binding.when, /isWorkspaceTrusted/, binding.command + ' should wait for a trusted workspace');
     }
