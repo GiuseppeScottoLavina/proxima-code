@@ -158,12 +158,6 @@
         "category": "%category%"
       },
       {
-        "command": "proxima.compact",
-        "title": "%compact.title%",
-        "category": "%category%",
-        "icon": "$(collapse-all)"
-      },
-      {
         "command": "proxima.exportChat",
         "title": "%exportChat.title%",
         "category": "%category%"
@@ -212,12 +206,6 @@
         "key": "ctrl+alt+a",
         "mac": "cmd+alt+a",
         "when": "editorHasSelection && isWorkspaceTrusted"
-      },
-      {
-        "command": "proxima.compact",
-        "key": "ctrl+alt+shift+c",
-        "mac": "cmd+alt+c",
-        "when": "isWorkspaceTrusted"
       }
     ],
     "configuration": {

@@ -39,7 +39,6 @@ function panelHtml(vscode, webview, mediaUri, language = 'en', preference = 'aut
         <div class="actions">
             <div class="menu-group">
                 <div class="menu-header">${attribute(t("Context"))}</div>
-                <button id="compact" type="button" title="${attribute(t("Restart the model with a summary of this chat, freeing context"))}">${attribute(t("Compact context"))}</button>
                 <button id="rewind" type="button" title="${attribute(t("Take the files back to the start of any turn in this chat"))}">${attribute(t("Rewind"))}</button>
                 <button id="clear" type="button" title="${attribute(t("Empty this chat and start the model again"))}">${attribute(t("Clear chat"))}</button>
                 <button id="attach" title="${attribute(t("Insert the active file or selection"))}">${attribute(t("Attach from editor"))}</button>

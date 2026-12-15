@@ -58,7 +58,7 @@ async function waitExited(pid) {
 
 // Executed by Node in a fixture process. One prompt is one task: a JSON line
 // asking to write files inside the isolated working directory, or a plain line
-// (the compaction summary, a resumed chat). Every prompt is appended to the
+// (a resumed chat). Every prompt is appended to the
 // --prompts file, so a test can read what the extension really sent. Ctrl-C on
 // stdin is the panel asking to stop the turn, and a task can ask for a slow
 // answer or a slow exit, which is how a stop during a restart is tested.
@@ -89,17 +89,7 @@ function fakeAgent() {
     if (prompts !== null) fs.writeSync(prompts, line + '\n');
     if (!line.trim()) return;
     if (!line.startsWith('{')) {
-      // The compaction summary writes a part of itself at once and takes the
-      // rest of a second, so the panel can be interrupted while it is written.
-      if (line.includes('Summarize our work')) {
-        // The panel stops the model to restart it with this summary: closing has
-        // to take a moment, so a test can ask for a Stop while it is happening.
-        exitDelay = 1500;
-        process.stdout.write('Partial summary\n');
-        pending = setTimeout(() => answer('Summary of the work'), 1200);
-        return;
-      }
-      answer('Compacted summary');
+      answer('Reply to the plain prompt');
       return;
     }
     const task = JSON.parse(line);
@@ -210,7 +200,7 @@ async function run() {
     await extension.activate();
     const commands = new Set(await vscode.commands.getCommands(true));
     for (const name of ['selectModel', 'status', 'prompt', 'stop', 'changes', 'transcript',
-      'commitTurn', 'rewind', 'sessionMode', 'compact', 'exportChat', 'renameChat', 'deleteChat', 'browseModel',
+      'commitTurn', 'rewind', 'sessionMode', 'exportChat', 'renameChat', 'deleteChat', 'browseModel',
       'interrupt']) {
       assert(commands.has('proxima.' + name), 'Missing command proxima.' + name);
     }
@@ -368,75 +358,6 @@ async function run() {
       assert.equal(asked, 1, 'the second request of the same kind was answered for the session');
       assert.ok(fs.existsSync(approveFile), 'the turn ran to the end');
       record('Session approval answered the second request without asking');
-
-      // A plain restart starts a new chat, so the model needs something to
-      // summarize before /compact has a transcript to work with.
-      const warmName = 'smoke-warm-' + randomBytes(6).toString('hex') + '.txt';
-      const warmFile = path.join(cwd, warmName);
-      owned.push(warmFile);
-      await call('prompt', JSON.stringify({ file: warmName, body: 'warm \u2713\n', reply: 'warm' }));
-      await waitReady('deepseek', timeout, () => assistantContains('Saved warm'));
-
-      // An interrupted compaction must not restart the model with the reply
-      // that came before the summary, nor say the context was freed.
-      const compactPid = (await call('status', false)).pid;
-      const answerCompact = stub(vscode.window, 'showWarningMessage', async (...args) => args[2]);
-      clearLog();
-      const interruptedAfter = (await call('status', false)).turns;
-      const compacting = call('compact');
-      await waitFor('Summary turn is running', timeout, async () => (await call('status', false)).phase === 'busy');
-      await call('interrupt');
-      await compacting;
-      answerCompact();
-      // The interrupted turn is only over when its comparison is done: the next
-      // /compact is allowed to start only after that.
-      await waitFor('Interrupted turn closed', timeout, async () => (await call('status', false)).turns === interruptedAfter + 1);
-      assert.equal((await call('status', false)).pid, compactPid, 'an interrupted compaction keeps the running model');
-      assert.ok(!promptLog().includes('Previous conversation (summary)'), 'the unfinished summary is not pinned');
-      record('An interrupted compaction leaves the context as it was');
-
-      // The same command, once the summary arrives, starts the model again and
-      // hands that summary to the new session.
-      const summaryPid = (await call('status', false)).pid;
-      const answerSummary = stub(vscode.window, 'showWarningMessage', async (...args) => args[2]);
-      clearLog();
-      try { await call('compact'); } finally { answerSummary(); }
-      const compacted = await call('status', false);
-      assert.notEqual(compacted.pid, summaryPid, 'compaction started the model again');
-      assert.equal(compacted.phase, 'ready', 'the notice waits until the model can take a prompt');
-      const afterSummary = 'smoke-after-summary-' + randomBytes(6).toString('hex') + '.txt';
-      await call('prompt', JSON.stringify({ file: afterSummary, body: 'summary \u2713\n', reply: 'summary' }));
-      await waitReady('deepseek', timeout, () => assistantContains('Saved summary'));
-      assert.ok(promptLog().includes('Previous conversation (summary):'), 'the new session was given the summary');
-      assert.ok(promptLog().includes('Summary of the work'), 'the summary text itself went into the prompt');
-      record('Compaction restarted the model with the summary');
-
-      // A Stop during the restart of a compaction must not leave that summary
-      // behind: the next start of this chat continues from its transcript, and
-      // the summary of one compaction does not travel to another chat.
-      const warmAgainName = 'smoke-warm2-' + randomBytes(6).toString('hex') + '.txt';
-      owned.push(path.join(cwd, warmAgainName));
-      await call('prompt', JSON.stringify({ file: warmAgainName, body: 'warm \u2713\n', reply: 'warm' }));
-      await waitReady('deepseek', timeout, () => assistantContains('Saved warm'));
-      const answerStopped = stub(vscode.window, 'showWarningMessage', async (...args) => args[2]);
-      const stoppedCompact = call('compact');
-      await waitFor('Summary turn of the stopped compaction', timeout, async () => (await call('status', false)).phase === 'busy');
-      await waitFor('Restart of the stopped compaction', timeout, async () => (await call('status', false)).phase === 'stopping');
-      await call('stop');
-      await stoppedCompact;
-      answerStopped();
-      await waitFor('Stopped after the interrupted compaction', timeout, async () => (await call('status', false)).phase === 'stopped');
-      await call('selectModel', 'deepseek');
-      await waitReady('deepseek', timeout);
-      clearLog();
-      await call('prompt', 'Continue the work');
-      await waitFor('Prompt after the stopped compaction', timeout, () => promptLog().includes('Continue the work'));
-      assert.ok(!promptLog().includes('Previous conversation (summary)'),
-        'the summary of the stopped compaction did not survive into the next start');
-      assert.ok(promptLog().includes('Previous conversation (recent excerpt)'),
-        'the next start continues from the transcript of the chat');
-      await waitReady('deepseek', timeout);
-      record('A restart after a stopped compaction uses the transcript');
 
       // A delete while the model is still closing must not answer that Stop with
       // a new agent: the chat goes, and the model stays stopped.

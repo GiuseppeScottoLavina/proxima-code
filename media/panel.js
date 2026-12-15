@@ -600,8 +600,6 @@
         $('send').disabled = !!requestedModel || state.phase !== 'ready' || !!state.pending || sentDraft !== null || (!draft.value.trim() && !attachments.length);
         $('stop').disabled = state.phase === 'stopping';
         $('restart').disabled = state.phase === 'stopping';
-        // Compacting needs a quiet, ready model with something to summarize.
-        $('compact').disabled = state.phase !== 'ready' || processing || !!state.pending;
         // Rewind works on any quiet moment of this chat, even after a stop.
         $('rewind').disabled = processing || !!state.pending || !(state.turns > 0);
         $('dot').dataset.phase = state.phase;
@@ -1632,7 +1630,6 @@
     button('undo-all',()=>post('revertAll'));
     button('commit-turn',()=>post('commitTurn'));
     button('keep-all',()=>post('keepChanges'));
-    button('compact',()=>post('compact'));
     button('rewind',()=>post('rewind'));
     button('export-chat',()=>post('exportChat'));
     button('browse-model',()=>post('browseModel'));

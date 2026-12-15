@@ -70,13 +70,11 @@ Proxima reads a short instruction file from the project root and sends it with e
 | ↑ on the first line, ↓ on the last line | Recall submitted prompts. Moving past the newest restores your draft |
 | `Cmd+Alt+O` | Open Proxima and focus the composer |
 | `Cmd+Alt+A` | Attach the editor selection to the chat |
-| `Cmd+Alt+C` | Compact the context |
 | `@` followed by part of a path | Suggest project files and folders. ↑/↓ choose, Enter or Tab insert |
 | **+** | Attach local file references |
 | **Interrupt and send** | Interrupt the current turn, then submit the draft when the agent is ready |
 | Stop (■, while a turn runs) | Cancel the turn at the next native polling point, keeping the model loaded. **Proxima: Interrupt Turn** in the palette runs the same action |
 | **… → Stop model** | End the session and release memory |
-| **… → Compact context** | Restart the model with a summary of this chat, freeing context |
 | **… → Rewind** | Take the files back to the start of any turn in this chat |
 | **… → Export chat** | Save the open transcript as a Markdown file |
 | **… → Choose model file** | Pick the profile's GGUF file with a file picker; start the model again to use it |
@@ -91,7 +89,6 @@ The editor command **Attach Selection to Chat** inserts the active selection. A 
 | `/status` | Show model, phase, PID and project |
 | `/diff` | Choose a changed file from the last turn, or review all changes |
 | `/file` | Insert a reference to the active editor file |
-| `/compact` | Restart the model with a summary of this chat, freeing context |
 | `/commit` | Commit the files from the last turn, using the prompt as the message |
 | `/rewind` | Take the files back to the start of any turn in this chat |
 | `/clear` | Empty this chat and start the model again, so it forgets what was cleared |
@@ -114,7 +111,7 @@ A single row above the composer shows what the agent is doing, with icons and nu
 | Preparing / Running | A tool call is being written, then executed. The row shows the tool's icon and its file or command, for example the terminal icon and `npm test` |
 | Reading tool results | The model processes the output of the tools it ran, with the same progress bar, rate and time left |
 | Writing | The answer is streaming, with generation speed |
-| Compacting context | The agent summarizes older context to free space |
+| Compacting context | The agent is summarizing older context on its own, to free space |
 | Comparing files | The turn ended and the panel compares the project |
 | Saving session | The native snapshot is being written. The agent is already ready; a prompt sent now starts after the save |
 
@@ -133,6 +130,8 @@ A prompt stays pinned while you read its reply. Replies render headings, lists, 
 Below each reply with an answer, **Copy reply** copies it without reasoning and tool output; a reply made only of tool calls has nothing to copy, so it shows only **Send the last prompt again**. On the latest reply, **Send the last prompt again** resubmits your prompt, for example after an interruption. Screen readers announce when a reply completes.
 
 The context ring shows the last native token count. A chat you reopen shows the count its saved native session was left with, before the model runs again; the hover says it is the saved value, and the engine's own measurements take over with the first prefill. Decode speed appears when the trace has enough samples. **Ready** means the model can take another prompt.
+
+Compaction is automatic: when the context gets close to the window, the agent summarizes the older turns itself, without a restart and keeping the prompts you had queued. The row shows **Compacting context** while it does. There is no command for it in the panel; the engine decides when it is needed.
 
 ### Dictation
 

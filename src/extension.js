@@ -543,19 +543,17 @@ function activate(context) {
         if (!opt) return;
         if (!restart && !native && !terminal && session.state.model===key && session.state.mode===mode && session.state.cwd===opt.cwd && ['ready','busy','loading'].includes(session.state.phase)) return;
         if (!(await allowInterrupt())) return;
-        // `summary` is the resume text of a compaction, given to the launch that
-        // performs it instead of kept in a variable: a launch that never starts
-        // a process simply drops it. `asked` is the stop counter of the caller,
-        // so an operation that stopped the model itself can still be cancelled
-        // by a Stop the user asks for while the model closes.
-        const { summary='', asked=stopAsked } = options;
+        // `asked` is the stop counter of the caller, so an operation that
+        // stopped the model itself can still be cancelled by a Stop the user
+        // asks for while the model closes.
+        const { asked=stopAsked } = options;
         await stop();
         await saveChat();
         if (asked !== stopAsked) return;   // the user stopped while the model closed
-        // A restart with keepChat is a compaction or a rewind: the panel keeps
-        // its transcript and the model starts again from the resume text.
+        // A restart with keepChat is a rewind: the panel keeps its transcript
+        // and the model starts again from the resume text.
         const restoring=messages.length > 0 && key===model && opt.cwd===archivedCwd && !native && (!restart || keepChat);
-        if(restoring) resumeText = summary || resumeExcerpt();
+        if(restoring) resumeText = resumeExcerpt();
         model=key; await context.workspaceState.update('model',key);
         if(!restoring){nativeSession=undefined;chatId=require("node:crypto").randomUUID();resumeText="";messages=[];turnStack=emptyStack();savedUsage=lastUsage=undefined;}
         if (disposed) return;
@@ -855,49 +853,6 @@ function activate(context) {
         if (!text) return t('Changes from the last turn');
         return text.length <= 72 ? text : text.slice(0,71).trimEnd()+'…';
     }
-    // Free context without losing the chat: ask the model for a summary, then
-    // restart it with that summary instead of the whole transcript.
-    async function compactContext() {
-        if (terminal) throw Error(t('The native terminal has its own /compact.'));
-        if (session.state.phase !== 'ready' || capturing || turn)
-            throw Error(t('Wait for the model to be ready and finish the current turn.'));
-        if (messages.filter(message=>message.role!=='system').length < 3) throw Error(t('Nothing to compact yet.'));
-        const compact = t('Compact context');
-        if (await vscode.window.showWarningMessage(
-            t('Restart the model with a summary of this chat instead of the whole transcript?'),
-            {modal:true}, compact) !== compact) return;
-        const asked = stopAsked;
-        const before = messages.length;
-        await send(t('Summarize our work in this project so far in up to 25 lines: what changed, the decisions taken, and what is left to do. Do not use tools.'));
-        // send() made this turn; hold it, because turn itself is cleared when
-        // the turn ends and the interruption belongs to it alone.
-        const summaryTurn = turn;
-        await waitForReady();
-        // Only the answer of this turn counts. The last assistant message of the
-        // chat would be the reply from before /compact when the summary turn is
-        // interrupted, and the model would restart with that as its summary.
-        const cancelled = Boolean(summaryTurn?.cancelRequested);
-        const fresh = messages.slice(before).find(message=>message.role==='assistant');
-        const summary = fresh ? answerText(readMessage(fresh)).trim() : '';
-        if (cancelled || !summary) {
-            showNotice(t('Compaction canceled: the summary did not finish, so the context is unchanged.'));
-            return;
-        }
-        nativeSession = undefined;
-        // The restart has to be forced: the model is already ready, and a plain
-        // launch would return at once, leaving the context as full as it was.
-        // The summary goes to this launch alone: a Stop or a start that fails
-        // leaves nothing behind for the next restart of another chat to reuse.
-        await launch(model,false,true,true,{
-            summary: 'Previous conversation (summary):\n'+summary.slice(0,8000), asked });
-        if (stopAsked !== asked) { showNotice(t('Compaction stopped: the model is off and the context is unchanged.')); return; }
-        // session.start resolves when the process is up, not when the model can
-        // take a prompt: wait for that before saying the model is ready.
-        try { await waitForReady(); }
-        catch { showNotice(t('Compaction stopped: the model did not start again.')); return; }
-        append('system', t('Context compacted with a summary of ')+summary.split('\n').length+' '+t('lines. The model is ready.'));
-        sync(true);
-    }
     // Rename a chat. The panel edits the title in the row and passes it, so the
     // prompt is only for the palette command and the native terminal.
     async function renameChat(id, title) {
@@ -1146,8 +1101,8 @@ function activate(context) {
         const actions={
             '/status':()=>report(), '/diff':()=>showChanges(), '/file':()=>attach(false),
             '/reset':()=>launch(model,false,true), '/clear':clearChat,
-            '/compact':()=>compactContext(), '/commit':()=>commitTurn(), '/rewind':()=>rewindChat(),
-            '/help':()=>append('system',t('/status · /diff · /file · /compact · /commit · /rewind · /clear · /reset. Use the native terminal for /save and /switch.'))
+            '/commit':()=>commitTurn(), '/rewind':()=>rewindChat(),
+            '/help':()=>append('system',t('/status · /diff · /file · /commit · /rewind · /clear · /reset. Use the native terminal for /save and /switch.'))
         };
         if(Object.hasOwn(actions,slash)) { await actions[slash](); post({type:'sent',text}); return; }
         if(/^\/(save|list|quit|exit|new|power|think|steer|hints|switch|del|strip|history)(?:\s|$)/.test(slash)) {
@@ -1165,8 +1120,8 @@ function activate(context) {
     }
     // No comments between the keys: the contract test reads this table as the
     // command list, and a comment would hide the key that follows it. Stop is
-    // outside the queue on purpose: a compaction can hold the queue while the
-    // model writes its summary, and Stop is how you leave that wait.
+    // outside the queue on purpose: a running turn holds the queue while the
+    // model works, and Stop is how you leave that wait.
     const actions={
         configure:()=>vscode.commands.executeCommand('workbench.action.openSettings','@ext:proxima.proxima-code'),
         open:()=>vscode.commands.executeCommand("proximaView.focus"),
@@ -1185,7 +1140,6 @@ function activate(context) {
         commitTurn:()=>queue(()=>commitTurn()),
         rewind:()=>queue(()=>rewindChat()),
         sessionMode:value=>queue(()=>chooseMode(value)),
-        compact:()=>queue(()=>compactContext()),
         renameChat:(id,title)=>queue(()=>renameChat(typeof id==='string' ? id : chatId, typeof title==='string' ? title : undefined)),
         deleteChat:id=>queue(()=>deleteChat(typeof id==='string' ? id : chatId)),
         exportChat:()=>exportChat(),
@@ -1277,7 +1231,6 @@ function activate(context) {
                 case 'keepChanges': await diffTask; clearDiffs(); break;
                 case 'commitTurn': await actions.commitTurn();break;
                 case 'rewind': await actions.rewind();break;
-                case 'compact': await actions.compact();break;
                 case 'renameChat': await actions.renameChat(m.id, m.title);break;
                 case 'deleteChat': await actions.deleteChat(m.id);break;
                 case 'exportChat': await actions.exportChat();break;

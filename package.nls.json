@@ -48,7 +48,6 @@
   "commitTurn.title": "Commit Turn Changes",
   "rewind.title": "Rewind Chat",
   "sessionMode.title": "Set Session Mode",
-  "compact.title": "Compact Context",
   "exportChat.title": "Export Chat as Markdown",
   "browseModel.title": "Choose Model File",
   "renameChat.title": "Rename Current Chat",

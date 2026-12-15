@@ -159,7 +159,7 @@ async function main() {
     };
     if (stopAt === 'changes') return finish();
     $('tools').open = true; await wait(30);
-    const actions = document.querySelector('#tools .actions'), item = $('compact'), header = document.querySelector('.menu-header');
+    const actions = document.querySelector('#tools .actions'), item = $('rewind'), header = document.querySelector('.menu-header');
     const controls = [...actions.querySelectorAll('button,select,label')];
     const fits = el => { const r = box(el); return r.right <= box(actions).right + 0.5 && r.left >= box(actions).left - 0.5; };
     report.menu = {
