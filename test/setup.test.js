@@ -74,3 +74,37 @@ test('copied answers leave out reasoning and tools', () => {
   assert.equal(answerText(reply), 'All good.');
   assert.equal(answerText('🛠️ edit a.js\n- x\n+ y\nDone.'), 'Done.');
 });
+
+test('setup check warns about a missing vision encoder instead of failing', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'proxima-setup-'));
+  const agent = path.join(dir, 'proxima-agent');
+  fs.writeFileSync(agent, 'binary +PROXIMA_CANCEL_SUPPORTED', { mode: 0o755 });
+  fs.mkdirSync(path.join(dir, 'metal'));
+  fs.writeFileSync(path.join(dir, 'metal', 'dense.metal'), '');
+  fs.writeFileSync(path.join(dir, 'q.gguf'), 'weights');
+  const values = { agentPath: agent, modelsDirectory: dir, qwenModel: 'q.gguf' };
+  const one = async extra => checkSetup(config({ ...values, ...extra }), { ...host, home: dir });
+  const encoder = items => items.find(item => item.label === 'Qwen vision encoder');
+
+  // Nothing was asked for and nothing is there: the model starts as it always
+  // did, in text only, so the check says what to run and moves on.
+  const absent = encoder(await one({}));
+  assert.equal(absent.status, 'warn');
+  assert.match(absent.detail, /download_model\.sh qwen38-vision/);
+  assert.equal(absent.setting, 'qwenVisionModel');
+
+  // The file the setup script would have left behind is found on its own.
+  fs.writeFileSync(path.join(dir, 'mmproj-Qwen3.8-Flash-Next-Q8_0.gguf'), 'encoder');
+  const found = encoder(await one({}));
+  assert.equal(found.status, 'ok');
+  assert.ok(found.detail.includes('mmproj-Qwen3.8-Flash-Next-Q8_0.gguf'), found.detail);
+
+  // A name that points at nothing is a clear error, not a silent absence, and it
+  // stays a warning: a model that cannot see images is still a working model.
+  const wrong = encoder(await one({ qwenVisionModel: path.join(dir, 'nope.gguf') }));
+  assert.equal(wrong.status, 'warn');
+  assert.ok(wrong.detail.includes('was not found.'), wrong.detail);
+  assert.ok(wrong.detail.includes('nope.gguf'), wrong.detail);
+
+  fs.rmSync(dir, { recursive: true, force: true });
+});
