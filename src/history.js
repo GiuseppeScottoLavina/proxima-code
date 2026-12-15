@@ -104,6 +104,21 @@ function removeCheckpoint(dir,id) {
     fs.rmSync(path.join(dir,id+'.json'),{force:true});
     fs.rmSync(path.join(dir,id+'.blocks'),{recursive:true,force:true});
 }
+/**
+ * The context a saved chat was left with, for the ring to show before the model
+ * runs again. The number only means something for the native session it was
+ * measured with, so a chat without one, or a file saved by an older version that
+ * never recorded it, has nothing to show.
+ * @returns {{used:number,capacity:number}|undefined}
+ */
+function savedContext(chat) {
+    const context = chat?.context;
+    if (!context || !/^[a-f0-9]{40}$/.test(chat.nativeSession || '')) return undefined;
+    const { used, capacity } = context;
+    if (!Number.isFinite(used) || used < 0 || !Number.isFinite(capacity) || capacity <= 0) return undefined;
+    return { used, capacity };
+}
+
 function recentTranscript(messages, maxBytes = 6000, read = message=>message.text) {
     const tail = [];
     let remaining = maxBytes;
@@ -134,4 +149,4 @@ function placeChat(history, current, previous) {
     history.splice(at < 0 ? history.length : at, 0, current);
 }
 
-module.exports={loadHistory,checkpoint,recentTranscript,messageText,removeCheckpoint,placeChat,renameCheckpoint};
+module.exports={loadHistory,checkpoint,recentTranscript,messageText,removeCheckpoint,placeChat,renameCheckpoint,savedContext};

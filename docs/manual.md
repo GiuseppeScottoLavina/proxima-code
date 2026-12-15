@@ -132,7 +132,7 @@ A prompt stays pinned while you read its reply. Replies render headings, lists, 
 
 Below each reply with an answer, **Copy reply** copies it without reasoning and tool output; a reply made only of tool calls has nothing to copy, so it shows only **Send the last prompt again**. On the latest reply, **Send the last prompt again** resubmits your prompt, for example after an interruption. Screen readers announce when a reply completes.
 
-The context ring shows the last native token count. Decode speed appears when the trace has enough samples. **Ready** means the model can take another prompt.
+The context ring shows the last native token count. A chat you reopen shows the count its saved native session was left with, before the model runs again; the hover says it is the saved value, and the engine's own measurements take over with the first prefill. Decode speed appears when the trace has enough samples. **Ready** means the model can take another prompt.
 
 ### Dictation
 

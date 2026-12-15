@@ -1,6 +1,6 @@
 'use strict';
 const vscode = require('vscode');
-const {loadHistory,checkpoint,recentTranscript,messageText,removeCheckpoint,placeChat,renameCheckpoint}=require('./history');
+const {loadHistory,checkpoint,recentTranscript,messageText,removeCheckpoint,placeChat,renameCheckpoint,savedContext}=require('./history');
 const path = require('node:path');
 const {directProfile,absolute} = require('./installation');
 const fs = require('node:fs/promises');
@@ -65,6 +65,10 @@ function activate(context) {
     let stopAsked = 0;
     let sequence = Promise.resolve(), capturing = false, diffVersion = 0, disposed = false;
     let chatId = require('node:crypto').randomUUID(), resumeText = '', nativeSession, archivedCwd = '', voice;
+    // The context the chat was left with: what the ring shows until the engine
+    // measures its own context again, and the value that goes into the saved
+    // chat together with the native session it was measured with.
+    let savedUsage, lastUsage;
     const historyDir=context.storageUri && path.join(context.storageUri.fsPath,'history');
     const legacy=context.workspaceState.get('chatHistory',[]);
     const history=loadHistory(historyDir,legacy);
@@ -87,7 +91,7 @@ function activate(context) {
         const previous=history.find(h=>h.id===chatId);
         const first=messages.find(m=>m.role==='user');
         if (!messages.length || (!first && !previous)) return;
-        const current={id:chatId,model,cwd:archivedCwd || session.state.cwd,title:previous?.title || readMessage(first).slice(0,90),named:previous?.named||undefined,lines:lineTotals(),messages:messages.map(m=>({...m})),nativeSession,time:Date.now()};
+        const current={id:chatId,model,cwd:archivedCwd || session.state.cwd,title:previous?.title || readMessage(first).slice(0,90),named:previous?.named||undefined,lines:lineTotals(),messages:messages.map(m=>({...m})),nativeSession,context:nativeSession&&lastUsage?{used:lastUsage.used,capacity:lastUsage.capacity}:undefined,time:Date.now()};
         if(historyDir) {
             current.messages=checkpoint(historyDir,current);
             messages=current.messages.map(message=>({...message,text:''}));
@@ -121,6 +125,11 @@ function activate(context) {
         assistantId=undefined;
         resumeText=resumeExcerpt();
         nativeSession=/^[a-f0-9]{40}$/.test(h.nativeSession || '') ? h.nativeSession : undefined;
+        // The ring shows the context this chat was left with before the model
+        // runs again. The number belongs to the session that is being restored,
+        // and a chat saved by an older version simply has none.
+        savedUsage=lastUsage=savedContext(h);
+        post({type:'usage',usage:savedUsage && { ...savedUsage, saved: true }});
         clearDiffs();chatLines=savedLines(h.lines);sync(true);showNotice(t('Chat reopened. Start the model to continue this conversation.'));
     }
     async function toggleVoice() {
@@ -145,7 +154,13 @@ function activate(context) {
     }
     const inserts = [], docs = new Map();
     const post = m => { if (viewReady && view && !disposed) void view.webview.postMessage(m); };
-    const state = () => ({ ...(termState || session.state), selectedMode:mode, pending: Boolean(capturing || turn?.finishing), followUpPending:Boolean(interruptDraft || sendingFollowUp), turns: turnStack.entries.length });
+    const state = () => {
+        const s = { ...(termState || session.state), selectedMode:mode, pending: Boolean(capturing || turn?.finishing), followUpPending:Boolean(interruptDraft || sendingFollowUp), turns: turnStack.entries.length };
+        // A reopened chat shows the context it was left with, and a model that
+        // is not running has no sample of its own to answer with.
+        if (!s.usage && savedUsage) s.usage = { ...savedUsage, saved: true };
+        return s;
+    };
     const shortChanges = () => changes.map(({ relativePath, kind, added, removed }) => ({ relativePath, kind, added, removed }));
     const addLines = (total, lines) => ({added: total.added + (lines?.added || 0), removed: total.removed + (lines?.removed || 0)});
     const lineTotals = () => addLines(changes.reduce(addLines, chatLines), liveLines);
@@ -393,6 +408,10 @@ function activate(context) {
     });
     session.on('prefill', progress=>post({type:'prefill', progress:{...progress, at:Date.now()}}));
     session.on('usage', usage=>{
+        lastUsage = usage;
+        // The engine has its own measurement again: from the first prefill the
+        // saved value is no longer what the ring shows.
+        if (usage.metrics) savedUsage = undefined;
         post({type:'usage',usage});
         if (turn && !turn.finishing) { activity.usage(usage.metrics); publishActivity(); }
     });
@@ -538,7 +557,7 @@ function activate(context) {
         const restoring=messages.length > 0 && key===model && opt.cwd===archivedCwd && !native && (!restart || keepChat);
         if(restoring) resumeText = summary || resumeExcerpt();
         model=key; await context.workspaceState.update('model',key);
-        if(!restoring){nativeSession=undefined;chatId=require("node:crypto").randomUUID();resumeText="";messages=[];turnStack=emptyStack();}
+        if(!restoring){nativeSession=undefined;chatId=require("node:crypto").randomUUID();resumeText="";messages=[];turnStack=emptyStack();savedUsage=lastUsage=undefined;}
         if (disposed) return;
         archivedCwd=opt.cwd;engineRoot=opt.protectedRoot;assistantId=undefined; clearDiffs(); if(!restoring) chatLines=savedLines(); sync();
         log.appendLine('\n'+PROFILES[key].label+' · '+opt.cwd);
@@ -558,7 +577,7 @@ function activate(context) {
             void nativeTerminal.processId.then(pid=>{if (nativeTerminal===terminal) {termState.pid=pid;updateState();}});
         } else {
             launchStarted=performance.now();
-            await session.start({...opt, instructions:instructionPrompt(opt.instructions), tuning, nativeSession, mode, snapshotFrequency:config().get('nativeSnapshotFrequency'), measureContext:true});
+            await session.start({...opt, instructions:instructionPrompt(opt.instructions), tuning, nativeSession, mode, snapshotFrequency:config().get('nativeSnapshotFrequency'), measureContext:true, savedUsage});
         }
     }
     let cancelCapture=false;
@@ -717,6 +736,9 @@ function activate(context) {
     // counter of the caller, so a Stop asked during this operation still wins.
     async function restartSession(force=false, asked=stopAsked) {
         nativeSession = undefined;
+        // The session starts again from the transcript, so the context the old
+        // one was left with says nothing about the new one.
+        savedUsage = lastUsage = undefined;
         assistantId = undefined;
         resumeText = resumeExcerpt();
         if (terminal) return;
@@ -1204,7 +1226,7 @@ function activate(context) {
                 case 'ready': viewReady=true;post({type:'promptHistory',items:promptHistory});sync();for(const text of inserts.splice(0)) insert(text);break;
                 case 'searchChat': await searchChat();break;
                 case 'history': await queue(()=>historyAction(m.id));break;
-                case 'fresh': await queue(async()=>{if(!(await allowInterrupt()))return; await stop();await saveChat();chatId=require('node:crypto').randomUUID();resumeText='';nativeSession=undefined;archivedCwd='';messages=[];assistantId=undefined;clearDiffs();chatLines=savedLines();turnStack=emptyStack();sync();});break;
+                case 'fresh': await queue(async()=>{if(!(await allowInterrupt()))return; await stop();await saveChat();chatId=require('node:crypto').randomUUID();resumeText='';nativeSession=undefined;savedUsage=lastUsage=undefined;archivedCwd='';messages=[];assistantId=undefined;clearDiffs();chatLines=savedLines();turnStack=emptyStack();sync();});break;
                 case 'language':
                     await queue(async()=>{
                         if (!['auto','en','it'].includes(m.value)) return;

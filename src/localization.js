@@ -187,6 +187,7 @@ const italian = {
     " tokens": " token",
     " tokens · ": " token · ",
     " tokens · latest ds4 sample": " token · ultima misura ds4",
+    " tokens · where this chat was left": " token · valore salvato di questa chat",
     ", then try again.": ", poi riprova.",
     ". Changes take effect at the next start.": ". Attivi al prossimo avvio.",
     "Agent already in use": "Agente già in uso",

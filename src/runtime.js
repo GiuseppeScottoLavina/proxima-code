@@ -280,9 +280,10 @@ class AgentSession extends EventEmitter {
   /**
    * @param {{model: string, launcherDir?: string, launcher?: string, baseArgs?: string[], env?: Record<string,string>,
    *   cwd: string, protectedRoot?: string, tuning?: object, nativeSession?: string, snapshotFrequency?: string,
-   *   mode?: string, measureContext?: boolean, instructions?: string, readable?: string[]}} options
+   *   mode?: string, measureContext?: boolean, instructions?: string, readable?: string[],
+   *   savedUsage?: {used: number, capacity: number}}} options
    */
-  start({ model, launcherDir, launcher, baseArgs, env, cwd, protectedRoot, tuning, nativeSession, snapshotFrequency, mode = 'edit', measureContext = false, instructions, readable }) {
+  start({ model, launcherDir, launcher, baseArgs, env, cwd, protectedRoot, tuning, nativeSession, snapshotFrequency, mode = 'edit', measureContext = false, instructions, readable, savedUsage }) {
     return this._serialize(async () => {
       const executable = launcher || resolveLauncher(launcherDir, model);
       if (!cwd || !path.isAbsolute(cwd)) throw new Error('Open a local folder to start ds4-agent.');
@@ -312,13 +313,17 @@ class AgentSession extends EventEmitter {
         ended: new Promise(resolve => { resolveEnded = resolve; }),
       };
       this.record = record;
-      if (measureContext) record.beginTurn=require('./context-usage').observeContext(child.stdio[3], usage => {
-        if (this.record === record && !record.stopping) {
-          record.usage = usage;
-          this.state = {...this.state, usage};
-          this.emit('usage', usage);
-        }
-      });
+      if (measureContext) {
+        const observer = require('./context-usage').observeContext(child.stdio[3], usage => {
+          if (this.record === record && !record.stopping) {
+            record.usage = usage;
+            this.state = {...this.state, usage};
+            this.emit('usage', usage);
+          }
+        }, savedUsage);
+        record.beginTurn = observer.beginTurn;
+        record.contextRestored = observer.restored;
+      }
       this._phase('loading');
       const spawned = new Promise((resolve, reject) => {
         child.once('spawn', resolve);
@@ -354,8 +359,8 @@ class AgentSession extends EventEmitter {
         if (token === QUEUE_SUPPORTED) { record.canQueue = true; return; }
         if (token === EVENTS_SUPPORTED) { record.canEvents = true; return; }
         if (token === SUBMIT_SUPPORTED) { record.canSubmit = true; return; }
-        if (token === RESTORED) { this.emit('nativeRestore',true); return; }
-        if (token === RESTORE_FAILED) { this.emit('nativeRestore',false); return; }
+        if (token === RESTORED) { record.contextRestored?.(true); this.emit('nativeRestore',true); return; }
+        if (token === RESTORE_FAILED) { record.contextRestored?.(false); this.emit('nativeRestore',false); return; }
         if (token === SAVE_FAILED) { this.emit('nativeSaveFailed'); return; }
         if (token === CANCEL_SUPPORTED) { record.canCancel = true; return; }
         if (token === CANCEL_ACK) { record.awaitingCancelAck = false; record.awaitingQueue = false; return; }

@@ -36,6 +36,13 @@ if (process.env.PROXIMA_RESTORE_SHA) {
   stderr.write(process.env.PROXIMA_RESTORE_SHA === 'a'.repeat(40)
     ? '+PROXIMA_RESTORED\n' : '+PROXIMA_RESTORE_FAILED\n');
 }
+if (args.includes('--trace')) {
+  // The context trace the panel reads for its ring, written on fd 3.
+  const fs = require('node:fs');
+  const trace = line => fs.writeSync(3, '2026-11-25 12:05:10.021 ' + line + '\n');
+  trace('agent worker start ctx=8192 backend=metal');
+  trace('tokens label=initial_system_prompt start=0 len=150');
+}
 stderr.write('+DWARF');
 setTimeout(() => stderr.write('STAR_WAITING\r\n'), 15);
 process.stdin.setEncoding('utf8');
@@ -222,6 +229,27 @@ test('native session markers survive fragmented stderr and report restore failur
   await session.start({...opts,nativeSession:'b'.repeat(40)});
   await stateWhen(session,s=>s.phase==='ready');
   assert.deepEqual(events,['a'.repeat(40),true,false]);
+});
+
+test('a resumed chat keeps its saved context on the ring while the model starts', async t => {
+  const {session,dir,cwd} = await setup(t);
+  const samples = [];
+  session.on('usage', usage => samples.push(usage));
+  const opts = {model:'qwen', launcherDir:dir, cwd, measureContext:true, savedUsage:{used:5000, capacity:128000}};
+  // The engine has the session back: the ring keeps the saved number, and takes
+  // the capacity from the engine, which is 8192 here, not the saved 128000.
+  await session.start({...opts, nativeSession:'a'.repeat(40)});
+  await stateWhen(session,s=>s.phase==='ready');
+  await new Promise(r=>setTimeout(r,200));
+  assert.ok(samples.length, 'no context sample reached the panel');
+  assert.ok(samples.every(u=>u.used!==150), 'the system prompt alone took the ring');
+  assert.deepEqual(samples.at(-1), {used:5000, capacity:8192});
+  // The session does not come back: the engine's own measurement takes the ring.
+  samples.length = 0;
+  await session.start({...opts, nativeSession:'b'.repeat(40)});
+  await stateWhen(session,s=>s.phase==='ready');
+  await new Promise(r=>setTimeout(r,200));
+  assert.equal(samples.at(-1).used, 150);
 });
 
 test('a busy session forwards one queued prompt and keeps the process alive', async t => {

@@ -5,7 +5,7 @@ const test = require('node:test');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { checkpoint, loadHistory, messageText, renameCheckpoint, recentTranscript } = require('../src/history');
+const { checkpoint, loadHistory, messageText, renameCheckpoint, recentTranscript, savedContext } = require('../src/history');
 
 test('chat resume bounds large transcripts and keeps the latest Unicode text', () => {
     const messages = [
@@ -86,4 +86,26 @@ test('a renamed chat keeps its title when the history is read again', async () =
     // The rename touches the title alone: the transcript is still there.
     assert.equal(messageText(dir, id, reloaded[0].messages[0]), 'hello');
     await fs.rm(dir, { recursive: true, force: true });
+});
+
+test('a saved chat gives back the context it was left with, and an old file gives none', async t => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'proxima-context-'));
+    t.after(() => fs.rm(dir, { recursive: true, force: true }));
+    const id = '11111111-2222-3333-4444-555555555555';
+    const session = 'a'.repeat(40);
+    checkpoint(dir, { id, time: Date.now(), nativeSession: session, context: { used: 5000, capacity: 8192 },
+        messages: [{ id: 1, role: 'user', text: 'question' }] });
+    const [chat] = loadHistory(dir, []);
+    assert.deepEqual(chat.context, { used: 5000, capacity: 8192 });
+    assert.deepEqual(savedContext(chat), { used: 5000, capacity: 8192 });
+    // A chat saved by an older version has no value at all, and opening it is
+    // not an error: there is simply nothing to show.
+    assert.equal(savedContext({ id, time: 1, nativeSession: session, messages: [] }), undefined);
+    // A value only means something for the session it was measured with. A new
+    // chat after a resume has that number in memory but no session of its own.
+    assert.equal(savedContext({ id, context: { used: 5000, capacity: 8192 } }), undefined);
+    assert.equal(savedContext({ id, nativeSession: 'not a sha', context: { used: 5000, capacity: 8192 } }), undefined);
+    assert.equal(savedContext({ id, nativeSession: session, context: { used: 'many', capacity: 8192 } }), undefined);
+    assert.equal(savedContext({ id, nativeSession: session, context: { used: 5000 } }), undefined);
+    assert.equal(savedContext(undefined), undefined);
 });

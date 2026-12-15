@@ -2,9 +2,18 @@
 
 // Only the structural prefix of a native trace record is needed. Discard
 // prompt contents and token text even when a single line spans many chunks.
-function observeContext(stream, publish) {
+function observeContext(stream, publish, saved) {
     let prefix = '', capacity, used, base;
     let timer, started, metrics;
+    // A resumed chat shows the context its saved native session was left with.
+    // The engine measures its own context before it has that session back, and
+    // the first thing it measures is the system prompt alone: that sample is not
+    // the chat's context, so the saved value stays until the engine says the
+    // session is loaded, or that it is not. From the first prefill the engine's
+    // own samples are what count. The capacity always comes from the engine,
+    // which may have changed it.
+    let held = saved && Number.isFinite(saved.used) ? saved.used : undefined;
+    let engine;
     function schedule() {
         if (!timer) timer = setTimeout(flush, 100);
     }
@@ -21,6 +30,13 @@ function observeContext(stream, publish) {
         if (used === value || !capacity) return;
         used = value; schedule();
     }
+    // The engine measured this. While a saved value is shown the measurement is
+    // kept aside, and becomes what the ring shows when the session is not
+    // coming back; the capacity of the engine is used either way.
+    function sample(value) {
+        if (held === undefined) return update(value);
+        engine = value; update(held);
+    }
     function flush() {
         clearTimeout(timer); timer = undefined;
         if (capacity && used !== undefined) publish({used,capacity,...(metrics ? {metrics:{...metrics}} : {})});
@@ -31,14 +47,14 @@ function observeContext(stream, publish) {
         let m;
         if ((m = /^agent worker start ctx=(\d+)/.exec(event))) capacity = Number(m[1]);
         else if ((m = /^tokens label=(?:initial_system_prompt|compacted_transcript) start=\d+ len=(\d+)/.exec(event))) {
-            base = undefined; metrics=undefined; schedule(); update(Number(m[1]));
+            base = undefined; metrics=undefined; schedule(); sample(Number(m[1]));
         } else if ((m = /^prefill tool_round=(\d+) transcript=(\d+)(?: prompt=\d+ cached=(\d+) suffix=(\d+))?/.exec(event))) {
-            base = undefined;
+            base = undefined; held = undefined;
             metrics = {stage:'prefill', round:Number(m[1]), prompt:Number(m[2]), cached:Number(m[3] || 0), generated:0};
             update(metrics.prompt); schedule();
         } else if ((m = /^prefill sync done tool_round=(\d+) prompt=(\d+) cached=(\d+) suffix=(\d+) rc=0 ([\d.]+) ms/.exec(event))) {
             const ms=Number(m[5]), suffix=Number(m[4]);
-            base=Number(m[2]); started=elapsedStamp(line);
+            base=Number(m[2]); started=elapsedStamp(line); held = undefined;
             metrics={stage:'generation',round:Number(m[1]),prompt:base,cached:Number(m[3]),generated:0,prefillTps:ms>0 && suffix>0 ? suffix*1000/ms : null};
             update(base); schedule();
         } else if (base !== undefined && (m = /^token index=(\d+) id=/.exec(event))) {
@@ -61,10 +77,19 @@ function observeContext(stream, publish) {
         }
     });
     stream.once('end', flush);
-    return function beginTurn() {
+    function beginTurn() {
         clearTimeout(timer); timer=undefined;
         metrics=undefined; base=undefined; started=undefined;
         if (capacity && used!==undefined) publish({used,capacity});
-    };
+    }
+    // The engine answered about the saved session: true when it has it back, in
+    // which case the saved value stands, false when it does not, in which case
+    // the engine's own measurement takes the ring back.
+    function restored(ok) {
+        if (held === undefined) return;
+        if (ok) { update(held); return; }
+        held = undefined; update(engine);
+    }
+    return { beginTurn, restored };
 }
 module.exports = {observeContext};

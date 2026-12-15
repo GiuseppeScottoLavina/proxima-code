@@ -175,7 +175,10 @@
         meter.dataset.available=String(Boolean(u));
         meter.dataset.level=percent>=90?'high':percent>=70?'mid':'low';
         const n=v=>v.toLocaleString(language);
-        meter.title=u ? t('Context window')+' · '+percent+t('% used')+'\n'+n(u.used)+t(' of ')+n(u.capacity)+t(' tokens · latest ds4 sample') :
+        // A resumed chat shows the context it was saved with, which is not a
+        // measurement of the model that is running now.
+        meter.title=u ? t('Context window')+' · '+percent+t('% used')+'\n'+n(u.used)+t(' of ')+n(u.capacity)+
+            (u.saved ? t(' tokens · where this chat was left') : t(' tokens · latest ds4 sample')) :
             state.phase==='terminal' ? t('See the native terminal status bar for context usage') : t('Context window · waiting for a sample from ds4');
         meter.setAttribute('aria-label',meter.title);
         renderStats(u, percent);
