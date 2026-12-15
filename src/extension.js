@@ -65,10 +65,12 @@ function activate(context) {
     let stopAsked = 0;
     let sequence = Promise.resolve(), capturing = false, diffVersion = 0, disposed = false;
     let chatId = require('node:crypto').randomUUID(), resumeText = '', nativeSession, archivedCwd = '', voice;
-    // The context the chat was left with: what the ring shows until the engine
-    // measures its own context again, and the value that goes into the saved
-    // chat together with the native session it was measured with.
-    let savedUsage, lastUsage;
+    // The last context the engine measured, which is what the ring shows while
+    // nothing is running and what goes into the saved chat. It only says
+    // something about the chat while the native session it was measured with is
+    // still there: without that the model starts from the transcript again, and
+    // a number from the session before would be a guess.
+    let lastUsage;
     const historyDir=context.storageUri && path.join(context.storageUri.fsPath,'history');
     const legacy=context.workspaceState.get('chatHistory',[]);
     const history=loadHistory(historyDir,legacy);
@@ -128,8 +130,8 @@ function activate(context) {
         // The ring shows the context this chat was left with before the model
         // runs again. The number belongs to the session that is being restored,
         // and a chat saved by an older version simply has none.
-        savedUsage=lastUsage=savedContext(h);
-        post({type:'usage',usage:savedUsage && { ...savedUsage, saved: true }});
+        lastUsage=savedContext(h);
+        post({type:'usage',usage:lastUsage && { ...lastUsage, saved: true }});
         clearDiffs();chatLines=savedLines(h.lines);sync(true);showNotice(t('Chat reopened. Start the model to continue this conversation.'));
     }
     async function toggleVoice() {
@@ -158,7 +160,7 @@ function activate(context) {
         const s = { ...(termState || session.state), selectedMode:mode, pending: Boolean(capturing || turn?.finishing), followUpPending:Boolean(interruptDraft || sendingFollowUp), turns: turnStack.entries.length };
         // A reopened chat shows the context it was left with, and a model that
         // is not running has no sample of its own to answer with.
-        if (!s.usage && savedUsage) s.usage = { ...savedUsage, saved: true };
+        if (!s.usage && nativeSession && lastUsage) s.usage = { used:lastUsage.used, capacity:lastUsage.capacity, saved:true };
         return s;
     };
     const shortChanges = () => changes.map(({ relativePath, kind, added, removed }) => ({ relativePath, kind, added, removed }));
@@ -409,9 +411,6 @@ function activate(context) {
     session.on('prefill', progress=>post({type:'prefill', progress:{...progress, at:Date.now()}}));
     session.on('usage', usage=>{
         lastUsage = usage;
-        // The engine has its own measurement again: from the first prefill the
-        // saved value is no longer what the ring shows.
-        if (usage.metrics) savedUsage = undefined;
         post({type:'usage',usage});
         if (turn && !turn.finishing) { activity.usage(usage.metrics); publishActivity(); }
     });
@@ -555,7 +554,7 @@ function activate(context) {
         const restoring=messages.length > 0 && key===model && opt.cwd===archivedCwd && !native && (!restart || keepChat);
         if(restoring) resumeText = resumeExcerpt();
         model=key; await context.workspaceState.update('model',key);
-        if(!restoring){nativeSession=undefined;chatId=require("node:crypto").randomUUID();resumeText="";messages=[];turnStack=emptyStack();savedUsage=lastUsage=undefined;}
+        if(!restoring){nativeSession=undefined;chatId=require("node:crypto").randomUUID();resumeText="";messages=[];turnStack=emptyStack();lastUsage=undefined;}
         if (disposed) return;
         archivedCwd=opt.cwd;engineRoot=opt.protectedRoot;assistantId=undefined; clearDiffs(); if(!restoring) chatLines=savedLines(); sync();
         log.appendLine('\n'+PROFILES[key].label+' · '+opt.cwd);
@@ -575,7 +574,7 @@ function activate(context) {
             void nativeTerminal.processId.then(pid=>{if (nativeTerminal===terminal) {termState.pid=pid;updateState();}});
         } else {
             launchStarted=performance.now();
-            await session.start({...opt, instructions:instructionPrompt(opt.instructions), tuning, nativeSession, mode, snapshotFrequency:config().get('nativeSnapshotFrequency'), measureContext:true, savedUsage});
+            await session.start({...opt, instructions:instructionPrompt(opt.instructions), tuning, nativeSession, mode, snapshotFrequency:config().get('nativeSnapshotFrequency'), measureContext:true, savedUsage:nativeSession?lastUsage:undefined});
         }
     }
     let cancelCapture=false;
@@ -736,7 +735,7 @@ function activate(context) {
         nativeSession = undefined;
         // The session starts again from the transcript, so the context the old
         // one was left with says nothing about the new one.
-        savedUsage = lastUsage = undefined;
+        lastUsage = undefined;
         assistantId = undefined;
         resumeText = resumeExcerpt();
         if (terminal) return;
@@ -1105,7 +1104,7 @@ function activate(context) {
             '/help':()=>append('system',t('/status · /diff · /file · /commit · /rewind · /clear · /reset. Use the native terminal for /save and /switch.'))
         };
         if(Object.hasOwn(actions,slash)) { await actions[slash](); post({type:'sent',text}); return; }
-        if(/^\/(save|list|quit|exit|new|power|think|steer|hints|switch|del|strip|history)(?:\s|$)/.test(slash)) {
+        if(/^\/(compact|save|list|quit|exit|new|power|think|steer|hints|switch|del|strip|history)(?:\s|$)/.test(slash)) {
             showNotice(t('This command requires the terminal UI. Choose New native terminal to open an interactive session.')); return;
         }
         return send(text);
@@ -1140,6 +1139,7 @@ function activate(context) {
         commitTurn:()=>queue(()=>commitTurn()),
         rewind:()=>queue(()=>rewindChat()),
         sessionMode:value=>queue(()=>chooseMode(value)),
+        history:id=>queue(()=>historyAction(id)),
         renameChat:(id,title)=>queue(()=>renameChat(typeof id==='string' ? id : chatId, typeof title==='string' ? title : undefined)),
         deleteChat:id=>queue(()=>deleteChat(typeof id==='string' ? id : chatId)),
         exportChat:()=>exportChat(),
@@ -1180,7 +1180,7 @@ function activate(context) {
                 case 'ready': viewReady=true;post({type:'promptHistory',items:promptHistory});sync();for(const text of inserts.splice(0)) insert(text);break;
                 case 'searchChat': await searchChat();break;
                 case 'history': await queue(()=>historyAction(m.id));break;
-                case 'fresh': await queue(async()=>{if(!(await allowInterrupt()))return; await stop();await saveChat();chatId=require('node:crypto').randomUUID();resumeText='';nativeSession=undefined;savedUsage=lastUsage=undefined;archivedCwd='';messages=[];assistantId=undefined;clearDiffs();chatLines=savedLines();turnStack=emptyStack();sync();});break;
+                case 'fresh': await queue(async()=>{if(!(await allowInterrupt()))return; await stop();await saveChat();chatId=require('node:crypto').randomUUID();resumeText='';nativeSession=undefined;lastUsage=undefined;archivedCwd='';messages=[];assistantId=undefined;clearDiffs();chatLines=savedLines();turnStack=emptyStack();sync();});break;
                 case 'language':
                     await queue(async()=>{
                         if (!['auto','en','it'].includes(m.value)) return;

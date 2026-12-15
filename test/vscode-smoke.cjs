@@ -79,6 +79,11 @@ function fakeAgent() {
   const ready = () => marker('+DWARFSTAR_WAITING');
   marker('+PROXIMA_CANCEL_SUPPORTED');
   marker('+PROXIMA_QUEUE_SUPPORTED');
+  // The panel hands back the sha of a session it saved. Whether the engine has
+  // it is what decides the context the ring may show, so a test can ask for the
+  // restore to fail.
+  if (process.env.PROXIMA_RESTORE_SHA)
+    marker(process.env.FAKE_RESTORE === 'fail' ? '+PROXIMA_RESTORE_FAILED' : '+PROXIMA_RESTORED');
   ready();
   let exitDelay = 0, pending = null;
   const answer = text => {
@@ -106,6 +111,10 @@ function fakeAgent() {
       setTimeout(() => marker('+PROXIMA_WEB_APPROVAL'), 250);
     }
     exitDelay = task.slowExit || 0;
+    // The context this turn filled, written the way the engine writes it: the
+    // panel reads it as its own measurement of the chat.
+    if (task.context) fs.writeSync(trace, '2026-11-25 12:00:00.003 prefill tool_round=0 transcript=' + task.context + '\n');
+    if (task.save) marker('+PROXIMA_SAVED ' + (process.env.FAKE_SHA || 'a'.repeat(40)));
     if (task.slowReply) pending = setTimeout(() => answer('Saved ' + task.reply), task.slowReply);
     else answer('Saved ' + task.reply);
   };
@@ -358,6 +367,61 @@ async function run() {
       assert.equal(asked, 1, 'the second request of the same kind was answered for the session');
       assert.ok(fs.existsSync(approveFile), 'the turn ran to the end');
       record('Session approval answered the second request without asking');
+
+      // The context ring of a chat with a saved native session: the number the
+      // engine measured stays with the chat across a stop, a start and a reopen,
+      // because it belongs to the session the chat kept.
+      const ringName = 'smoke-ring-' + randomBytes(6).toString('hex') + '.txt';
+      owned.push(path.join(cwd, ringName));
+      const ringChat = (await call('status', false)).chatId;
+      process.env.FAKE_SHA = 'c'.repeat(40);
+      await call('prompt', JSON.stringify({ file: ringName, body: 'ring \u2713\n', reply: 'ring', context: 6420, save: true }));
+      await waitReady('deepseek', timeout, () => assistantContains('Saved ring'));
+      assert.equal((await call('status', false)).usage.used, 6420, 'the engine measure is what the ring shows');
+
+      // Stop and start again: the same chat with the same session, so the ring
+      // keeps the number instead of falling back to the system prompt alone.
+      await call('stop');
+      await waitFor('Stopped with a saved context', timeout, async () => (await call('status', false)).phase === 'stopped');
+      assert.equal((await call('status', false)).usage?.used, 6420, 'a stopped model keeps the number');
+      await call('selectModel', 'deepseek');
+      await waitReady('deepseek', timeout);
+      await waitFor('Restart keeps the saved context', timeout, async () => (await call('status', false)).usage?.used === 6420);
+
+      // Stop again and reopen the chat from the list: the number that went into
+      // the saved chat is still the engine's measure, not the system prompt a
+      // restart measured on the way.
+      await call('stop');
+      await waitFor('Stopped before the reopen', timeout, async () => (await call('status', false)).phase === 'stopped');
+      await call('history', ringChat);
+      assert.equal((await call('status', false)).usage?.used, 6420, 'the reopened chat shows the context it was left with');
+
+      // A restore that fails leaves that number behind: the model starts from
+      // the transcript again, so the engine's own measure is what the ring
+      // shows, and the saved chat does not keep the old number either.
+      process.env.FAKE_RESTORE = 'fail';
+      await call('selectModel', 'deepseek');
+      await waitReady('deepseek', timeout);
+      await waitFor('Engine measure of a session-less start', timeout, async () => (await call('status', false)).usage?.used === 412);
+      await call('stop');
+      await waitFor('Stopped after the failed restore', timeout, async () => (await call('status', false)).phase === 'stopped');
+      assert.notEqual((await call('status', false)).usage?.used, 6420, 'the number of a session that did not come back');
+      await call('history', ringChat);
+      assert.notEqual((await call('status', false)).usage?.used, 6420, 'the saved chat did not keep it either');
+      delete process.env.FAKE_RESTORE;
+
+      // /compact in the composer is the terminal's own command: the panel says
+      // so, and the line never reaches the model.
+      await call('selectModel', 'deepseek');
+      await waitReady('deepseek', timeout);
+      clearLog();
+      const compactTurns = (await call('status', false)).turns;
+      await call('prompt', '/compact');
+      await delay(300);
+      assert.ok(!promptLog().includes('/compact'), 'the model was not given /compact');
+      assert.equal((await call('status', false)).turns, compactTurns, 'no turn started for /compact');
+      delete process.env.FAKE_SHA;
+      record('A chat keeps the context of its session, and /compact stays in the terminal');
 
       // A delete while the model is still closing must not answer that Stop with
       // a new agent: the chat goes, and the model stays stopped.
