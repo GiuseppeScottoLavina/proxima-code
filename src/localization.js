@@ -416,6 +416,8 @@ const italian = {
     "A message carries at most 10 attachments.": "Un messaggio porta al massimo 10 allegati.",
     "Attachment ready: ": "Allegato pronto: ",
     "Attachment not added: ": "Allegato non aggiunto: ",
+    "The model you switched to cannot see images.": "Il modello scelto non vede le immagini.",
+    "The model you switched to can see images.": "Il modello scelto vede le immagini.",
 };
 
 function resolveLanguage(preference, editorLanguage) {

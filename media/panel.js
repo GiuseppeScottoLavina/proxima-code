@@ -736,8 +736,14 @@
         const vision = state.vision;
         state = next || {phase: 'stopped'};
         // Whether the model can see images decides what a chip says, so the
-        // chips are drawn again when the answer changes, model to model.
-        if (state.vision !== vision && attachments.length) drawAttachments();
+        // chips are drawn again when the answer changes, model to model, and a
+        // screen reader hears that the answer changed under it.
+        if (state.vision !== vision && attachments.length) {
+            drawAttachments();
+            announce(state.vision === false
+                ? t('The model you switched to cannot see images.')
+                : t('The model you switched to can see images.'));
+        }
         if(state.phase==='error') presentIssue(state.detail,true);
         if (Object.hasOwn(names, model)) configured = model;
         if (preferred === configured) preferred = null;
