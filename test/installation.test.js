@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
-const {directProfile} = require('../src/installation');
+const {directProfile, readableFolders} = require('../src/installation');
 const {AgentSession} = require('../src/runtime');
 
 test('a configured binary receives the selected GGUF and shader paths in the project cwd', async t => {
@@ -35,4 +35,28 @@ test('a configured binary receives the selected GGUF and shader paths in the pro
     assert.match(args[14],/Session mode: Edit/);
     settings.qwenModel='missing.gguf';
     await assert.rejects(directProfile(config,'qwen'),/qwenModel/);
+});
+
+test('a protected session keeps the engine, the models and the copies readable', () => {
+    const home = '/Users/you';
+    const folders = readableFolders({
+        home, runtime: '/opt/ds4', launcher: '/opt/ds4/launchers', model: '/Users/you/Models',
+        encoder: '/Users/you/Models', attachments: '/Users/you/.config/Code/proxima/attachments'
+    });
+    assert.deepEqual(folders, [
+        '/opt/ds4', '/opt/ds4/launchers', '/Users/you/Models', '/Users/you/Models',
+        '/Users/you/.config/Code/proxima/attachments',
+        '/Users/you/.ds4', '/Users/you/.gitconfig', '/Users/you/.gitignore_global'
+    ]);
+    // The engine keeps the snapshots of a session in ~/.ds4 and reads them back,
+    // so that folder stays readable with the rest of the home hidden. A folder
+    // that is not there, like the encoder of a model without vision, is left out.
+    assert.ok(folders.includes(path.join(home, '.ds4')), 'the engine reads its own snapshots back');
+    assert.deepEqual(readableFolders({ home, runtime: '/opt/ds4', attachments: '/tmp/attachments' }), [
+        '/opt/ds4', '/tmp/attachments',
+        '/Users/you/.ds4', '/Users/you/.gitconfig', '/Users/you/.gitignore_global'
+    ]);
+    assert.deepEqual(readableFolders({ home, runtime: '/opt/ds4' }), [
+        '/opt/ds4', '/Users/you/.ds4', '/Users/you/.gitconfig', '/Users/you/.gitignore_global'
+    ]);
 });

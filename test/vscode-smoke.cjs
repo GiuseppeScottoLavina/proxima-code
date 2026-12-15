@@ -599,6 +599,9 @@ async function run() {
       assert(sent.includes('Attached images'), 'the images are apart from the other files');
       const titled = await call('status', false);
       assert.equal(titled.title, 'Look at the picture', 'the title is the text, not the block');
+      const row = titled.chats.find(chat => chat.id === titled.chatId);
+      assert(row, 'the open chat is in the list');
+      assert.equal(row.title, 'Look at the picture', 'and the row is named the same way');
       await delay(1200);      // the checkpoint of the turn is what remembers the copies
       const plusFile = path.join(cwd, 'smoke-plus-' + randomBytes(4).toString('hex') + '.txt');
       fs.writeFileSync(plusFile, 'a file the user chose with +');
@@ -611,6 +614,30 @@ async function run() {
       assert(!fs.readdirSync(copies).some(name => /^[0-9a-f]{8}$/.test(name)),
         'no empty batch folder is left behind');
       record('A pasted file reaches the model and goes with its chat');
+
+      // The same message quoted in two chats: the copies are cited by both, and
+      // deleting one of the chats leaves the other with a file it still names.
+      const shared = await call('attachBytes', 11, 'shared.png', png);
+      const sharedBlock = 'Attached images (open each one with view_image before answering):\n' + JSON.stringify(shared);
+      const firstChat = (await call('status', false)).chatId;
+      await call('prompt', 'First chat sees it\n\n' + sharedBlock);
+      await waitReady('deepseek', timeout);
+      await delay(1200);      // the checkpoint of the turn is what remembers the copies
+      await call('prompt', '/reset');
+      await waitReady('deepseek', timeout);
+      const secondChat = (await call('status', false)).chatId;
+      assert.notEqual(secondChat, firstChat, 'the second chat is a chat of its own');
+      await call('prompt', 'Second chat sees it\n\n' + sharedBlock);
+      await waitReady('deepseek', timeout);
+      await delay(1200);
+      const answerFirst = stub(vscode.window, 'showWarningMessage', (...args) => Promise.resolve(args[2]));
+      try { await call('deleteChat', firstChat); } finally { answerFirst(); }
+      assert(fs.existsSync(shared), 'a copy another chat still cites is left alone');
+      const answerLast = stub(vscode.window, 'showWarningMessage', (...args) => Promise.resolve(args[2]));
+      try { await call('deleteChat', secondChat); } finally { answerLast(); }
+      assert(!fs.existsSync(shared), 'the copies go with the last chat that cites them');
+      await waitReady('deepseek', timeout);
+      record('A copy stays while another chat still cites it');
 
       // The vision encoder is a file the user points at. Qwen gets it, DeepSeek
       // starts with exactly the arguments it had before.

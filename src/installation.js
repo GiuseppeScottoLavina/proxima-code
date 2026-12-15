@@ -87,4 +87,22 @@ async function visionEncoder(config,model,fallbackDir) {
 /** The arguments that hand the encoder to the engine, for Qwen only. */
 const visionArgs = (model,file)=>model==='qwen' && file ? ['--vision',file] : [];
 
-module.exports = {absolute,directProfile,visionEncoder,visionArgs,ENCODER};
+/**
+ * The folders a protected session may still read. proxima.hideHomeFromAgent
+ * hides the home folder from the agent's file reads, so everything the engine
+ * needs has to be named here: the runtime it starts from and the launcher
+ * script /bin/sh reads, the model and the vision encoder, the copies Proxima
+ * keeps of pasted files, the session snapshots of ~/.ds4 the engine reads back,
+ * and the two git files without which a commit fails or the project's ignore
+ * rules quietly stop applying. A folder that is not there is left out.
+ * @param {{home:string, runtime?:string, launcher?:string, model?:string, encoder?:string, attachments?:string}} folders
+ * @returns {string[]}
+ */
+function readableFolders({home, runtime, launcher, model, encoder, attachments}) {
+    return [runtime, launcher, model, encoder, attachments,
+        path.join(home, '.ds4'),
+        path.join(home, '.gitconfig'),
+        path.join(home, '.gitignore_global')].filter(Boolean);
+}
+
+module.exports = {absolute,directProfile,visionEncoder,visionArgs,readableFolders,ENCODER};

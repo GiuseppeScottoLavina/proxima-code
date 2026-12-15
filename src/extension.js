@@ -2,7 +2,7 @@
 const vscode = require('vscode');
 const {loadHistory,checkpoint,recentTranscript,messageText,removeCheckpoint,placeChat,renameCheckpoint,savedContext}=require('./history');
 const path = require('node:path');
-const {directProfile,absolute,visionEncoder,visionArgs} = require('./installation');
+const {directProfile,absolute,visionEncoder,visionArgs,readableFolders} = require('./installation');
 const fs = require('node:fs/promises');
 const { stripVTControlCharacters } = require('node:util');
 const {StreamParser,TurnActivity,visibleText,excerptText,answerText}=require('./activity');
@@ -99,6 +99,18 @@ function activate(context) {
     }
     /** The batch folders every saved chat still refers to. */
     const citedBatches = () => new Set(history.flatMap(citedBy));
+    /**
+     * The batches a chat can still reach, the open one included even when its
+     * newest message has not reached its checkpoint yet. Two chats quoting the
+     * same message share the same copies, and deleting one of them leaves the
+     * other with a file it still names.
+     */
+    const stillCited = () => {
+        const found = citedBatches();
+        if (attachmentsDir) for (const message of messages)
+            for (const batch of batchesIn(readMessage(message), attachmentsDir)) found.add(batch);
+        return found;
+    };
     async function removeAttachments(batches) {
         if (!attachmentsDir) return;
         for (const batch of batches) {
@@ -131,14 +143,17 @@ function activate(context) {
         .then(gone=>{ if(gone?.length) log.appendLine('Removed '+gone.length+' old attachment folder(s).'); })
         .catch(()=>{});
     const readMessage = message => messageText(historyDir,chatId,message);
-    const liveTranscript = () => messages.map(message=>{
+    /** What the panel needs of one message: the text the model reads, the text
+        a reader sees instead of it, and the files between the two as thumbnails
+        the webview can show. The same fields go with a live message, so a chat
+        shows its thumbnails at once and not after a reload. */
+    const messageFields = message => {
         const text=readMessage(message);
-        // The model reads the paths; the chat shows thumbnails in their place,
-        // so the panel gets the text without the block beside the full text.
         const {display,images,files}=splitBlock(text);
         const list = names => names.map(file=>({path:file,uri:attachmentUri(file)}));
-        return {id:message.id,role:message.role,text,display,images:list(images),files:list(files)};
-    });
+        return {text,display,images:list(images),files:list(files)};
+    };
+    const liveTranscript = () => messages.map(message=>({id:message.id,role:message.role,...messageFields(message)}));
     const resumeExcerpt = () => recentTranscript(messages,6000,message=>excerptText(readMessage(message)));
     let checkpointTimer;
     function saveChat() {
@@ -146,7 +161,7 @@ function activate(context) {
         const previous=history.find(h=>h.id===chatId);
         const first=messages.find(m=>m.role==='user');
         if (!messages.length || (!first && !previous)) return;
-        const current={id:chatId,model,cwd:archivedCwd || session.state.cwd,title:previous?.title || readMessage(first).slice(0,90),named:previous?.named||undefined,lines:lineTotals(),messages:messages.map(m=>({...m})),nativeSession,context:nativeSession&&lastUsage?{used:lastUsage.used,capacity:lastUsage.capacity}:undefined,time:Date.now()};
+        const current={id:chatId,model,cwd:archivedCwd || session.state.cwd,title:previous?.title || visibleLine(readMessage(first)).slice(0,90),named:previous?.named||undefined,lines:lineTotals(),messages:messages.map(m=>({...m})),nativeSession,context:nativeSession&&lastUsage?{used:lastUsage.used,capacity:lastUsage.capacity}:undefined,time:Date.now()};
         if(historyDir) {
             current.messages=checkpoint(historyDir,current);
             messages=current.messages.map(message=>({...message,text:''}));
@@ -154,9 +169,12 @@ function activate(context) {
         placeChat(history,current,previous);
         const evicted=history.splice(30);
         if(historyDir) for(const old of evicted){
+            // The folders are read before the checkpoint goes: once the messages
+            // are gone nothing remembers which copies this chat was citing.
+            const batches = citedBy(old);
             removeCheckpoint(historyDir,old.id);
             // A chat leaving the history takes the files it pasted with it.
-            void removeAttachments(citedBy(old));
+            void removeAttachments(batches);
         }
         if(!historyDir || evicted.some(old=>legacy.some(h=>h.id===old.id))) return context.workspaceState.update('chatHistory',history.slice());
     }
@@ -315,7 +333,11 @@ function activate(context) {
             messages.push(item);
         }
         item.text = (item.text || '') + text;
-        post({type:'append', id:item.id, role, text});
+        // A prompt with attachments is shown with thumbnails the moment it is
+        // sent, so the fields of the message travel with the text it is handed.
+        const fields = role==='user' ? messageFields(item) : null;
+        post({type:'append', id:item.id, role, text,
+            display:fields?.display, images:fields?.images, files:fields?.files});
         return item.id;
     }
     function queue(action) {
@@ -358,16 +380,15 @@ function activate(context) {
         // has no vision and the engine refuses to start when it gets one.
         const encoder = await visionEncoder(config(),key,profile.modelFile && path.dirname(profile.modelFile));
         if (encoder.error) throw Error(t('Vision encoder: ')+encoder.error);
-        const readable = config().get('hideHomeFromAgent',false)
-            ? [runtime, launcherFile && path.dirname(launcherFile), profile.modelFile && path.dirname(profile.modelFile),
-               // The encoder sits with the models, and the pasted files sit under
-               // the home: both are hidden by this setting unless named here.
-               encoder.file && path.dirname(encoder.file), attachmentsDir,
-               // git has to read its own configuration: without ~/.gitconfig a
-               // commit fails for want of an identity, and ~/.gitignore_global
-               // would quietly stop applying to the project.
-               path.join(home,'.gitconfig'), path.join(home,'.gitignore_global')].filter(Boolean)
-            : undefined;
+        // The encoder sits with the models and the pasted files sit under the
+        // home, so both are hidden by this setting unless named with the rest.
+        const readable = config().get('hideHomeFromAgent',false) ? readableFolders({
+            home, runtime,
+            launcher: launcherFile && path.dirname(launcherFile),
+            model: profile.modelFile && path.dirname(profile.modelFile),
+            encoder: encoder.file && path.dirname(encoder.file),
+            attachments: attachmentsDir
+        }) : undefined;
         const instructions = await readInstructions(cwd,{
             setting: config().get('instructions','auto'),
             maxBytes: config().get('instructionsBytes',8192)
@@ -858,7 +879,7 @@ function activate(context) {
             const lines = totals([entry]);
             return {
                 index,
-                label: entry.prompt ? entry.prompt.split('\n')[0].slice(0,72) : t('A turn with no prompt'),
+                label: entry.prompt ? visibleLine(entry.prompt).slice(0,72) : t('A turn with no prompt'),
                 description: entry.changes.length
                     ? entry.changes.length+' '+t(entry.changes.length===1 ? 'file' : 'files')+
                       ' · +'+lines.added+' · −'+lines.removed
@@ -938,9 +959,11 @@ function activate(context) {
         clearDiffs();
         showNotice(t('Committed ')+result.sha+' · '+result.paths+' '+t(result.paths===1 ? 'file changed' : 'files changed')+'.'+gone);
     }
-    /** First line of the prompt, short enough for `git log --oneline`. */
+    /** First line of the prompt, short enough for `git log --oneline`. A turn
+        that carried only attachments has no text of its own: the default
+        message says what it can, instead of naming the block of paths. */
     function commitMessage(prompt) {
-        const line = String(prompt || '').replace(/\r/g,'').split('\n').map(part=>part.trim()).filter(Boolean)[0] || '';
+        const line = splitBlock(prompt).display.replace(/\r/g,'').split('\n').map(part=>part.trim()).filter(Boolean)[0] || '';
         const text = line.replace(/^(plan mode|read mode):/i,'').replace(/\s+/g,' ').trim();
         if (!text) return t('Changes from the last turn');
         return text.length <= 72 ? text : text.slice(0,71).trimEnd()+'…';
@@ -1009,7 +1032,8 @@ function activate(context) {
         }
         history.splice(at,1);
         if (historyDir) removeCheckpoint(historyDir,id);
-        await removeAttachments(batches);
+        const kept = stillCited();
+        await removeAttachments(batches.filter(batch => !kept.has(batch)));
         await persistHistory();
         post({type:'historyList',items:history.map(({id,title,time,model})=>({id,title,time,model})),chatId});
         showNotice(t('Chat deleted: ')+chat.title);
@@ -1041,11 +1065,17 @@ function activate(context) {
         if (named) return named;
         const first = messages.find(message=>message.role==='user');
         if (!first) return t('New chat');
-        // The block of paths is not the title of a chat: a chat that opens with
-        // a screenshot is named for the picture, not for the block around it.
-        const {display,images,files} = splitBlock(readMessage(first));
-        const line = display.split('\n')[0].slice(0,90);
-        return line || path.basename([...images,...files][0] || '') || t('New chat');
+        return visibleLine(readMessage(first)).slice(0,90) || t('New chat');
+    }
+    /** The first line a reader sees of a prompt: its own text, with the block of
+        paths taken off, or the name of the first file when that block is all the
+        message holds. The title of a chat, the message of a commit and the list
+        of a rewind all ask for the same thing, so none of them shows the block
+        of paths by accident. */
+    function visibleLine(text) {
+        const { display, images, files } = splitBlock(text);
+        const line = display.split('\n').map(part => part.trim()).filter(Boolean)[0] || '';
+        return line || path.basename([...images, ...files][0] || '');
     }
     /** A message for the Markdown export: the text, then the files it names. */
     function attachmentText(text) {

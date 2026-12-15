@@ -1431,9 +1431,12 @@
                     chip.append(name);
                     record.fileRow.append(chip);
                 }
-            record.body.append(record.fileRow);
+            // Outside the body on purpose: the fold that hides a long prompt
+            // clips the body, and a short message with attachments is meant to
+            // be seen whole, thumbnails included.
+            record.body.after(record.fileRow);
         }
-        if (text.length < item.text.length) {
+        if (text.length < shown.length) {
             if (record.preview) finishLine(record,false);
             record.limitNotice = el('small');
             record.limitNotice.textContent = t('Display limit reached. Set Max Response Characters to 0 to show the full response.');

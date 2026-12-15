@@ -11,7 +11,7 @@ const path = require('node:path');
 const os = require('node:os');
 const {
     recognise, needsConversion, dimensions, resample, safeName, uniqueName, batchId,
-    save, cleanOrphans, splitBlock, batchesIn, MAX_BYTES, PER_MESSAGE, IMAGE_LIMITS
+    save, thumbnail, cleanOrphans, splitBlock, batchesIn, MAX_BYTES, PER_MESSAGE, IMAGE_LIMITS
 } = require('../src/attachments');
 const { visionEncoder, visionArgs } = require('../src/installation');
 
@@ -183,6 +183,55 @@ test('the block of attachments comes off the message and the paths stay with the
     assert.equal(plain.display, 'The patch is Attached\nand the log too');
     assert.deepEqual(plain.images, []);
     assert.deepEqual(splitBlock('').display, '');
+});
+
+test('a quoted line of the message is not the block, and a path is read as JSON', () => {
+    // The user's own quoted line stays where it is: only the block Proxima
+    // writes comes off the end, and that begins at one of its headers.
+    const quoted = splitBlock('Fix this string:\n\n"ciao"\n\nAttached images (open each one with view_image before answering):\n"/a/b.png"');
+    assert.equal(quoted.display, 'Fix this string:\n\n"ciao"');
+    assert.deepEqual(quoted.images, ['/a/b.png']);
+    // A path with a quote or a backslash is written as JSON and read back the
+    // same way; cutting between the first and the last quote would not be.
+    const odd = '/tmp/a "quoted" \ back.png';
+    const escaped = splitBlock('x\n\nAttached local files (read from disk):\n' + JSON.stringify(odd));
+    assert.deepEqual(escaped.files, [odd]);
+    // A line that only begins with the word is not a header, so nothing is cut.
+    const prose = splitBlock('Attached images of the year\n\n"/a.png"');
+    assert.equal(prose.display, 'Attached images of the year\n\n"/a.png"');
+    assert.deepEqual(prose.images, []);
+});
+
+test('a chip of a file outside the folder gets a shrunk copy to show', async t => {
+    const dir = await temp(t);
+    const project = await temp(t);
+    const original = path.join(project, 'photo.png');
+    await fs.writeFile(original, png(4000, 3000));
+    const calls = [];
+    const run = (program, args, options, done) => {
+        calls.push(args);
+        const out = args.indexOf('--out');
+        if (out >= 0) fss.writeFileSync(args[out + 1], png(128, 96));
+        done(null, '', '');
+    };
+    const batch = batchId();
+    const taken = new Set();
+    const thumb = await thumbnail({ dir, batch, taken, name: 'photo.png', file: original, convert: { run } });
+    assert.ok(thumb.startsWith(path.join(dir, batch) + path.sep), 'the copy sits in the attachments folder');
+    assert.equal(path.basename(thumb), 'photo-thumb.png');
+    assert.ok(calls.some(call => call[0] === '-s' && call[1] === 'format' && call[2] === 'png'), 'the copy is a PNG');
+    assert.ok(calls.some(call => call.indexOf('--resampleHeightWidthMax') >= 0), 'and shrunk, for a chip is not a viewer');
+    assert.ok(await fs.readFile(original), 'the original is still there');
+    assert.equal((await fs.stat(original)).size, png(4000, 3000).length, 'and unchanged');
+    // The name is marked as taken, so a file written into the same folder after
+    // it cannot land on top of the thumbnail.
+    assert.ok(taken.has('photo-thumb.png'));
+    // A copy that sips cannot make is no reason to refuse the file itself.
+    const second = batchId();
+    const failing = await thumbnail({ dir, batch: second, taken: new Set(), name: 'x.png', file: original,
+        convert: { run: (program, args, options, done) => done(Error('sips died'), '', 'broken') } });
+    assert.equal(failing, '');
+    assert.equal((await fs.readdir(path.join(dir, second))).length, 0, 'nothing is left behind');
 });
 
 test('a chat knows its attachments because their paths are in its messages', async t => {

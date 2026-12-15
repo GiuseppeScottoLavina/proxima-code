@@ -207,56 +207,83 @@ async function cleanOrphans(dir, cited, { now = Date.now(), maxAge = ORPHAN_AGE,
     return gone;
 }
 
-const HEADER = /^Attached (images|local files|copies)\b/;
 const QUOTED = /^"(.*)"$/;
-const BLOCK_LINE = /^Attached |^".*"$|^\s*$/;
+/** A header Proxima writes: a list ends with a colon, the note about copies
+    names itself. Anything else that merely begins with the word is the user's. */
+const HEADER = line => /^Attached (images|local files)\b.*:\s*$/.test(line) || /^Attached copies\b/.test(line);
+
+/**
+ * A small PNG of an image, for the webview to show on a chip. The webview may
+ * only read files of the extension's own folders, so a file of the project or
+ * of the Desktop needs a copy of itself shrunk to fit: the original is only
+ * read here, and nothing outside the attachments folder is ever written.
+ * @param {{dir:string, batch:string, taken?:Set<string>, name:string, file:string,
+ *   size?:number, convert?:{run?:Function,program?:string,timeout?:number}}} options
+ * @returns {Promise<string>} the path of the thumbnail, or '' when sips cannot make one
+ */
+async function thumbnail({ dir, batch, taken = new Set(), name, file, size = 128, convert }) {
+    if (!dir || !batch || !file) return '';
+    const folder = path.join(dir, batch);
+    const filename = uniqueName(taken, safeName(name).replace(/\.[^.]+$/, '') + '-thumb.png');
+    const target = path.join(folder, filename);
+    try {
+        await fs.mkdir(folder, { recursive: true, mode: 0o700 });
+        await sips(['-s', 'format', 'png', '--resampleHeightWidthMax', String(size), file, '--out', target], convert);
+        await fs.chmod(target, 0o600);
+        return target;
+    } catch {
+        await fs.rm(target, { force: true }).catch(() => {});
+        return '';
+    }
+}
 
 /**
  * Take the attachment block off the end of a message. The model reads the
  * paths, but the chat, its title and its Markdown export show thumbnails
  * instead, so they need the text without the block.
+ *
+ * Only the block Proxima writes is taken off: it begins at a header flush
+ * against an empty line, runs to the end of the message, and holds nothing but
+ * headers, paths written as JSON and empty lines. A message that ends with a
+ * quoted path of its own keeps it, because there is no header above it.
  * @returns {{display:string, images:string[], files:string[], copies:boolean}}
  */
 function splitBlock(text) {
-    const lines = String(text == null ? '' : text).split('\n');
-    let start = lines.length;
-    let header = false;
-    while (start > 0 && BLOCK_LINE.test(lines[start - 1])) {
-        if (HEADER.test(lines[start - 1])) header = true;
-        start--;
-    }
-    // A block needs a header and a path, and sits behind a blank line: a
-    // message that merely ends with the word "Attached" keeps its text.
-    const block = lines.slice(start);
-    // The scan takes the empty line above the block as well; the block begins
-    // at its first real line, and the line before it has to be empty.
-    while (block.length && !block[0].trim()) { block.shift(); start++; }
-    const paths = block.filter(line => QUOTED.test(line.trim()));
-    const plain = { display: String(text == null ? '' : text).replace(/\s+$/, ''), images: [], files: [], copies: false };
-    if (!header || !paths.length || (start > 0 && lines[start - 1].trim())) return plain;
-    let list = null;
-    const images = [], files = [];
-    let copies = false;
-    for (const line of block) {
-        const value = line.trim();
-        if (HEADER.test(value)) {
-            list = /^Attached images\b/.test(value) ? images : /^Attached local files\b/.test(value) ? files : null;
-            if (/^Attached copies\b/.test(value)) copies = true;
-            continue;
+    const raw = String(text == null ? '' : text);
+    const lines = raw.split('\n');
+    const plain = { display: raw.replace(/\s+$/, ''), images: [], files: [], copies: false };
+    /** Read the block from `start` on, or say the lines are not one. */
+    const block = start => {
+        const images = [], files = [];
+        let list = null, header = false, copies = false, paths = 0;
+        for (const line of lines.slice(start)) {
+            if (HEADER(line)) {
+                list = /^Attached images\b/.test(line) ? images : /^Attached local files\b/.test(line) ? files : null;
+                if (/^Attached copies\b/.test(line)) copies = true;
+                header = true;
+                continue;
+            }
+            if (!line.trim()) continue;
+            if (!QUOTED.test(line) || !list) return null;
+            let file;
+            try { file = JSON.parse(line); } catch { return null; }
+            if (typeof file !== 'string' || !file) return null;
+            list.push(file);
+            paths++;
         }
-        const match = value.match(QUOTED);
-        if (match && list) list.push(match[1]);
+        if (!header || !paths) return null;
+        return { display: lines.slice(0, start).join('\n').replace(/\s+$/, ''), images, files, copies };
+    };
+    for (let i = 0; i < lines.length; i++) {
+        if (!HEADER(lines[i])) continue;
+        // The block is set off from the text by an empty line of its own.
+        if (i && lines[i - 1].trim()) continue;
+        const found = block(i);
+        if (found) return found;
     }
-    return { display: lines.slice(0, start).join('\n').replace(/\s+$/, ''), images, files, copies };
+    return plain;
 }
 
-/**
- * The batch folders a text cites, which is how a chat knows which attachments
- * belong to it: the paths are in its messages, so nothing else has to be kept.
- * @param {string} text
- * @param {string} dir the attachments folder
- * @returns {string[]} batch names, without duplicates
- */
 function batchesIn(text, dir) {
     if (!dir) return [];
     const root = dir.endsWith(path.sep) ? dir : dir + path.sep;
@@ -273,5 +300,5 @@ function batchesIn(text, dir) {
 module.exports = {
     MAX_BYTES, PER_MESSAGE, ORPHAN_AGE, IMAGE_LIMITS, ENCODER, SIPS,
     recognise, needsConversion, dimensions, resample, safeName, batchId, uniqueName,
-    sips, save, cleanOrphans, splitBlock, batchesIn
+    sips, save, thumbnail, cleanOrphans, splitBlock, batchesIn
 };
