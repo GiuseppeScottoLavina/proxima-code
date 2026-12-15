@@ -39,7 +39,10 @@ async function waitReady(model, timeout, matches = () => true) {
   return waitFor('Ready ' + model, timeout, async () => {
     const s = await call('status', false);
     if (s.phase === 'error') throw new Error('Agent error while waiting for ' + model);
-    if (s.model === model && s.phase === 'ready' && await matches()) return s;
+    // A turn that is still closing has its files on their way to the rewind
+    // stack: ready is not enough, a test that reads the stack right after has
+    // to wait for the closing to be over.
+    if (s.model === model && s.phase === 'ready' && !s.pending && await matches()) return s;
     return false;
   });
 }
@@ -377,7 +380,7 @@ async function run() {
       process.env.FAKE_SHA = 'c'.repeat(40);
       await call('prompt', JSON.stringify({ file: ringName, body: 'ring \u2713\n', reply: 'ring', context: 6420, save: true }));
       await waitReady('deepseek', timeout, () => assistantContains('Saved ring'));
-      assert.equal((await call('status', false)).usage.used, 6420, 'the engine measure is what the ring shows');
+      await waitFor('Engine measure of the turn', timeout, async () => (await call('status', false)).usage?.used === 6420);
 
       // Stop and start again: the same chat with the same session, so the ring
       // keeps the number instead of falling back to the system prompt alone.
