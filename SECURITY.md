@@ -25,7 +25,7 @@ macOS privacy permissions (Apple Menu → *Privacy & Security* → *Files and Fo
 
 ## Trust model
 
-Everything the agent does runs as your user, with your account's permissions, and the model decides what to run. A file it reads, a page it fetches or a command's own output can contain text that steers it, so treat tool results as untrusted input. The mitigations are the mode sandbox, the confirmation before a mode with more access, the per-turn diff with one-click undo, Chrome starting only after you approve it, and the fact that you review and commit the turn yourself. **Commit the turn** adds and commits only the files the turn touched, never the files you had staged. Project instructions (`PROXIMA.md`, `AGENTS.md` or `CLAUDE.md`) are given to the agent for the whole session and follow the same rule: they are your own file, so keep them yours.
+Everything the agent does runs as your user, with your account's permissions, and the model decides what to run. A file it reads, a page it fetches or a command's own output can contain text that steers it, so treat tool results as untrusted input. The mitigations are the mode sandbox, the confirmation before a mode with more access, the per-turn diff with one-click undo, Chrome starting only after you approve it, and the fact that you review and commit the turn yourself. **Commit the turn** adds and commits only the files the turn touched, never the files you had staged. Project instructions (`PROXIMA.md` or `AGENTS.md`) are given to the agent for the whole session and follow the same rule: they are your own file, so keep them yours.
 
 ## Other safeguards
 

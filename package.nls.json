@@ -53,7 +53,7 @@
   "browseModel.title": "Choose Model File",
   "renameChat.title": "Rename Current Chat",
   "deleteChat.title": "Delete Current Chat",
-  "instructions.markdownDescription": "Persistent project instructions given to the agent in every turn. **auto** reads the first of `PROXIMA.md`, `AGENTS.md` or `CLAUDE.md` in the project folder. Enter another path to choose the file, relative to the project, or **off** to disable. The file costs context tokens on every turn.",
+  "instructions.markdownDescription": "Persistent project instructions given to the agent in every turn. **auto** reads `PROXIMA.md`, or `AGENTS.md` if there is none, in the project folder. Enter another path to choose the file, relative to the project, or **off** to disable. The file costs context tokens on every turn.",
   "instructionsBytes.description": "Maximum size of the project instructions sent to the agent. Longer files are cut at a line boundary.",
   "hideHomeFromAgent.markdownDescription": "Hide the rest of your home folder from the agent's file reads, so it sees the project and the engine but not files such as `~/.ssh` or `~/Library`. Listing and metadata still work. Turn it on to keep secrets out of reach; turn it off if the engine needs to read something in your home."
 }

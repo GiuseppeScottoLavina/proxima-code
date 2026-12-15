@@ -53,7 +53,7 @@
   "browseModel.title": "Scegli file modello",
   "renameChat.title": "Rinomina chat corrente",
   "deleteChat.title": "Elimina chat corrente",
-  "instructions.markdownDescription": "Istruzioni di progetto persistenti date all’agente a ogni turno. **auto** legge il primo di `PROXIMA.md`, `AGENTS.md` o `CLAUDE.md` nella cartella del progetto. Inserisci un percorso per scegliere il file, relativo al progetto, oppure **off** per disattivare. Il file occupa token di contesto a ogni turno.",
+  "instructions.markdownDescription": "Istruzioni di progetto persistenti date all’agente a ogni turno. **auto** legge `PROXIMA.md` o, se manca, `AGENTS.md` nella cartella del progetto. Inserisci un percorso per scegliere il file, relativo al progetto, oppure **off** per disattivare. Il file occupa token di contesto a ogni turno.",
   "instructionsBytes.description": "Dimensione massima delle istruzioni di progetto inviate all’agente. I file più lunghi sono tagliati a inizio riga.",
   "hideHomeFromAgent.markdownDescription": "Nasconde il resto della cartella home alle letture dell’agente: vede il progetto e il motore ma non file come `~/.ssh` o `~/Library`. Le elencazioni e i metadati restano disponibili. Attivala per tenere i segreti fuori portata; disattivala se il motore deve leggere qualcosa nella home."
 }

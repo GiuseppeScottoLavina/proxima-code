@@ -8,8 +8,8 @@ const test = require('node:test');
 const { readInstructions, instructionPrompt, candidates, clamp } = require('../src/instructions');
 
 test('the instruction setting gives candidates, one file, or none', () => {
-    assert.deepEqual(candidates('auto'), ['PROXIMA.md', 'AGENTS.md', 'CLAUDE.md']);
-    assert.deepEqual(candidates(undefined), ['PROXIMA.md', 'AGENTS.md', 'CLAUDE.md']);
+    assert.deepEqual(candidates('auto'), ['PROXIMA.md', 'AGENTS.md']);
+    assert.deepEqual(candidates(undefined), ['PROXIMA.md', 'AGENTS.md']);
     assert.deepEqual(candidates('off'), []);
     assert.deepEqual(candidates('docs/AGENT.md'), ['docs/AGENT.md']);
     assert.deepEqual(candidates('docs\\AGENT.md'), ['docs/AGENT.md']);
@@ -22,16 +22,20 @@ test('instructions are found in order, cut at the budget, and described', async 
     const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'proxima-instructions-')));
     t.after(() => fs.rm(root, { recursive: true, force: true }));
     assert.equal(await readInstructions(root), undefined);
-    await fs.writeFile(path.join(root, 'CLAUDE.md'), 'Use tabs.\r\n');
+    // A file written for another agent is read only when the setting names it.
+    await fs.writeFile(path.join(root, 'CLAUDE.md'), 'Use the Task tool.');
+    assert.equal(await readInstructions(root), undefined);
+    assert.equal((await readInstructions(root, { setting: 'CLAUDE.md' })).text, 'Use the Task tool.');
+    await fs.writeFile(path.join(root, 'AGENTS.md'), 'Use tabs.\r\n');
     const found = await readInstructions(root);
-    assert.equal(found.name, 'CLAUDE.md');
+    assert.equal(found.name, 'AGENTS.md');
     assert.equal(found.text, 'Use tabs.');
     assert.equal(found.bytes, 9);
     assert.equal(found.truncated, false);
     // The project's own name wins over the other conventions.
     await fs.writeFile(path.join(root, 'PROXIMA.md'), 'Run npm test before finishing.');
     assert.equal((await readInstructions(root)).name, 'PROXIMA.md');
-    assert.match(instructionPrompt(found), /Project instructions from CLAUDE\.md[\s\S]*Use tabs\./);
+    assert.match(instructionPrompt(found), /Project instructions from AGENTS\.md[\s\S]*Use tabs\./);
     assert.equal(instructionPrompt(undefined), '');
     assert.equal(instructionPrompt({ text: '', name: 'AGENTS.md' }), '');
     // A file named by the setting must exist; auto mode stays quiet.
@@ -57,15 +61,15 @@ test('long instruction files are cut on a line boundary', async t => {
 test('a folder named like an instruction file is skipped, not read', async t => {
     const root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'proxima-instructions-dir-')));
     t.after(() => fs.rm(root, { recursive: true, force: true }));
-    await fs.mkdir(path.join(root, 'AGENTS.md'));
-    await fs.writeFile(path.join(root, 'CLAUDE.md'), 'Keep it small.');
-    assert.equal((await readInstructions(root)).name, 'CLAUDE.md');
-    await assert.rejects(readInstructions(root, { setting: 'AGENTS.md' }), /not found: AGENTS\.md/);
+    await fs.mkdir(path.join(root, 'PROXIMA.md'));
+    await fs.writeFile(path.join(root, 'AGENTS.md'), 'Keep it small.');
+    assert.equal((await readInstructions(root)).name, 'AGENTS.md');
+    await assert.rejects(readInstructions(root, { setting: 'PROXIMA.md' }), /not found: PROXIMA\.md/);
     // An empty file is not an instruction file, and './name' is a valid setting.
-    await assert.rejects(readInstructions(root, { setting: 'PROXIMA.md' }), /not found/);
-    await fs.writeFile(path.join(root, 'PROXIMA.md'), '  \n');
-    assert.equal((await readInstructions(root, { setting: 'PROXIMA.md' })).text, '');
-    assert.equal((await readInstructions(root, { setting: './CLAUDE.md' })).text, 'Keep it small.');
+    await assert.rejects(readInstructions(root, { setting: 'EMPTY.md' }), /not found/);
+    await fs.writeFile(path.join(root, 'EMPTY.md'), '  \n');
+    assert.equal((await readInstructions(root, { setting: 'EMPTY.md' })).text, '');
+    assert.equal((await readInstructions(root, { setting: './AGENTS.md' })).text, 'Keep it small.');
 });
 
 test('the byte budget never exceeds the hard maximum', async t => {

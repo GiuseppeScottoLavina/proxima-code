@@ -8,9 +8,10 @@ const fs = require('node:fs/promises');
 const path = require('node:path');
 const { within } = require('./references');
 
-// Auto order: Proxima's own name, then the cross-tool standard, then the name
-// used by Claude Code. The first file that exists wins.
-const AUTO_NAMES = ['PROXIMA.md', 'AGENTS.md', 'CLAUDE.md'];
+// Auto order: Proxima's own name, then the cross-tool standard. The first file
+// that exists wins. A file written for one other agent, like CLAUDE.md, is read
+// only when the setting names it.
+const AUTO_NAMES = ['PROXIMA.md', 'AGENTS.md'];
 const DEFAULT_BYTES = 8192;
 const MAX_BYTES = 262144;
 
