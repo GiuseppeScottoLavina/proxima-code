@@ -393,7 +393,6 @@ const italian = {
     "Reasoning and tool output are left out.": "Ragionamento e output degli strumenti esclusi.",
     "Save this chat as a Markdown file": "Salva questa chat in un file Markdown",
     "Summary of what the turn did": "Riassunto di ciò che il turno ha fatto",
-    "The model returned no summary, so the context is unchanged.": "Il modello non ha restituito un riassunto: il contesto resta invariato.",
     "The transcript and its saved state are removed.": "La trascrizione e il suo stato salvato vengono rimossi.",
     "Use this model": "Usa questo modello",
     ". Start the model again to use it.": ". Riavvia il modello per usarlo."
