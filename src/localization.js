@@ -418,6 +418,7 @@ const italian = {
     "Attachment not added: ": "Allegato non aggiunto: ",
     "The model you switched to cannot see images.": "Il modello scelto non vede le immagini.",
     "The model you switched to can see images.": "Il modello scelto vede le immagini.",
+    "Pasted image": "Immagine incollata",
 };
 
 function resolveLanguage(preference, editorLanguage) {

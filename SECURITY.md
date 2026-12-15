@@ -49,7 +49,7 @@ Everything the agent does runs as your user, with your account's permissions, an
 | Diff snapshots in Git projects | Blob and tree objects in the repository's object store, through a temporary index. Your index and refs are never changed; Git removes the objects during garbage collection |
 | Project instructions | Read from the project root at each session start. Proxima never writes to the file |
 | Exported chat | A Markdown file in the folder you choose; nothing is exported automatically |
-| Pasted and dropped files | An `attachments` folder in the extension's workspace storage, one subfolder per message, files at 0600. Deleted with the chat that cites them, or when that chat leaves the history; a folder no chat cites is removed a week after it was written. Files attached with **+** are read in place and never deleted |
+| Pasted and dropped files | An `attachments` folder in the extension's workspace storage, one subfolder per message, files at 0600. Deleted with the chat that cites them, or when that chat leaves the history; a folder no chat cites is removed a week after it was written. A copy is shared when two chats cite the same message, and files attached with **+** are read in place: only the copies Proxima makes of them, for the model or for the chip, are deleted with the chat |
 
 ## Reporting a vulnerability
 

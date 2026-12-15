@@ -78,6 +78,7 @@ const syncFor = count => ({
     state: {
         phase: 'ready', model: 'deepseek', mode: 'edit', selectedMode: 'edit', cwd: '/Users/you/projects/exporter',
         pid: 4242, canCancel: true, canQueue: true, chatId: 'chat-current', title: 'Refactor the export command', named: true, chats: 6,
+        vision: false, visionBy: { qwen: true, deepseek: false },
         usage: { used: 7310, capacity: 16384, metrics: { stage: 'finished', round: 2, prompt: 6890, cached: 6120, generated: 420, generationTps: 21.4, prefillTps: 310 } }
     },
     activity: { kind: 'idle', summary: { duration: 48200, firstOutput: 1400, tools: 3, tokens: 812 } },
@@ -121,13 +122,25 @@ window.acquireVsCodeApi = () => {
     const state = { current: saved };
     const picture = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
     window.__picture = picture;
+    window.__gone = [];
+    // A second sync, for a test that wants to see what the panel asks then.
+    window.__sync = () => send(${JSON.stringify(sync)});
     return { getState: () => state.current, setState(value) { state.current = value; sessionStorage.setItem('proxima-ui', JSON.stringify(value)); }, postMessage(m) {
         window.__posted.push(m);
         if (m.type === 'ready' && first) { first = false; setTimeout(() => send(${JSON.stringify(sync)}), 0); }
         // The host writes the bytes away and answers with the path it chose.
         if (m.type === 'attachBytes') setTimeout(() => send({ type: 'attachmentSaved', id: m.id, name: m.name,
             path: '/Users/you/Library/Proxima/attachments/ab12cd34/' + m.name, image: /\.(png|jpe?g|gif|webp|heic|tiff)$/i.test(m.name || ''), uri: picture }), 20);
-        if (m.type === 'attachPaths') setTimeout(() => send({ type: 'files', paths: m.paths }), 20);
+        const isImage = f => ['png', 'jpg', 'jpeg', 'gif', 'webp', 'heic', 'tiff'].includes(String(f).split('.').pop().toLowerCase());
+        if (m.type === 'attachPaths') setTimeout(() => send({ type: 'files', items: (m.paths || []).map(file => ({
+            path: file, name: file.split('/').pop(), image: isImage(file),
+            uri: isImage(file) ? picture : '', copy: false })) }), 20);
+        // A chip can outlive its file. The host answers only with what is gone;
+        // a test marks a path as gone by naming it so.
+        if (m.type === 'checkAttachments') setTimeout(() => {
+            const gone = (m.paths || []).filter(p => (window.__gone || []).includes(p) || p.includes('/gone'));
+            if (gone.length) send({ type: 'attachmentsGone', paths: gone });
+        }, 20);
         // The extension answers the same way for the list, a rename and a delete.
         if (m.type === 'history' && !m.id) setTimeout(() => send(listMessage()), 0);
         if (m.type === 'renameChat') { const chat = chats.find(item => item.id === m.id); if (chat) { chat.title = m.title; chat.named = true; } setTimeout(() => send(listMessage()), 0); }
@@ -394,6 +407,93 @@ async function main() {
     await wait(60);
     report.drag.postedPaths = (window.__posted.filter(m => m.type === 'attachPaths').slice(-1)[0] || {}).paths || null;
     report.drag.afterDrop = { hintShown: !$('drop-hint').hidden, highlighted: document.body.classList.contains('dropping') };
+
+    // What the host really sends when a prompt with an attachment goes out. The
+    // thumbnails have to be there at once, not after a reload of the chat, and a
+    // short message with attachments has to be seen whole: the fold that hides
+    // a long prompt clips the body, so the row of thumbnails is not in it.
+    const receive = data => window.dispatchEvent(new MessageEvent('message', { data }));
+    const shotPath = '/Users/you/Library/Proxima/attachments/ab12cd34/shot.png';
+    const nl = String.fromCharCode(10);
+    const blockText = 'Look at the picture' + nl + nl +
+        'Attached copies: Proxima saved these in its own folder.' + nl + nl +
+        'Attached images (open each one with view_image before answering):' + nl + JSON.stringify(shotPath);
+    receive({ type: 'append', id: 71, role: 'user', text: blockText, display: 'Look at the picture',
+        images: [{ path: shotPath, uri: window.__picture }], files: [] });
+    await wait(80);
+    const sentMsg = [...document.querySelectorAll('#messages article[data-role="user"]')].slice(-1)[0];
+    const msgBody = sentMsg.querySelector('.render-block');
+    report.append = {
+        thumb: !!sentMsg.querySelector('.message-thumb img'),
+        text: msgBody.textContent.trim(),
+        pathsShown: msgBody.textContent.includes('Attached copies'),
+        foldHidden: sentMsg.querySelector('.prompt-fold').hidden,
+        long: sentMsg.hasAttribute('data-prompt-long'),
+        noLimitNotice: !sentMsg.querySelector('small'),
+        // A chip and the box it sits above are not allowed to touch each other.
+        gap: Math.round(box($('draft')).y - box($('attachments')).bottom)
+    };
+    // A long prompt with attachments still folds, and its thumbnails stay put.
+    const longText = 'A long prompt to fold the body of the message. '.repeat(12).trim();
+    receive({ type: 'append', id: 72, role: 'user', text: longText + nl + nl + blockText, display: longText,
+        images: [{ path: shotPath, uri: window.__picture }], files: [] });
+    await wait(80);
+    const longMsg = [...document.querySelectorAll('#messages article[data-role="user"]')].slice(-1)[0];
+    report.append.longFold = { long: longMsg.hasAttribute('data-prompt-long'),
+        thumb: !!longMsg.querySelector('.message-thumb img'),
+        foldHidden: longMsg.querySelector('.prompt-fold').hidden === false };
+
+    // A file from the Explorer keeps its own path; an image arrives with a copy
+    // the webview may show, and a file that is not an image keeps its icon.
+    await removeAll();
+    document.dispatchEvent(drag('dragenter', false));
+    document.dispatchEvent(drag('drop', true, { 'application/vnd.code.uri-list':
+        'file:///Users/you/project/photo.HEIC' + nl + 'file:///Users/you/project/notes.md' }));
+    await wait(150);
+    const dropped = chips();
+    report.drop = {
+        count: dropped.length,
+        firstThumb: !!dropped[0].querySelector('.chip-thumb img'),
+        firstName: dropped[0].querySelector('.chip-name').textContent,
+        secondIcon: !!dropped[1].querySelector('.chip-icon'),
+        secondThumb: !!dropped[1].querySelector('.chip-thumb'),
+        paths: (posted('attachPaths').slice(-1)[0] || {}).paths || null
+    };
+    // The other shapes a drop from the workbench can take.
+    const alt = (type, data) => {
+        const dt = new DataTransfer();
+        dt.items.add(file('notes.md', 'text/markdown'));
+        dt.setData(type, data);
+        document.dispatchEvent(new DragEvent('dragenter', { dataTransfer: dt, bubbles: true, cancelable: true }));
+        document.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, shiftKey: true, bubbles: true, cancelable: true }));
+    };
+    await removeAll();
+    alt('resourceurls', JSON.stringify(['file:///Users/you/project/a.md', 'file:///Users/you/project/b.md']));
+    await wait(150);
+    report.drop.resourceurls = (posted('attachPaths').slice(-1)[0] || {}).paths || null;
+    await removeAll();
+    alt('codeeditors', JSON.stringify([{ resource: 'file:///Users/you/project/c.md' }]));
+    await wait(150);
+    report.drop.codeeditors = (posted('attachPaths').slice(-1)[0] || {}).paths || null;
+    // One message carries ten attachments, whether they were pasted or dropped.
+    await removeAll();
+    alt('resourceurls', JSON.stringify(Array.from({ length: 12 }, (unused, i) => 'file:///Users/you/project/f' + i + '.md')));
+    await wait(200);
+    report.drop.capped = chips().length;
+    // Two screenshots from the clipboard are not both named image.png.
+    await removeAll();
+    paste([file('image.png', 'image/png'), file('image.png', 'image/png')]);
+    await wait(200);
+    report.paste.named = chips().map(chip => chip.querySelector('.chip-name').textContent);
+    await removeAll();
+    // A chip whose file went away is taken off when the host says so.
+    document.dispatchEvent(drag('dragenter', false));
+    document.dispatchEvent(drag('drop', true, { 'application/vnd.code.uri-list':
+        'file:///Users/you/project/gone.png' + nl + 'file:///Users/you/project/keep.md' }));
+    await wait(150);
+    receive({ type: 'attachmentsGone', paths: ['/Users/you/project/gone.png'] });
+    await wait(80);
+    report.gone = { names: chips().map(chip => chip.querySelector('.chip-name').textContent) };
     finish();
 }
 main().catch(e => { report.error = String((e && e.stack) || e); finish(); });

@@ -27,7 +27,8 @@ const reports = skip ? {} : {
     menuShort: at('menu', { language: 'en', theme: 'dark', width: 280, height: 420 }),
     bar: [240, 330, 386].flatMap(width => ['it', 'en'].map(language =>
         Object.assign({ width, language }, withChanges(12, { language, theme: 'dark', width }).changes))),
-    narrow: run({ language: 'it', theme: 'light', width: 240 })
+    narrow: run({ language: 'it', theme: 'light', width: 240 }),
+    english: run({ language: 'en', theme: 'dark', width: 320 })
 };
 
 test('the chat list reads as a session list, in Italian', { skip }, () => {
@@ -283,32 +284,108 @@ test('a narrow panel keeps its chips inside, in the light theme as well', { skip
 // The composer survives a reload of the webview: the chips are still there, and
 // a model that cannot see images says so on the chip.
 test('the chips survive a reload, and a blind model says so', { skip }, async () => {
-    const paste = () => `(() => {
+    const paste = (name) => `(() => {
         const dt = new DataTransfer();
-        dt.items.add(new File([new Uint8Array([137, 80, 78, 71])], 'shot.png', { type: 'image/png' }));
+        dt.items.add(new File([new Uint8Array([137, 80, 78, 71])], '${name}', { type: 'image/png' }));
         document.getElementById('draft').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
     })()`;
     const count = () => 'document.querySelectorAll("#attachments .chip").length';
     const blind = () => 'document.querySelector("#attachments .chip")?.dataset.blind || "off"';
     const seen = await withPage({ language: 'en', theme: 'dark', width: 320 }, async page => {
         await page.sleep(500);     // the page has to be there before anything is asked of it
-        await page.evaluate(paste());
+        await page.evaluate(paste('shot.png'));
+        await page.evaluate(paste('gone.png'));
         await page.sleep(250);
         const before = await page.evaluate(count());
         await page.send('Page.reload');
         await page.sleep(900);
         const after = await page.evaluate(count());
         const thumb = await page.evaluate('!!document.querySelector("#attachments .chip-thumb img")');
+        const names = await page.evaluate('[...document.querySelectorAll("#attachments .chip-name")].map(n => n.textContent).join(",")');
         await page.evaluate(`window.dispatchEvent(new MessageEvent('message', { data: { type: 'state', state: { phase: 'ready', model: 'deepseek', vision: false } } }))`);
         await page.sleep(120);
         const marked = await page.evaluate(blind());
         await page.evaluate(`window.dispatchEvent(new MessageEvent('message', { data: { type: 'state', state: { phase: 'ready', model: 'qwen', vision: true } } }))`);
         await page.sleep(120);
-        return { before, after, thumb, marked, cleared: await page.evaluate(blind()) };
+        return { before, after, thumb, names, marked, cleared: await page.evaluate(blind()) };
     });
-    assert.equal(seen.before, 1);
-    assert.equal(seen.after, 1, 'the chip comes back after a reload of the webview');
+    assert.equal(seen.before, 2, 'both pasted files are in the composer');
+    assert.equal(seen.after, 1, 'the chip of the file that is gone does not come back');
+    assert.equal(seen.names, 'shot.png', 'the host was asked, and answered which path is left');
     assert.equal(seen.thumb, true);
     assert.equal(seen.marked, 'true', 'a model without vision marks the chip');
     assert.equal(seen.cleared, 'off', 'and the mark goes when the model can see again');
+});
+
+// A message with an attachment is shown with its thumbnails the moment it is
+// sent, from the same append message the host really posts, and the block of
+// paths stays out of the chat.
+test('a sent message shows its thumbnails at once, whole', { skip }, () => {
+    const append = reports.list.append;
+    assert.equal(append.thumb, true, 'the thumbnails come with the message, not with a reload');
+    assert.equal(append.text, 'Look at the picture');
+    assert.equal(append.pathsShown, false, 'the block of paths is what the model reads, not what the chat shows');
+    assert.equal(append.foldHidden, true, 'a short message is not folded');
+    assert.equal(append.long, false, 'a row of thumbnails does not make a long prompt');
+    assert.equal(append.noLimitNotice, true, 'the display limit counts the text the reader sees');
+    assert.ok(append.gap >= 4, 'the chips do not touch the composer: ' + append.gap);
+    assert.equal(append.longFold.long, true, 'a long prompt still folds');
+    assert.equal(append.longFold.thumb, true, 'and its thumbnails stay in sight');
+});
+
+test('a dropped file keeps its path, an image gets a thumbnail and ten is ten', { skip }, () => {
+    const drop = reports.list.drop;
+    assert.deepEqual(drop.paths, ['/Users/you/project/photo.HEIC', '/Users/you/project/notes.md']);
+    assert.equal(drop.firstThumb, true, 'the chip of an image shows the picture the webview can read');
+    assert.equal(drop.secondIcon, true, 'a file that is not an image keeps its icon');
+    assert.equal(drop.secondThumb, false);
+    assert.deepEqual(drop.resourceurls, ['/Users/you/project/a.md', '/Users/you/project/b.md'],
+        'resourceurls hands over a list of URI strings');
+    assert.deepEqual(drop.codeeditors, ['/Users/you/project/c.md'],
+        'codeeditors wraps its URIs in tab objects');
+    assert.equal(drop.capped, 10, 'a drop stops at ten attachments, as a paste does');
+    assert.deepEqual(reports.list.gone.names, ['keep.md'], 'a chip whose file went away is taken off');
+});
+
+test('two screenshots from the clipboard are not named the same', { skip }, () => {
+    assert.deepEqual(reports.english.paste.named, ['Pasted image.png', 'Pasted image 2.png']);
+    assert.deepEqual(reports.list.paste.named, ['Immagine incollata.png', 'Immagine incollata 2.png']);
+    assert.deepEqual(reports.narrow.paste.named, ['Immagine incollata.png', 'Immagine incollata 2.png']);
+});
+
+// What a chip says about images follows the model the message would go to: the
+// one that runs, when one runs, and the one the selector is on otherwise.
+test('the chip follows the model the message would go to', { skip }, async () => {
+    const seen = await withPage({ language: 'en', theme: 'dark', width: 320 }, async page => {
+        await page.sleep(500);
+        await page.evaluate(`(() => {
+            const dt = new DataTransfer();
+            dt.items.add(new File([new Uint8Array([137, 80, 78, 71])], 'shot.png', { type: 'image/png' }));
+            document.getElementById('draft').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+        })()`);
+        await page.sleep(250);
+        const blind = () => 'document.querySelector("#attachments .chip")?.dataset.blind || "off"';
+        const state = data => `window.dispatchEvent(new MessageEvent('message', { data: { type: 'state', state: ${data} } }))`;
+        // Nothing is running and the selector is on Qwen, which has its encoder.
+        const choose = name => `(() => { const select = document.getElementById('model'); select.value = '${name}'; select.dispatchEvent(new Event('change', { bubbles: true })); })()`;
+        await page.evaluate(choose('qwen'));
+        await page.evaluate(state(`{ phase: 'stopped', model: 'qwen', visionBy: { qwen: true, deepseek: false } }`));
+        await page.sleep(120);
+        const qwen = await page.evaluate(blind());
+        // The selector moves to DeepSeek: the next message goes to a model that
+        // cannot see it, and the chip says so before anything is started.
+        await page.evaluate(choose('deepseek'));
+        await page.sleep(120);
+        const chosen = await page.evaluate(blind());
+        // A model that is running answers with how it was started, not with what
+        // a setting says about it now: an encoder set half way through a session
+        // does not give eyes to a model that started without one.
+        await page.evaluate(state(`{ phase: 'ready', model: 'qwen', vision: false, visionBy: { qwen: false, deepseek: false } }`));
+        await page.sleep(120);
+        const running = await page.evaluate(blind());
+        return { qwen, chosen, running };
+    });
+    assert.equal(seen.qwen, 'off', 'Qwen with its encoder sees the picture');
+    assert.equal(seen.chosen, 'true', 'the chip follows the model the selector is on');
+    assert.equal(seen.running, 'true', 'a running model answers with how it was started');
 });

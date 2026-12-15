@@ -42,8 +42,19 @@
         .filter(item => item && item.path && !item.saving)
         .map(item => ({ path: item.path, name: item.name || baseName(item.path), image: !!item.image,
             uri: item.uri || '', copy: !!item.copy }));
-    let saving = 0, saveToken = 0;
-    const blindModel = () => state.vision === false;
+    let saving = 0, saveToken = 0, pathsChecked = false;
+    // Whether the model can see images. While one runs the answer is how it was
+    // started, not what a setting says about it now; with nothing running it is
+    // the answer for the profile the selector is on, which is where the next
+    // message would go.
+    const visionFor = () => {
+        const map = state.visionBy;
+        if (!map) return state.vision;
+        const key = ['ready','busy','loading','stopping'].includes(state.phase)
+            ? state.model : (preferred || configured || state.model);
+        return Object.hasOwn(map, key) ? Boolean(map[key]) : state.vision;
+    };
+    const blindModel = () => visionFor() === false;
     function drawAttachments() {
         const box = $('attachments');
         box.replaceChildren();
@@ -96,10 +107,14 @@
             box.append(chip);
         }
     }
-    function addPaths(paths) {
-        const fresh = paths.filter(path => !attachments.some(item => item.path === path));
-        attachments.push(...fresh.map(path => ({ path, name: baseName(path), image: looksLikeImage(path), uri: '' })));
+    function addItems(items) {
+        const fresh = items.filter(item => item.path && !attachments.some(other => other.path === item.path));
+        const room = Math.max(0, PER_MESSAGE - attachments.length);
+        const taken = fresh.slice(0, room);
+        attachments.push(...taken.map(item => ({ path: item.path, name: item.name || baseName(item.path),
+            image: item.image ?? looksLikeImage(item.path), uri: item.uri || '', copy: !!item.copy })));
         drawAttachments(); refreshControls(); persist();
+        if (taken.length < fresh.length) notice(t('A message carries at most 10 attachments.'));
     }
     function attachmentBlock() {
         const ready = attachments.filter(item => item.path);
@@ -733,14 +748,14 @@
     }
     function applyState(next, model) {
         if(next?.phase!=='error' && (state.phase==='error' || next?.phase==='loading')) clearIssue();
-        const vision = state.vision;
+        const vision = visionFor();
         state = next || {phase: 'stopped'};
         // Whether the model can see images decides what a chip says, so the
         // chips are drawn again when the answer changes, model to model, and a
         // screen reader hears that the answer changed under it.
-        if (state.vision !== vision && attachments.length) {
+        if (visionFor() !== vision && attachments.length) {
             drawAttachments();
-            announce(state.vision === false
+            announce(visionFor() === false
                 ? t('The model you switched to cannot see images.')
                 : t('The model you switched to can see images.'));
         }
@@ -1717,6 +1732,9 @@
     });
     $('model').addEventListener('change', () => {
         preferred = $('model').value;
+        // The chip says what the chosen model can do with an image, and that
+        // changes with the selector even while nothing is running.
+        drawAttachments();
         persist();
         refreshControls();
     });
@@ -1777,10 +1795,22 @@
     // webview could know, so its bytes go to the host and the saved path comes
     // back; a file dropped from the Explorer or an editor already has a path
     // and is never copied. Both work with the model stopped and during a turn.
+    /** A name the clipboard invents for a picture it has no name for. */
+    const clipboardName = name => !name || /^blob$/i.test(name) || /^image\.\w{1,4}$/i.test(name);
+    /** `Immagine incollata.png`, numbered when the message already holds one. */
+    function pastedName(used) {
+        const stem = t('Pasted image');
+        let name = stem + '.png';
+        for (let n = 2; used.has(name); n++) name = stem + ' ' + n + '.png';
+        used.add(name);
+        return name;
+    }
     function takeBytes(files) {
         const accepted = files.slice(0, Math.max(0, PER_MESSAGE - attachments.length));
+        const used = new Set(attachments.map(item => item.name));
         for (const file of accepted) {
-            const name = file.name || 'image.png';
+            const named = clipboardName(file.name) && /^image\//i.test(file.type || '');
+            const name = named ? pastedName(used) : (file.name || 'image.png');
             const item = { id: ++saveToken, path: '', name,
                 image: /^image\//i.test(file.type) || looksLikeImage(name), uri: '', copy: true, saving: true };
             attachments.push(item);
@@ -1805,15 +1835,25 @@
             return url.protocol === 'file:' ? decodeURIComponent(url.pathname) : '';
         } catch { return ''; }
     }
+    /** The path inside an entry of a dropped list: a URI string, a URI object,
+        or a tab that wraps one of them. */
+    function pathOf(entry) {
+        if (typeof entry === 'string') return uriPath(entry);
+        if (!entry || typeof entry !== 'object') return '';
+        const wrapped = entry.resource ?? entry.uri;
+        if (wrapped !== undefined) return pathOf(wrapped);
+        return uriPath(entry.fsPath || entry.path || '');
+    }
     function editorPaths(event) {
         const raw = event.dataTransfer.getData('application/vnd.code.uri-list') ||
             event.dataTransfer.getData('resourceurls') || event.dataTransfer.getData('codeeditors');
         if (!raw) return [];
         if (raw.trim().startsWith('[')) {
-            // An editor tab hands over a JSON list of its own shape.
+            // An editor hands over a JSON list: `resourceurls` holds URI strings,
+            // `codeeditors` holds its own tab objects. Both end in a path.
             try {
                 const tabs = JSON.parse(raw);
-                return [...new Set(tabs.map(tab => uriPath(tab?.resource?.path ?? tab?.uri?.path ?? tab?.path)).filter(Boolean))];
+                return [...new Set(tabs.map(pathOf).filter(Boolean))];
             } catch { return []; }
         }
         return [...new Set(raw.split(/[\r\n]+/).map(uriPath).filter(Boolean))];
@@ -1886,6 +1926,14 @@
             case 'revealMatch': revealMatch(data.id,data.offset);break;
             case 'renderCacheResult': receiveCachedBlock(data);break;
             case 'sync': {
+                // A chip can outlive its file: a reload of the webview keeps the
+                // composer, the copy on disk may not still be there. The host is
+                // asked once, and answers with the paths that went away.
+                if (!pathsChecked) {
+                    pathsChecked = true;
+                    const paths = attachments.map(item => item.path).filter(Boolean);
+                    if (paths.length) post('checkAttachments', { paths });
+                }
                 dynamicRendering = data.dynamicRendering !== false;
                 system = data.system || undefined;
                 configuredPaths = data.configured !== false;
@@ -1948,7 +1996,14 @@
                 notice(data.text);
                 refreshControls();
                 break;
-            case 'files': addPaths(data.paths);break;
+            case 'files': addItems(data.items || (data.paths || []).map(path => ({ path })));break;
+            case 'attachmentsGone': {
+                const gone = new Set(data.paths || []);
+                const before = attachments.length;
+                attachments = attachments.filter(item => !gone.has(item.path));
+                if (attachments.length !== before) { drawAttachments(); refreshControls(); persist(); }
+                break;
+            }
             case 'attachmentSaved': {
                 saving = Math.max(0, saving - 1);
                 const item = attachments.find(other => other.id === data.id);

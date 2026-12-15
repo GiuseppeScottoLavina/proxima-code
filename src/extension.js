@@ -17,7 +17,7 @@ const {restoreFile} = require('./revert-file');
 const {readInstructions, instructionPrompt} = require('./instructions');
 const {push: pushTurn, mergeChanges, totals, dropNewest, forgetFile, forgetWindowFile, emptyStack} = require('./turn-stack');
 const {choices: approvalChoices, AllowedKinds} = require('./approvals');
-const {MAX_BYTES,PER_MESSAGE,batchId,save:writeAttachment,cleanOrphans,splitBlock,batchesIn} = require('./attachments');
+const {MAX_BYTES,PER_MESSAGE,IMAGE_LIMITS,batchId,save:writeAttachment,thumbnail,cleanOrphans,splitBlock,batchesIn,recognise,needsConversion,dimensions,resample} = require('./attachments');
 
 const labels = { stopped:'Stopped', loading:'Loading', ready:'Ready', busy:'Working', stopping:'Stopping', error:'Error', terminal:'Native terminal open' };
 // A path a reply mentions that is bigger than this is not opened from the chat:
@@ -64,6 +64,11 @@ function activate(context) {
     // panel says about an image, and what the session rules allow. Resolved for
     // both profiles, so a stopped model answers the same way a running one does.
     const visionCache = { qwen: undefined, deepseek: undefined };
+    // How the session that runs now was started. An encoder given half way
+    // through a session does not give eyes to a model that started without one,
+    // and a chat whose engine cannot save images is not told the same thing for
+    // a model that never had an encoder.
+    let runningVision = false;
     // A chat that carries an image cannot have its native session saved, which
     // is said once and not again every turn of that chat.
     let chatHasImages=false, imageSaveNoticed=false;
@@ -240,8 +245,14 @@ function activate(context) {
         // is not running has no sample of its own to answer with.
         if (!s.usage && nativeSession && lastUsage) s.usage = { used:lastUsage.used, capacity:lastUsage.capacity, saved:true };
         // Whether the model can see images decides what the panel says about an
-        // attachment, and it answers for the model that runs or would run.
-        s.vision = Boolean(visionCache[s.model || model]);
+        // attachment. While a model runs the answer is how it was started: an
+        // encoder set half way through a session does not give eyes to a model
+        // that started without one. The map answers for the other profile as
+        // well, so a stopped model follows the profile the selector is on.
+        const running = ['ready','busy','loading','stopping'].includes(s.phase);
+        s.visionBy = { qwen: Boolean(visionCache.qwen), deepseek: Boolean(visionCache.deepseek) };
+        if (running && s.model) s.visionBy[s.model] = runningVision;
+        s.vision = running ? runningVision : Boolean(visionCache[s.model || model]);
         return s;
     };
     const shortChanges = () => changes.map(({ relativePath, kind, added, removed }) => ({ relativePath, kind, added, removed }));
@@ -511,7 +522,7 @@ function activate(context) {
         // The engine cannot save a session that carries images, and it says so at
         // every save. That is not a fault to repeat each turn, so a chat with
         // images hears it once; any other failure keeps its own notice.
-        if (chatHasImages) {
+        if (chatHasImages && runningVision) {
             if (imageSaveNoticed) return;
             imageSaveNoticed = true;
             showNotice(t('Chats with images start again from the recent text, because the engine cannot save their session yet.'));
@@ -682,11 +693,13 @@ function activate(context) {
         if (native) {
             const cmd=launchCommand(opt.launcher,[...opt.baseArgs,...tuningArgs(key,tuning)],{protectedRoot:opt.protectedRoot,mode,cwd:opt.cwd,readable:opt.readable});
             const nativeTerminal = vscode.window.createTerminal({name:'Proxima · '+PROFILES[key].label,cwd:opt.cwd,shellPath:cmd.executable,shellArgs:cmd.args,env:opt.env,isTransient:true});
+            runningVision = Boolean(opt.vision);
             terminal=nativeTerminal; termState={phase:'terminal',model:key,cwd:opt.cwd,pid:null,detail:t('Interactive session in the integrated terminal')};
             nativeTerminal.show(); updateState();
             void nativeTerminal.processId.then(pid=>{if (nativeTerminal===terminal) {termState.pid=pid;updateState();}});
         } else {
             launchStarted=performance.now();
+            runningVision = Boolean(opt.vision);
             await session.start({...opt, vision:Boolean(opt.vision), instructions:instructionPrompt(opt.instructions), tuning, nativeSession, mode, snapshotFrequency:config().get('nativeSnapshotFrequency'), measureContext:true, savedUsage:nativeSession?lastUsage:undefined});
         }
     }
@@ -1233,17 +1246,60 @@ function activate(context) {
         return result.path;
     }
     async function receivePaths(paths) {
-        const accepted = [];
+        const items = [];
+        // One folder for the whole drop: the shrunk copies the chips need, and
+        // the converted copies of the images, all share it and go together.
+        const batch = batchId();
+        const taken = new Set();
         for (const file of Array.isArray(paths) ? paths : []) {
             if (typeof file !== 'string' || !file.startsWith(path.sep)) { showNotice(t('Only files on this Mac can be attached: ')+String(file)); continue; }
+            let stat;
             try {
-                const stat = await fs.stat(file);
-                if (!stat.isFile()) throw Error('');
-                if (stat.size > MAX_BYTES) { showNotice(t('The file is larger than 25 MB: ')+path.basename(file)); continue; }
-                accepted.push(file);
-            } catch { showNotice(t('The file is not available: ')+path.basename(file)); }
+                stat = await fs.stat(file);
+                if (!stat.isFile()) throw Error('not a file');
+            } catch { showNotice(t('The file is not available: ')+path.basename(file)); continue; }
+            if (stat.size > MAX_BYTES) { showNotice(t('The file is larger than 25 MB: ')+path.basename(file)); continue; }
+            const bytes = await fs.readFile(file).catch(() => null);
+            if (!bytes) { showNotice(t('The file is not available: ')+path.basename(file)); continue; }
+            const kind = recognise(bytes);
+            if (!kind) {
+                // Not an image: the model reads it where it lies, nothing is copied.
+                items.push({ path:file, name:path.basename(file), image:false, uri:'', copy:false });
+                continue;
+            }
+            // view_image opens PNG and JPEG only, and only within its own limits.
+            // A HEIC, a GIF or a picture too large for the tool is written as a
+            // copy in the attachments folder; the original is never touched.
+            const dims = dimensions(bytes);
+            const over = resample(dims?.width || 0, dims?.height || 0, IMAGE_LIMITS) > 0 || bytes.length > IMAGE_LIMITS.bytes;
+            if (needsConversion(kind) || over) {
+                const result = await writeAttachment({dir:attachmentsDir,batch,taken,name:path.basename(file),bytes,convert:{}})
+                    .catch(error=>({path:'',kind:null,error:String(error?.message||error)}));
+                if (!result.path) { showNotice(t('The image could not be opened: ')+path.basename(file)); continue; }
+                items.push({ path:result.path, name:path.basename(result.path), image:true,
+                    uri:attachmentUri(result.path), copy:true });
+                continue;
+            }
+            // An image the tool opens as it stands keeps its own path. The chip
+            // still needs a file the webview may read, so a shrunk copy of it
+            // goes to the attachments folder instead of another local root.
+            const mine = attachmentsDir && file.startsWith(attachmentsDir + path.sep);
+            const thumb = mine ? '' : await thumbnail({dir:attachmentsDir,batch,taken,name:path.basename(file),file});
+            items.push({ path:file, name:path.basename(file), image:true,
+                uri:mine ? attachmentUri(file) : attachmentUri(thumb), copy:false });
         }
-        if (accepted.length) post({type:'files',paths:accepted});
+        if (items.length) post({type:'files',items});
+    }
+    /** A chip can outlive its file: the panel asks which paths are still there. */
+    async function checkPaths(paths) {
+        const gone = [];
+        for (const file of Array.isArray(paths) ? paths : []) {
+            if (typeof file !== 'string' || !file.startsWith(path.sep)) continue;
+            try { await fs.stat(file); } catch { gone.push(file); }
+        }
+        if (!gone.length) return;
+        post({type:'attachmentsGone',paths:gone});
+        showNotice(t('The file is not available: ')+gone.map(file=>path.basename(file)).join(', '));
     }
     async function openAttachment(target) {
         if (typeof target !== 'string' || !target) return;
@@ -1378,11 +1434,12 @@ function activate(context) {
                 case 'openFile': await openReference(m.path,m.line);break;
                 case 'files': {
                     const files=await vscode.window.showOpenDialog({canSelectMany:true,canSelectFiles:true,canSelectFolders:false,openLabel:t('Attach to chat')});
-                    if(files?.length) post({type:'files',paths:files.map(f=>f.fsPath)});
+                    if(files?.length) await receivePaths(files.map(f=>f.fsPath));
                     break;
                 }
                 case 'attachBytes': await receiveBytes(m);break;
                 case 'attachPaths': await receivePaths(m.paths);break;
+                case 'checkAttachments': await checkPaths(m.paths);break;
                 case 'openAttachment': await openAttachment(m.path);break;
                 case 'openTuning': {
                     const key=m.model;

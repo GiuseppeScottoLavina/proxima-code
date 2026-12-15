@@ -221,7 +221,7 @@ footer textarea{display:block;resize:none;margin:0;width:100%;min-height:33px;ma
 #send.primary:disabled{opacity:.3}
 /* Attachment chips: a thumbnail for a picture, an icon and a name otherwise,
    and a × that says which file it takes away. */
-#attachments{display:flex;flex-wrap:wrap;gap:4px;max-height:15vh;overflow:auto}
+#attachments{display:flex;flex-wrap:wrap;gap:4px;max-height:15vh;overflow:auto;margin-bottom:6px}
 #attachments:empty{display:none}
 .chip,.message-file{display:inline-flex;align-items:center;gap:4px;max-width:100%;padding:2px 2px 2px 3px;border:1px solid var(--line);border-radius:8px;background:var(--composer-surface);font-size:11px}
 .chip-thumb,.chip-icon{flex:none;display:inline-flex;align-items:center}
