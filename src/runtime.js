@@ -178,27 +178,34 @@ const TASKPOLICY = '/usr/sbin/taskpolicy';
  * @param {boolean} protectedRoot
  * @param {string} [instructions] project instructions appended after the brief
  * @param {boolean} [hidden] true when the rest of the home folder is hidden from file reads
+ * @param {boolean} [vision] true when an encoder was given to the engine
  */
-function sessionBrief(mode, protectedRoot, instructions, hidden) {
+function sessionBrief(mode, protectedRoot, instructions, hidden, vision) {
   const intro = 'You are a helpful coding assistant running inside ds4-agent, driven by the Proxima panel in VS Code.' +
     ' Reply in the language the user writes in.' +
     ' When you finish a task, end with a short summary of what you did, what you verified and what is left.';
   // The agent has to hear this once: a hidden file reads as missing, and a
   // search outside the project would look like an empty result.
   const quiet = hidden ? ' Your file reads are limited to the project and the folders the user chose: files elsewhere in the home folder are not readable, so do not search outside the project.' : '';
-  const brief = sessionRules(mode, protectedRoot, intro) + quiet;
+  const brief = sessionRules(mode, protectedRoot, intro, vision) + quiet;
   return instructions ? brief + '\n\n' + instructions : brief;
 }
 
-/** @param {string} mode @param {boolean} protectedRoot @param {string} intro */
-function sessionRules(mode, protectedRoot, intro) {
+/**
+ * @param {string} mode @param {boolean} protectedRoot @param {string} intro
+ * @param {boolean} [vision] true when the engine was started with an encoder,
+ *   which lets view_image work in the read-only modes as well.
+ */
+function sessionRules(mode, protectedRoot, intro, vision) {
   const offline = ' The macOS sandbox blocks all outbound network access in this session: connections fail with errors such as "Operation not permitted" or "Could not resolve host", and web tools cannot work. This is the sandbox, not a network outage.';
   if (mode === 'full' && !protectedRoot)
     return intro + ' Session mode: Full access. The user approved network access and writes anywhere their account can.';
   if (mode === 'full')
     return intro + ' Session mode: Full access, but this folder is a DwarfStar checkout, which stays read-only.' + offline + ' Do not retry network steps; tell the user they need another project folder.';
-  if (mode === 'read' || mode === 'plan')
-    return intro + ' Session mode: ' + (mode === 'plan' ? 'Plan' : 'Read') + '. Only read, more, list and search work; other tools are refused and writes are blocked.' + offline + ' If a task needs more, say so and ask the user to switch Session mode.';
+  if (mode === 'read' || mode === 'plan') {
+    const tools = vision ? 'read, more, list, search and view_image' : 'read, more, list and search';
+    return intro + ' Session mode: ' + (mode === 'plan' ? 'Plan' : 'Read') + '. Only ' + tools + ' work; other tools are refused and writes are blocked.' + offline + ' If a task needs more, say so and ask the user to switch Session mode.';
+  }
   return intro + ' Session mode: Edit. You can write only inside the project and temporary folders.' + offline + ' Do not retry network steps or diagnose the network: say what needs the network or files outside the project and ask the user to switch Session mode to Full access.';
 }
 /**
@@ -280,10 +287,10 @@ class AgentSession extends EventEmitter {
   /**
    * @param {{model: string, launcherDir?: string, launcher?: string, baseArgs?: string[], env?: Record<string,string>,
    *   cwd: string, protectedRoot?: string, tuning?: object, nativeSession?: string, snapshotFrequency?: string,
-   *   mode?: string, measureContext?: boolean, instructions?: string, readable?: string[],
+   *   mode?: string, measureContext?: boolean, instructions?: string, readable?: string[], vision?: boolean,
    *   savedUsage?: {used: number, capacity: number}}} options
    */
-  start({ model, launcherDir, launcher, baseArgs, env, cwd, protectedRoot, tuning, nativeSession, snapshotFrequency, mode = 'edit', measureContext = false, instructions, readable, savedUsage }) {
+  start({ model, launcherDir, launcher, baseArgs, env, cwd, protectedRoot, tuning, nativeSession, snapshotFrequency, mode = 'edit', measureContext = false, instructions, readable, savedUsage, vision }) {
     return this._serialize(async () => {
       const executable = launcher || resolveLauncher(launcherDir, model);
       if (!cwd || !path.isAbsolute(cwd)) throw new Error('Open a local folder to start ds4-agent.');
@@ -296,7 +303,7 @@ class AgentSession extends EventEmitter {
       try {
         const args = [...(baseArgs || PROFILES[model].args), ...tuningArgs(model,tuning), '--non-interactive'];
         if (measureContext) args.push('--trace', '/dev/fd/3');
-        args.push('-sys', sessionBrief(mode, Boolean(protectedRoot), instructions, Boolean(readable?.length)));
+        args.push('-sys', sessionBrief(mode, Boolean(protectedRoot), instructions, Boolean(readable?.length), Boolean(vision)));
         const cmd = launchCommand(executable, args, { protectedRoot, mode, cwd, readable });
         child = spawn(cmd.executable, cmd.args, {
           cwd, stdio: measureContext ? ['pipe','pipe','pipe','pipe'] : ['pipe','pipe','pipe'], detached: process.platform !== 'win32',

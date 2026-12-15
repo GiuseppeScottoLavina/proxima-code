@@ -5,7 +5,7 @@ const fs = require('node:fs/promises');
 const {constants} = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const {absolute} = require('./installation');
+const {absolute, visionEncoder} = require('./installation');
 
 const GB = 1024 ** 3;
 const size = bytes => (bytes / GB).toLocaleString('en', {maximumFractionDigits:1}) + ' GB';
@@ -76,7 +76,7 @@ async function checkSetup(config, host = {}) {
         add('error', 'Metal shaders', 'No metal/*.metal in ' + (engine || 'the engine directory') + '. Set proxima.engineDirectory to the DwarfStar checkout.', 'engineDirectory');
     }
 
-    let anyModel = false;
+    let anyModel = false, qwenDir;
     const profiles = [{setting:'qwenModel', label:'Qwen3.8 Flash Next model', streaming:false}, {setting:'deepseekModel', label:'DeepSeek V4 Flash model', streaming:true}];
     for (const {setting, label, streaming} of profiles) {
         const selected = config.get(setting);
@@ -89,6 +89,7 @@ async function checkSetup(config, host = {}) {
             await fs.access(file, constants.R_OK);
             if (!stat.isFile()) throw Error('not a file');
             anyModel = true;
+            if (setting === 'qwenModel') qwenDir = path.dirname(file);
             const tight = !streaming && stat.size > memory * 0.75;
             add(tight ? 'warn' : 'ok', label, size(stat.size) + (tight ? ' · larger than 75% of memory: enable SSD streaming in Model settings' : '') + ' · ' + file, setting);
         } catch (error) {
@@ -97,6 +98,19 @@ async function checkSetup(config, host = {}) {
     }
     // With no usable model, nothing can start: an unset profile is then an error too.
     if (!anyModel) for (const item of items) if (item.label.endsWith(' model')) item.status = 'error';
+
+    // The vision encoder is optional, and the extension never downloads it:
+    // without it Qwen answers in text only, so a missing file is a note.
+    const encoder = await visionEncoder(config, 'qwen', qwenDir).catch(() => ({file:undefined,error:undefined}));
+    const ds4 = engine || (agent && path.dirname(agent));
+    if (encoder.file) {
+        const bytes = await fs.stat(encoder.file).catch(() => undefined);
+        add('ok', 'Qwen vision encoder', (bytes ? size(bytes.size) + ' · ' : '') + encoder.file, 'qwenVisionModel');
+    } else {
+        add('warn', 'Qwen vision encoder',
+            (encoder.error ? encoder.error + ' ' : '') + 'Without it Qwen answers in text only. Run ./download_model.sh qwen38-vision in ' + (ds4 || 'the ds4 folder') + '.',
+            'qwenVisionModel');
+    }
 
     try {
         const cache = path.join(host.home || os.homedir(), '.ds4');
