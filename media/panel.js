@@ -26,16 +26,97 @@
     let preferred = null;
     let sentDraft = null;
     let outgoing = null;
-    let attachments = Array.isArray(stored.attachments) ? stored.attachments : [];
+    const svg = path => '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+path+'"/></svg>';
+    // An attachment is a file the model can open: a path the user chose with
+    // the + button or dropped from the Explorer, or a copy Proxima saved for a
+    // screenshot from the clipboard or a file dragged from the Finder. The
+    // webview never knows where a pasted file came from, so its bytes go to the
+    // host and the path comes back.
+    const PER_MESSAGE = 10;
+    const baseName = path => String(path).split('/').pop();
+    const looksLikeImage = path => /\.(png|jpe?g|jpeg|gif|webp|heic|heif|tiff?|bmp)$/i.test(path);
+    const ICON_FILE = svg('M13 3v5h5 M13 3H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9z');
+    const ICON_IMAGE = svg('M4 5h16v14H4z M4 15l4.5-4.5L12 14l3-3 5 5');
+    const ICON_SPINNER = svg('M12 4a8 8 0 0 1 8 8');
+    let attachments = (Array.isArray(stored.attachments) ? stored.attachments : [])
+        .filter(item => item && item.path && !item.saving)
+        .map(item => ({ path: item.path, name: item.name || baseName(item.path), image: !!item.image,
+            uri: item.uri || '', copy: !!item.copy }));
+    let saving = 0, saveToken = 0;
+    const blindModel = () => state.vision === false;
     function drawAttachments() {
-        $('attachments').replaceChildren();
-        for (const file of attachments) {
-            const chip = document.createElement('button');
-            chip.textContent = file.split('/').pop() + ' ×';
-            chip.title = t('Remove ') + file;
-            chip.onclick = () => { attachments=attachments.filter(p=>p!==file);drawAttachments();persist();refreshControls(); };
-            $('attachments').append(chip);
+        const box = $('attachments');
+        box.replaceChildren();
+        box.hidden = !attachments.length;
+        const blind = blindModel();
+        for (const item of attachments) {
+            const chip = el('span', 'chip');
+            if (item.saving) chip.dataset.saving = 'true';
+            if (item.image && blind) {
+                chip.dataset.blind = 'true';
+                chip.title = t('This model cannot see images: it gets the path, not the picture.');
+            }
+            if (item.image && item.uri) {
+                const thumb = el('button', 'chip-thumb');
+                thumb.type = 'button';
+                const picture = document.createElement('img');
+                picture.src = item.uri;
+                picture.alt = '';
+                thumb.append(picture);
+                thumb.title = t('Open in the editor');
+                thumb.setAttribute('aria-label', t('Open ') + item.name + ' ' + t('in the editor'));
+                thumb.onclick = () => post('openAttachment', { path: item.path });
+                chip.append(thumb);
+            } else {
+                const mark = el('span', 'chip-icon');
+                mark.innerHTML = item.image ? ICON_IMAGE : ICON_FILE;
+                chip.append(mark);
+            }
+            const name = el('span', 'chip-name');
+            name.textContent = item.name;
+            name.title = item.path || item.name;
+            chip.append(name);
+            if (item.saving) {
+                const state = el('span', 'chip-state');
+                state.innerHTML = ICON_SPINNER;
+                state.append(document.createTextNode(t('Saving…')));
+                chip.append(state);
+            }
+            const remove = el('button', 'chip-remove');
+            remove.type = 'button';
+            remove.textContent = '×';
+            remove.title = t('Remove ') + (item.path || item.name);
+            remove.setAttribute('aria-label', t('Remove attachment ') + item.name);
+            remove.onclick = () => {
+                attachments = attachments.filter(other => other !== item);
+                drawAttachments(); persist(); refreshControls();
+                announce(t('Attachment removed: ') + item.name);
+            };
+            chip.append(remove);
+            box.append(chip);
         }
+    }
+    function addPaths(paths) {
+        const fresh = paths.filter(path => !attachments.some(item => item.path === path));
+        attachments.push(...fresh.map(path => ({ path, name: baseName(path), image: looksLikeImage(path), uri: '' })));
+        drawAttachments(); refreshControls(); persist();
+    }
+    function attachmentBlock() {
+        const ready = attachments.filter(item => item.path);
+        const images = ready.filter(item => item.image), files = ready.filter(item => !item.image);
+        const blind = blindModel() && images.length;
+        const lines = [];
+        if (ready.some(item => item.copy)) lines.push('Attached copies: Proxima saved these in its own folder; the originals are elsewhere on this Mac.');
+        if (images.length) {
+            lines.push(blind ? 'Attached images (this model cannot see images, so do not describe them):'
+                : 'Attached images (open each one with view_image before answering):');
+            lines.push(...images.map(item => JSON.stringify(item.path)));
+        }
+        if (files.length) {
+            if (images.length) lines.push('');
+            lines.push('Attached local files (read from disk):', ...files.map(item => JSON.stringify(item.path)));
+        }
+        return lines.join('\n');
     }
     drawAttachments();
     let lastId;
@@ -586,8 +667,8 @@
         $('turn-spinner').hidden = !processing;
         $('history').hidden = processing;
         if (processing && !$('history-pop').hidden) closeHistory();
-        const hasDraft = Boolean(draft.value.trim() || attachments.length);
-        const canFollowUp = state.phase==='busy' && !state.pending && !state.queued && !state.followUpPending && sentDraft===null && hasDraft;
+        const hasDraft = Boolean(draft.value.trim() || attachments.some(item => item.path));
+        const canFollowUp = state.phase==='busy' && !state.pending && !state.queued && !state.followUpPending && sentDraft===null && hasDraft && !saving;
         $('queue-follow-up').hidden = !canFollowUp || !state.canQueue;
         $('interrupt-follow-up').hidden = !canFollowUp || !state.canCancel;
         $('send').hidden=runningTurn;
@@ -597,7 +678,7 @@
         $('start').setAttribute('aria-label', active() && !same ? t('Switch model') : t('Start model'));
         $('start').disabled = !!requestedModel || state.phase === 'stopping' || (active() && same);
         $('start').title = active() && !same ? t('Close this session and start the selected model') : t('Start the selected model');
-        $('send').disabled = !!requestedModel || state.phase !== 'ready' || !!state.pending || sentDraft !== null || (!draft.value.trim() && !attachments.length);
+        $('send').disabled = !!requestedModel || state.phase !== 'ready' || !!state.pending || sentDraft !== null || !!saving || (!draft.value.trim() && !hasDraft);
         $('stop').disabled = state.phase === 'stopping';
         $('restart').disabled = state.phase === 'stopping';
         // Rewind works on any quiet moment of this chat, even after a stop.
@@ -652,7 +733,11 @@
     }
     function applyState(next, model) {
         if(next?.phase!=='error' && (state.phase==='error' || next?.phase==='loading')) clearIssue();
+        const vision = state.vision;
         state = next || {phase: 'stopped'};
+        // Whether the model can see images decides what a chip says, so the
+        // chips are drawn again when the answer changes, model to model.
+        if (state.vision !== vision && attachments.length) drawAttachments();
         if(state.phase==='error') presentIssue(state.detail,true);
         if (Object.hasOwn(names, model)) configured = model;
         if (preferred === configured) preferred = null;
@@ -1251,7 +1336,6 @@
             last.actions = actions;
         }
     }
-    const svg = path => '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+path+'"/></svg>';
     const ICON_COPY = svg('M9 9h10v10H9z M5 15V5h10');
     const ICON_RESEND = svg('M4 12a8 8 0 1 0 2.4-5.7 M4 4v4.5h4.5');
     const ICON_RESTORE = svg('M9 14 4 9l5-5 M4 9h10.5a5.5 5.5 0 0 1 0 11H11');
@@ -1259,6 +1343,9 @@
     function message(item) {
         if (item.id === null || item.id === undefined || typeof item.text !== 'string') return;
         const id = String(item.id);
+        // The paths go to the model, but the chat shows thumbnails in their
+        // place, so what the reader sees is the text with that block taken off.
+        const shown = typeof item.display === 'string' ? item.display : item.text;
         let record = records.get(id);
         if (!record) {
             finishLast();
@@ -1290,7 +1377,10 @@
             }
             group.append(box);
             record = {id:item.id, actions:null, lang:'', body, article:box, promptToggle, tools:[], mode:'text', events:false, executed:false, thinking:null, blocks:[], blockStart:0, offset:0, assistant:role==='assistant', displayed:0, limitNotice:null, code:null, fence:'', preview:null, previewText:null};
-            if(role==='user' && !$('thread-title').dataset.named){$('thread-title').dataset.full=item.text.split('\n')[0].slice(0,80);$('thread-title').dataset.named='1';}
+            if(role==='user' && !$('thread-title').dataset.named){
+                const heading = shown.split('\n')[0].slice(0,80) || baseName(item.images?.[0]?.path || item.files?.[0]?.path || '');
+                if (heading) { $('thread-title').dataset.full = heading; $('thread-title').dataset.named = '1'; }
+            }
             if(role==='user') { $('thread-title').classList.toggle('echo', $('messages').querySelectorAll('article[data-role="user"]').length <= 1); drawTitle(); }
             records.set(id,record);
             if (promptToggle) { promptRecords.set(body, record); promptObserver.observe(body); }
@@ -1299,13 +1389,44 @@
         }
         if (record.limitNotice) return;
         const limit = record.assistant && maxResponseCharacters;
-        const available = limit ? limit - record.displayed : item.text.length;
-        let text = item.text.slice(0, available);
-        if (text.length < item.text.length && /[\uD800-\uDBFF]$/.test(text)) text = text.slice(0,-1);
+        const available = limit ? limit - record.displayed : shown.length;
+        let text = shown.slice(0, available);
+        if (text.length < shown.length && /[\uD800-\uDBFF]$/.test(text)) text = text.slice(0,-1);
         append(record, text);
         record.displayed += text.length;
         updatePromptFold(record);
         if (record.actions && text) record.article.append(record.actions);
+        if (!record.fileRow && (item.images?.length || item.files?.length)) {
+            record.fileRow = el('div', 'message-files');
+            for (const group of [['images', true], ['files', false]])
+                for (const entry of item[group[0]] || []) {
+                    const path = typeof entry === 'string' ? entry : entry.path;
+                    const uri = typeof entry === 'string' ? '' : entry.uri || '';
+                    const chip = el('span', 'message-file');
+                    chip.dataset.kind = group[1] ? 'image' : 'file';
+                    if (group[1] && uri) {
+                        const thumb = el('button', 'message-thumb');
+                        thumb.type = 'button';
+                        const picture = document.createElement('img');
+                        picture.src = uri; picture.alt = '';
+                        thumb.append(picture);
+                        thumb.title = t('Open in the editor');
+                        thumb.setAttribute('aria-label', t('Open ') + baseName(path) + ' ' + t('in the editor'));
+                        thumb.onclick = () => post('openAttachment', { path });
+                        chip.append(thumb);
+                    } else {
+                        const mark = el('span', 'chip-icon');
+                        mark.innerHTML = group[1] ? ICON_IMAGE : ICON_FILE;
+                        chip.append(mark);
+                    }
+                    const name = el('span', 'message-file-name');
+                    name.textContent = baseName(path);
+                    name.title = path;
+                    chip.append(name);
+                    record.fileRow.append(chip);
+                }
+            record.body.append(record.fileRow);
+        }
         if (text.length < item.text.length) {
             if (record.preview) finishLine(record,false);
             record.limitNotice = el('small');
@@ -1470,7 +1591,7 @@
         sentDraft = draft.value;
         notice('');
         refreshControls();
-        outgoing = [sentDraft, attachments.length ? 'Attached local files (read from disk):\n'+attachments.map(p=>JSON.stringify(p)).join('\n') : ''].filter(Boolean).join('\n\n');
+        outgoing = [sentDraft, attachmentBlock()].filter(Boolean).join('\n\n');
         post(followUp?'followUp':'send', {text:outgoing,interrupt:followUp==='interrupt'});
     }
     let prompts = [];
@@ -1643,6 +1764,105 @@
     button('native', () => post('native',{model:$('model').value}));
     for (const id of ['attach','logs','status','clear','stop','restart']) button(id, () => post(id));
 
+    // Pasting and dropping. A screenshot from the clipboard has no path the
+    // webview could know, so its bytes go to the host and the saved path comes
+    // back; a file dropped from the Explorer or an editor already has a path
+    // and is never copied. Both work with the model stopped and during a turn.
+    function takeBytes(files) {
+        const accepted = files.slice(0, Math.max(0, PER_MESSAGE - attachments.length));
+        for (const file of accepted) {
+            const name = file.name || 'image.png';
+            const item = { id: ++saveToken, path: '', name,
+                image: /^image\//i.test(file.type) || looksLikeImage(name), uri: '', copy: true, saving: true };
+            attachments.push(item);
+            saving++;
+            file.arrayBuffer().then(bytes => post('attachBytes', { id: item.id, name, bytes }),
+                () => {
+                    saving = Math.max(0, saving - 1);
+                    attachments = attachments.filter(other => other !== item);
+                    drawAttachments(); refreshControls();
+                    notice(t('The file could not be read.'));
+                });
+        }
+        drawAttachments(); refreshControls(); persist();
+        if (accepted.length < files.length) notice(t('A message carries at most 10 attachments.'));
+        return accepted.length;
+    }
+    /** The path of a file: URI, from the Explorer, an editor tab or the Finder. */
+    function uriPath(value) {
+        const text = String(value).replace(/^file:\/?/, 'file://');
+        try {
+            const url = new URL(text);
+            return url.protocol === 'file:' ? decodeURIComponent(url.pathname) : '';
+        } catch { return ''; }
+    }
+    function editorPaths(event) {
+        const raw = event.dataTransfer.getData('application/vnd.code.uri-list') ||
+            event.dataTransfer.getData('resourceurls') || event.dataTransfer.getData('codeeditors');
+        if (!raw) return [];
+        if (raw.trim().startsWith('[')) {
+            // An editor tab hands over a JSON list of its own shape.
+            try {
+                const tabs = JSON.parse(raw);
+                return [...new Set(tabs.map(tab => uriPath(tab?.resource?.path ?? tab?.uri?.path ?? tab?.path)).filter(Boolean))];
+            } catch { return []; }
+        }
+        return [...new Set(raw.split(/[\r\n]+/).map(uriPath).filter(Boolean))];
+    }
+    const carriesFiles = event => {
+        const types = event.dataTransfer ? [...event.dataTransfer.types] : [];
+        return types.some(type => ['Files', 'text/uri-list', 'application/vnd.code.uri-list', 'resourceurls', 'codeeditors'].includes(type));
+    };
+    let dragDepth = 0;
+    const dropHint = event => {
+        // VS Code takes a dropped file for itself unless Shift is held: the
+        // panel says what the user has to do, and only lights up for the drop
+        // that will really land here.
+        const held = Boolean(event.shiftKey);
+        $('drop-hint').hidden = !dragDepth || held;
+        document.body.classList.toggle('dropping', held && dragDepth > 0);
+    };
+    const endDrag = () => {
+        dragDepth = 0;
+        $('drop-hint').hidden = true;
+        document.body.classList.remove('dropping');
+    };
+    document.addEventListener('dragenter', event => {
+        if (!carriesFiles(event)) return;
+        dragDepth++;
+        dropHint(event);
+    });
+    document.addEventListener('dragover', event => {
+        if (!carriesFiles(event)) return;
+        dropHint(event);
+        // Without Shift the workbench handles the drop and this never fires.
+        if (event.shiftKey) event.preventDefault();
+    });
+    document.addEventListener('dragleave', () => { if (--dragDepth <= 0) endDrag(); });
+    document.addEventListener('drop', event => {
+        if (!carriesFiles(event)) return;
+        event.preventDefault();
+        endDrag();
+        const paths = editorPaths(event);
+        if (paths.length) { post('attachPaths', { paths }); return; }
+        const files = [...(event.dataTransfer?.files || [])];
+        if (files.length) takeBytes(files);
+    });
+    draft.addEventListener('paste', event => {
+        const items = event.clipboardData ? [...event.clipboardData.items].filter(item => item.kind === 'file' || /^image\//i.test(item.type)) : [];
+        const files = items.map(item => item.getAsFile()).filter(Boolean);
+        if (!files.length) return;     // only text: the native paste stays, undo works
+        const text = event.clipboardData.getData('text/plain') || '';
+        const markup = event.clipboardData.getData('text/html') || '';
+        // Copying cells in Excel or text in Word also puts a picture of the
+        // selection on the clipboard. The user wants the cells, not a
+        // screenshot of them, as long as the markup holds no image of its own.
+        const spreadsheetOrWord = /<table\b/i.test(markup) || /urn:schemas-microsoft-com:office|Word\.Document/i.test(markup);
+        if (files.every(file => /^image\//i.test(file.type)) && text.trim() && spreadsheetOrWord && !/<img\b/i.test(markup)) return;
+        event.preventDefault();
+        takeBytes(files);
+    });
+
     window.addEventListener('message', ({data}) => {
         if (!data || typeof data !== 'object') return;
         switch (data.type) {
@@ -1719,7 +1939,24 @@
                 notice(data.text);
                 refreshControls();
                 break;
-            case 'files': attachments=[...new Set([...attachments,...data.paths])];drawAttachments();refreshControls();persist();break;
+            case 'files': addPaths(data.paths);break;
+            case 'attachmentSaved': {
+                saving = Math.max(0, saving - 1);
+                const item = attachments.find(other => other.id === data.id);
+                if (item) Object.assign(item, { path: data.path, name: data.name || baseName(data.path),
+                    image: data.image !== false, uri: data.uri || '', saving: false });
+                drawAttachments(); refreshControls(); persist();
+                announce(t('Attachment ready: ') + (data.name || ''));
+                break;
+            }
+            case 'attachmentFailed': {
+                saving = Math.max(0, saving - 1);
+                const lost = attachments.find(other => other.id === data.id);
+                attachments = attachments.filter(other => other.id !== data.id);
+                drawAttachments(); refreshControls(); persist();
+                if (lost) announce(t('Attachment not added: ') + lost.name);
+                break;
+            }
             case 'promptHistory': prompts=data.items; recalled=-1; break;
             case 'promptRecorded':
                 if (data.length && prompts[0]!==data.text) prompts.unshift(data.text);

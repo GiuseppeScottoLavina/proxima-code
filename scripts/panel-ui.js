@@ -115,9 +115,19 @@ window.acquireVsCodeApi = () => {
     const listMessage = () => ({ type: 'historyList', items: chats.map(({ id, title, time, model }) => ({ id, title, time, model })), chatId: 'chat-current' });
     window.__chats = chats;
     window.__send = () => send(listMessage());
-    return { getState: () => ({}), setState() {}, postMessage(m) {
+    // A reload has to find the composer as the user left it, which is what the
+    // real host keeps across a webview reload.
+    const saved = (() => { try { return JSON.parse(sessionStorage.getItem('proxima-ui') || 'null'); } catch { return null; } })();
+    const state = { current: saved };
+    const picture = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+    window.__picture = picture;
+    return { getState: () => state.current, setState(value) { state.current = value; sessionStorage.setItem('proxima-ui', JSON.stringify(value)); }, postMessage(m) {
         window.__posted.push(m);
         if (m.type === 'ready' && first) { first = false; setTimeout(() => send(${JSON.stringify(sync)}), 0); }
+        // The host writes the bytes away and answers with the path it chose.
+        if (m.type === 'attachBytes') setTimeout(() => send({ type: 'attachmentSaved', id: m.id, name: m.name,
+            path: '/Users/you/Library/Proxima/attachments/ab12cd34/' + m.name, image: /\.(png|jpe?g|gif|webp|heic|tiff)$/i.test(m.name || ''), uri: picture }), 20);
+        if (m.type === 'attachPaths') setTimeout(() => send({ type: 'files', paths: m.paths }), 20);
         // The extension answers the same way for the list, a rename and a delete.
         if (m.type === 'history' && !m.id) setTimeout(() => send(listMessage()), 0);
         if (m.type === 'renameChat') { const chat = chats.find(item => item.id === m.id); if (chat) { chat.title = m.title; chat.named = true; } setTimeout(() => send(listMessage()), 0); }
@@ -299,6 +309,91 @@ async function main() {
     };
     $('history-clear').click(); await wait(20);
     report.afterClear = document.querySelectorAll('.history-row').length;
+    // Attachments: what a paste does, what a chip looks like, what a × does.
+    const chipBox = $('attachments');
+    const draft$ = $('draft');
+    const bytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 13]);
+    const file = (name, type) => new File([bytes], name, { type });
+    const paste = (files, text, html) => {
+        const dt = new DataTransfer();
+        for (const one of files) dt.items.add(one);
+        if (text !== undefined) dt.setData('text/plain', text);
+        if (html !== undefined) dt.setData('text/html', html);
+        const event = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true });
+        draft$.dispatchEvent(event);
+        return event;
+    };
+    const chips = () => [...chipBox.querySelectorAll('.chip')];
+    const removeAll = async () => {
+        for (const chip of chips()) chip.querySelector('.chip-remove').click();
+        await wait(30);
+    };
+    report.paste = {};
+    report.paste.image = paste([file('screenshot.png', 'image/png')]).defaultPrevented;
+    await wait(120);
+    report.paste.chips = chips().length;
+    report.paste.bytes = (window.__posted.filter(m => m.type === 'attachBytes').slice(-1)[0] || {}).bytes instanceof ArrayBuffer;
+    report.paste.saving = chips().some(chip => chip.dataset.saving === 'true');
+    const shot = chips()[0];
+    report.attach = {
+        chipH: box(shot).h, chipW: box(shot).w,
+        thumb: box(shot.querySelector('.chip-thumb')),
+        thumbLabel: shot.querySelector('.chip-thumb').getAttribute('aria-label'),
+        removeLabel: shot.querySelector('.chip-remove').getAttribute('aria-label'),
+        name: shot.querySelector('.chip-name').textContent,
+        nameFits: shot.querySelector('.chip-name').scrollWidth <= shot.querySelector('.chip-name').clientWidth + 1,
+        inside: box(shot).right <= box(chipBox).right + 0.5,
+        // A message with nothing but an attachment is still a message.
+        sendEnabled: !$('send').disabled,
+        boxHidden: chipBox.hidden
+    };
+    await removeAll();
+    report.attach.afterRemove = chips().length;
+    report.attach.emptyHidden = chipBox.hidden;
+    report.attach.sendDisabled = $('send').disabled;
+    // Only text is left to the browser, which is what keeps undo working.
+    report.paste.text = paste([], 'hello there').defaultPrevented;
+    // Excel and Word also hand over a picture of the selection: the cells are
+    // what the user asked for, so the text wins and no chip appears.
+    report.paste.excel = paste([file('clip.png', 'image/png')], 'A1' + String.fromCharCode(9) + 'B1', '<table><tr><td>A1</td></tr></table>').defaultPrevented;
+    report.paste.word = paste([file('clip.png', 'image/png')], 'a word', '<html xmlns:w="urn:schemas-microsoft-com:office:word"><body>x</body></html>').defaultPrevented;
+    // A picture inside the markup is a real image, not a screenshot of text.
+    report.paste.richImage = paste([file('clip.png', 'image/png')], 'a word', '<p><img src="x.png"></p>').defaultPrevented;
+    await wait(120);
+    report.paste.chipsAfterText = chips().length;
+    await removeAll();
+    // Two files at once: a picture gets a thumbnail, the other an icon and a name.
+    paste([file('shot.png', 'image/png'), file('notes.md', 'text/markdown')]);
+    await wait(120);
+    const pair = chips();
+    report.pair = { count: pair.length, firstThumb: !!pair[0].querySelector('.chip-thumb'),
+        secondIcon: !!pair[1].querySelector('.chip-icon'), secondThumb: !!pair[1].querySelector('.chip-thumb'),
+        sendEnabled: !$('send').disabled };
+    await removeAll();
+    report.pair.emptyHidden = chipBox.hidden;
+    // A drag over the panel says what has to be held for the drop to land here.
+    const drag = (type, shift, data) => {
+        const dt = new DataTransfer();
+        dt.items.add(file('notes.md', 'text/markdown'));
+        for (const [kind, value] of Object.entries(data || {})) dt.setData(kind, value);
+        return new DragEvent(type, { dataTransfer: dt, shiftKey: !!shift, bubbles: true, cancelable: true });
+    };
+    document.dispatchEvent(drag('dragenter', false));
+    document.dispatchEvent(drag('dragover', false));
+    await wait(20);
+    report.drag = { hintShown: !$('drop-hint').hidden, highlighted: document.body.classList.contains('dropping') };
+    document.dispatchEvent(drag('dragover', true));
+    await wait(20);
+    report.drag.hintWithShift = !$('drop-hint').hidden;
+    report.drag.highlightedWithShift = document.body.classList.contains('dropping');
+    document.dispatchEvent(drag('drop', true));
+    await wait(60);
+    report.drag.filesPosted = window.__posted.some(m => m.type === 'attachBytes');
+    document.dispatchEvent(drag('dragenter', false));
+    document.dispatchEvent(drag('drop', true, { 'application/vnd.code.uri-list': 'file:///Users/you/project/notes.md' + String.fromCharCode(10) + 'file:///Users/you/project/other.txt' }));
+    await wait(60);
+    report.drag.postedPaths = (window.__posted.filter(m => m.type === 'attachPaths').slice(-1)[0] || {}).paths || null;
+    report.drag.afterDrop = { hintShown: !$('drop-hint').hidden, highlighted: document.body.classList.contains('dropping') };
     finish();
 }
 main().catch(e => { report.error = String((e && e.stack) || e); finish(); });

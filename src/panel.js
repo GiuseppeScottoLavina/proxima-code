@@ -23,7 +23,7 @@ function panelHtml(vscode, webview, mediaUri, language = 'en', preference = 'aut
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src ${attribute(webview.cspSource)}; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src ${attribute(webview.cspSource)} blob:; style-src ${attribute(webview.cspSource)}; script-src 'nonce-${nonce}'; base-uri 'none'; form-action 'none'">
 <link rel="stylesheet" href="${resource('panel.css')}">
 <title>Proxima</title>
 </head>
@@ -116,6 +116,7 @@ function panelHtml(vscode, webview, mediaUri, language = 'en', preference = 'aut
 <div id="launch-progress" role="status" aria-live="polite" hidden></div>
 <footer>
 
+    <div id="drop-hint" hidden>${attribute(t("Hold Shift to drop files into Proxima"))}</div>
     <div id="attachments" aria-label="${attribute(t("Attachments"))}"></div><label class="sr-only" for="draft">${attribute(t("Message for Proxima"))}</label>
     <div id="reference-suggestions" role="listbox" aria-label="${attribute(t('Project file and folder suggestions'))}" hidden></div>
     <textarea id="draft" rows="1" placeholder="${attribute(t("Ask Proxima…"))}" maxlength="250000" spellcheck="false" aria-describedby="keys" aria-controls="reference-suggestions" aria-autocomplete="list"></textarea>

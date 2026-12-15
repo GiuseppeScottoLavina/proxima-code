@@ -26,7 +26,8 @@ const reports = skip ? {} : {
     menuWide: at('menu', { language: 'it', theme: 'dark', width: 320 }),
     menuShort: at('menu', { language: 'en', theme: 'dark', width: 280, height: 420 }),
     bar: [240, 330, 386].flatMap(width => ['it', 'en'].map(language =>
-        Object.assign({ width, language }, withChanges(12, { language, theme: 'dark', width }).changes)))
+        Object.assign({ width, language }, withChanges(12, { language, theme: 'dark', width }).changes))),
+    narrow: run({ language: 'it', theme: 'light', width: 240 })
 };
 
 test('the chat list reads as a session list, in Italian', { skip }, () => {
@@ -219,4 +220,95 @@ test('the first click on another row lands while a title is being typed', { skip
     assert.equal(trash.editing, null, 'the rename stayed open after a click on a trash');
     assert.equal(trash.deleted, 'chat-three', 'the first click on the other trash was lost');
     assert.equal(trash.row, false, 'the row of the deleted chat is still there');
+});
+
+// The composer takes what the clipboard and a drag hand over. Everything here is
+// a synthetic event: the tests never read or write the user's real clipboard.
+test('a pasted screenshot becomes a chip, and text stays text', { skip }, () => {
+    const paste = reports.list.paste;
+    assert.equal(paste.image, true, 'a file on the clipboard is taken over');
+    assert.equal(paste.chips, 1);
+    assert.equal(paste.bytes, true, 'the bytes go to the host as an ArrayBuffer');
+    assert.equal(paste.saving, false, 'the host answered, so the chip is no longer saving');
+    assert.equal(paste.text, false, 'a paste of only text is left to the browser, so undo works');
+    assert.equal(paste.excel, false, 'cells come as text, not as a picture of the cells');
+    assert.equal(paste.word, false, 'and the same for text copied out of Word');
+    assert.equal(paste.richImage, true, 'a picture inside the markup is a real image');
+    assert.equal(paste.chipsAfterText, 1, 'the spreadsheet added no chip');
+});
+
+test('a chip shows the picture, says what its buttons do and goes away', { skip }, () => {
+    const { attach, pair } = reports.list;
+    assert.equal(attach.thumb.w, 34, 'a thumbnail is a thumbnail, not the full image');
+    assert.equal(attach.thumb.h, 34);
+    assert.ok(attach.chipH <= 42, 'one chip is one row');
+    assert.match(attach.thumbLabel, /^Apri .* nell.editor$/, 'the thumbnail opens the file: ' + attach.thumbLabel);
+    assert.match(attach.removeLabel, /^Rimuovi allegato /, attach.removeLabel);
+    assert.equal(attach.name, 'screenshot.png');
+    assert.equal(attach.nameFits, true, 'a name that does not fit is cut, not hidden');
+    assert.equal(attach.inside, true, 'a chip never sticks out of the panel');
+    assert.equal(attach.sendEnabled, true, 'a message with only an attachment is still a message');
+    assert.equal(attach.afterRemove, 0);
+    assert.equal(attach.emptyHidden, true, 'an empty row of attachments takes no space');
+    assert.equal(attach.sendDisabled, true, 'with nothing in it the composer cannot send');
+    assert.equal(pair.count, 2);
+    assert.equal(pair.firstThumb, true);
+    assert.equal(pair.secondIcon, true, 'a file that is not an image gets an icon and a name');
+    assert.equal(pair.secondThumb, false);
+    assert.equal(pair.sendEnabled, true);
+    assert.equal(pair.emptyHidden, true);
+});
+
+test('a drag says what has to be held and hands over the paths it carries', { skip }, () => {
+    const drag = reports.list.drag;
+    assert.equal(drag.hintShown, true, 'the panel says to hold Shift while a file is over it');
+    assert.equal(drag.highlighted, false, 'it lights up only for the drop that will land here');
+    assert.equal(drag.hintWithShift, false, 'with Shift held the note is not needed');
+    assert.equal(drag.highlightedWithShift, true);
+    assert.equal(drag.filesPosted, true, 'a file from the Finder goes to the host as bytes');
+    assert.deepEqual(drag.postedPaths, ['/Users/you/project/notes.md', '/Users/you/project/other.txt'],
+        'a drop from the Explorer carries the real paths, with no copy');
+    assert.equal(drag.afterDrop.hintShown, false, 'the note is gone once the drag is over');
+});
+
+test('a narrow panel keeps its chips inside, in the light theme as well', { skip }, () => {
+    const { attach, pair, drag } = reports.narrow;
+    assert.equal(attach.inside, true);
+    assert.equal(attach.thumb.w, 34);
+    assert.equal(pair.count, 2);
+    assert.equal(pair.emptyHidden, true);
+    assert.equal(drag.hintShown, true);
+});
+
+// The composer survives a reload of the webview: the chips are still there, and
+// a model that cannot see images says so on the chip.
+test('the chips survive a reload, and a blind model says so', { skip }, async () => {
+    const paste = () => `(() => {
+        const dt = new DataTransfer();
+        dt.items.add(new File([new Uint8Array([137, 80, 78, 71])], 'shot.png', { type: 'image/png' }));
+        document.getElementById('draft').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    })()`;
+    const count = () => 'document.querySelectorAll("#attachments .chip").length';
+    const blind = () => 'document.querySelector("#attachments .chip")?.dataset.blind || "off"';
+    const seen = await withPage({ language: 'en', theme: 'dark', width: 320 }, async page => {
+        await page.sleep(500);     // the page has to be there before anything is asked of it
+        await page.evaluate(paste());
+        await page.sleep(250);
+        const before = await page.evaluate(count());
+        await page.send('Page.reload');
+        await page.sleep(900);
+        const after = await page.evaluate(count());
+        const thumb = await page.evaluate('!!document.querySelector("#attachments .chip-thumb img")');
+        await page.evaluate(`window.dispatchEvent(new MessageEvent('message', { data: { type: 'state', state: { phase: 'ready', model: 'deepseek', vision: false } } }))`);
+        await page.sleep(120);
+        const marked = await page.evaluate(blind());
+        await page.evaluate(`window.dispatchEvent(new MessageEvent('message', { data: { type: 'state', state: { phase: 'ready', model: 'qwen', vision: true } } }))`);
+        await page.sleep(120);
+        return { before, after, thumb, marked, cleared: await page.evaluate(blind()) };
+    });
+    assert.equal(seen.before, 1);
+    assert.equal(seen.after, 1, 'the chip comes back after a reload of the webview');
+    assert.equal(seen.thumb, true);
+    assert.equal(seen.marked, 'true', 'a model without vision marks the chip');
+    assert.equal(seen.cleared, 'off', 'and the mark goes when the model can see again');
 });

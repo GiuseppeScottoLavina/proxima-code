@@ -219,7 +219,29 @@ footer textarea{display:block;resize:none;margin:0;width:100%;min-height:33px;ma
 #start:disabled{display:none}
 #send.primary{background:var(--vscode-foreground);color:var(--vscode-sideBar-background);border-radius:50%;min-width:26px;height:26px;min-height:26px}
 #send.primary:disabled{opacity:.3}
-#attachments{max-height:15vh;overflow:auto}#attachments button{margin:2px;border-radius:8px;max-width:100%;overflow:hidden;text-overflow:ellipsis}
+/* Attachment chips: a thumbnail for a picture, an icon and a name otherwise,
+   and a × that says which file it takes away. */
+#attachments{display:flex;flex-wrap:wrap;gap:4px;max-height:15vh;overflow:auto}
+#attachments:empty{display:none}
+.chip,.message-file{display:inline-flex;align-items:center;gap:4px;max-width:100%;padding:2px 2px 2px 3px;border:1px solid var(--line);border-radius:8px;background:var(--composer-surface);font-size:11px}
+.chip-thumb,.chip-icon{flex:none;display:inline-flex;align-items:center}
+.chip-thumb{border:0;background:none;padding:0;cursor:pointer;border-radius:4px;overflow:hidden;line-height:0}
+.chip-thumb img{display:block;width:34px;height:34px;object-fit:cover}
+.chip-thumb:focus-visible,.chip-remove:focus-visible{outline:2px solid var(--vscode-focusBorder);outline-offset:1px}
+.chip-icon{color:var(--vscode-descriptionForeground)}
+.chip-name,.message-file-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:132px}
+.chip-state{display:inline-flex;align-items:center;gap:2px;color:var(--vscode-descriptionForeground)}
+.chip-remove{border:0;background:none;color:inherit;cursor:pointer;padding:0 3px;font-size:14px;line-height:1.2;border-radius:6px}
+.chip-remove:hover{color:var(--vscode-errorForeground)}
+.chip[data-saving=true]{opacity:.72}
+.chip[data-saving=true] .chip-state svg{animation:agent-spin .8s linear infinite;transform-origin:12px 12px}
+.chip[data-blind=true]{border-color:var(--vscode-editorWarning-foreground,#b89500)}
+.message-files{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+.message-thumb{border:0;background:none;padding:0;cursor:pointer;border-radius:4px;overflow:hidden;line-height:0}
+.message-thumb img{display:block;width:58px;height:58px;object-fit:cover}
+.message-thumb:focus-visible{outline:2px solid var(--vscode-focusBorder);outline-offset:1px}
+#drop-hint{font-size:11px;padding:4px 8px;border:1px dashed var(--vscode-focusBorder);border-radius:6px;margin-bottom:5px;color:var(--vscode-descriptionForeground)}
+body.dropping{outline:2px solid var(--vscode-focusBorder);outline-offset:-2px}
 #voice[aria-pressed=true]{color:var(--vscode-errorForeground)}
 @media(max-width:270px){footer{margin-inline:4px;padding:6px}.compose-actions{gap:0}.compose-actions button{min-width:23px;padding:2px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
