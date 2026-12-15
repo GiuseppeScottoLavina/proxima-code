@@ -12,6 +12,7 @@ Open the Command Palette and run **Proxima: Configure Paths**. Set runtime paths
 | `engineDirectory` | Directory containing `metal/*.metal`. Defaults to the executable’s directory. |
 | `modelsDirectory` | Base directory for relative model filenames. Required only when a selected profile uses a relative GGUF path. |
 | `qwenModel`, `deepseekModel` | Exact GGUF file for each profile. Nested directories and absolute paths are supported. |
+| `qwenVisionModel` | Optional GGUF file with the vision encoder that lets Qwen open an image. Left empty, Proxima looks for `mmproj-Qwen3.8-Flash-Next-Q8_0.gguf` in the models folder and beside the model file, and starts without vision when it finds nothing. DeepSeek V4 Flash has no vision. |
 | `launcherDirectory` | Advanced alternative when `agentPath` is empty. Supply executable scripts named `agent-qwen` and `agent-deepseek`. Scripts own model paths, shaders and baseline flags. |
 | `language` | Panel language. **Auto** follows the VS Code display language for English and Italian and falls back to English. Use **Session options (…) → Language** to change the panel immediately between turns. Reload the window after editing the setting directly. |
 | `dynamicRendering` | On by default. Unloads completed reply blocks away from the viewport and restores them from a temporary disk cache when you scroll. |
@@ -71,6 +72,8 @@ Proxima reads a short instruction file from the project root and sends it with e
 | `Cmd+Alt+O` | Open Proxima and focus the composer |
 | `Cmd+Alt+A` | Attach the editor selection to the chat |
 | `@` followed by part of a path | Suggest project files and folders. ↑/↓ choose, Enter or Tab insert |
+| Paste, or `Ctrl+V` | Attach the files on the clipboard. A paste of only text stays a paste of text |
+| Drop with Shift held | Attach files from the Finder, or the files and editors under the pointer |
 | **+** | Attach local file references |
 | **Interrupt and send** | Interrupt the current turn, then submit the draft when the agent is ready |
 | Stop (■, while a turn runs) | Cancel the turn at the next native polling point, keeping the model loaded. **Proxima: Interrupt Turn** in the palette runs the same action |
@@ -133,6 +136,18 @@ The context ring shows the last native token count. A chat you reopen shows the 
 
 Compaction is automatic: when the context gets close to the window, the agent summarizes the older turns itself, without a restart and keeping the prompts you had queued. The row shows **Compacting context** while it does. There is no command for it in the panel; the engine decides when it is needed.
 
+### Images and files
+
+A screenshot in the clipboard and a file you drag into the panel become attachments of the message you are writing. A paste that carries files attaches all of them; a paste of only text is pasted as text, so `Cmd+Z` still undoes what you typed. Cells copied out of Excel or a paragraph out of Word arrive as text *and* as a picture of that text, and the text is what you asked for, so Proxima pastes it and drops the picture, unless the copied markup holds an image of its own. On the Mac `Ctrl+V` is not the paste key, so the panel binds it to the editor's paste command and takes the files from the `paste` event that follows. Pasting works with the model stopped and while a turn is running.
+
+A drop lands on the whole panel. One that comes from the Explorer or from an editor carries the paths it already has, so the file is read where it lies and nothing is copied; one that comes from the Finder carries bytes, which are written into a folder of the extension's own storage. VS Code keeps the drop for itself unless you hold Shift, and while a file hovers the panel says *Hold Shift to drop files into Proxima*.
+
+Each attachment is a chip above the composer: a thumbnail when it is an image, an icon and the name when it is not, and a × that removes it. Clicking the thumbnail opens the file in the editor. A chip says when the file is still being written, and Send waits for that; a message made only of attachments is still a message. A file larger than 25 MB or an empty one is refused with its name in the notice, and ten attachments is the most for one message. A picture that is not already PNG or JPEG is converted with `sips`, and one larger than `view_image` can open is resampled; a file that will not open is refused with its name.
+
+The prompt gets the paths, with the images apart from the files to read from disk, because the model opens an image with `view_image` and reads a file with its own tools; a copy is marked as a copy, since the original is elsewhere. The message you sent shows the thumbnails instead of the paths, and the paths stay out of the chat title and out of the exported Markdown.
+
+Only Qwen can see images, and only with its vision encoder: see `proxima.qwenVisionModel` and **Proxima: Check Setup**, which warns while the encoder is missing and prints the command that fetches it. A model that cannot see images still takes the attachment, and the chip says the model cannot see it; switching models says it again. The engine cannot save the native session of a chat that uses images, so such a chat starts again from the recent text, and the panel says so once.
+
 ### Dictation
 
 Select the microphone to dictate in the panel language, Italian or English (US), and select it again to finish. A session lasts up to five minutes. On macOS 26 and later the extension uses the new on-device speech analyzer; earlier versions use on-device speech recognition. macOS asks for microphone and speech recognition permission the first time.
@@ -171,6 +186,8 @@ Set `agentPath` to the resulting `native/proxima-agent` and `engineDirectory` to
 The extension keeps up to 30 conversations in VS Code workspace storage and checkpoints partial answers while they stream. Reopening a chat restores the saved transcript. **Chat history** lists them by last message, newest first, with the age of that message in the short form of a session list: `now`, `5m`, `2h`, `3d`, `4mo`, `1y`, translated with the panel and with the full date in the tooltip of the row. The chat you are in is marked, and the list is a listbox: the arrows in the search field move the highlight, Enter opens the highlighted row and Escape closes the list. Opening a chat does not move it up the list. Each row also offers **Rename chat** and **Delete chat**: renaming edits the title in the row itself, Enter confirms and Escape puts the old one back, the **Rename chat** command still asks in its own input, a renamed chat keeps a short title of its own, shown in the list and in the header instead of the last message, and deleting removes the transcript and its saved state after one confirmation while the list stays open and drops the row; deleting the open chat, like **/clear**, leaves the model running on an empty one, and a model that is already closing stays stopped instead of starting again. **Export chat** writes the open transcript to a Markdown file anywhere you can write, prompts and answers in order, without reasoning or tool output. Each message is stored in its own file, with an index kept in memory. **Search chat** searches the whole open transcript, including unloaded blocks, and shows up to 100 matches. Normal selection and Find work on loaded content. DwarfStar may limit generation and tool output before the extension receives any text.
 
 With the panel-enabled binary, DwarfStar saves native snapshots at the selected frequency. A graceful stop saves outstanding state unless snapshots are off. Starting the same profile in the original project from a reopened chat tries to restore that snapshot. The engine checks snapshot compatibility. Snapshots can hold KV state and use disk space in DwarfStar’s session cache. Without a usable snapshot, the next prompt includes up to 6,000 UTF-8 bytes from the end of the chat.
+
+Pasted and dropped files are copied into an `attachments` folder beside the transcripts, one folder per message, and are deleted with the chat that cites them or when that chat leaves the history; a folder no chat cites any more is removed a week after it was written. A file attached with **+** is read where it lies and is never deleted.
 
 Prompt recall keeps up to 100 submissions within a per-workspace character budget. History can contain prompts, code excerpts, file paths and model output. Updating Proxima in place keeps the same extension ID and storage.
 

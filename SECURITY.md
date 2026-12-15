@@ -19,7 +19,7 @@ If the project and the ds4 engine checkout overlap, writes to the checkout and o
 
 ## What the agent can read
 
-The Seatbelt profile limits writes and the network, not reads: by default the agent reads any file your account can read. Set **proxima.hideHomeFromAgent** to deny `file-read-data` under your home folder, with the project, the runtime and model folders, the temporary folders, `~/.ds4`, `~/.gitconfig` and `~/.gitignore_global` re-opened by later allow rules. Only file *contents* are hidden: `stat` and existence checks still succeed and the home folder itself can still be listed, while reading a hidden file's bytes or listing a folder inside the home answers “Operation not permitted”. The git files stay open on purpose, because without `~/.gitconfig` a commit fails for want of an identity. A toolchain you installed inside the home (`~/.nvm`, `~/.pyenv`, an npm global) is hidden with it, so its commands fail until the setting is off. The setting is off by default because it changes what the model can see, and it hides nothing that lives outside your home folder.
+The Seatbelt profile limits writes and the network, not reads: by default the agent reads any file your account can read. Set **proxima.hideHomeFromAgent** to deny `file-read-data` under your home folder, with the project, the runtime and model folders, the vision encoder when one is configured, the folder of the pasted attachments, the temporary folders, `~/.ds4`, `~/.gitconfig` and `~/.gitignore_global` re-opened by later allow rules. Only file *contents* are hidden: `stat` and existence checks still succeed and the home folder itself can still be listed, while reading a hidden file's bytes or listing a folder inside the home answers “Operation not permitted”. The git files stay open on purpose, because without `~/.gitconfig` a commit fails for want of an identity. A toolchain you installed inside the home (`~/.nvm`, `~/.pyenv`, an npm global) is hidden with it, so its commands fail until the setting is off. The setting is off by default because it changes what the model can see, and it hides nothing that lives outside your home folder.
 
 macOS privacy permissions (Apple Menu → *Privacy & Security* → *Files and Folders*, *Removable Volumes*) are granted to VS Code, and the agent inherits them: if VS Code may not open your Desktop, Documents or a mounted volume, neither can the agent, in any mode. `proxima.hideHomeFromAgent` narrows access further; it never widens it.
 
@@ -35,6 +35,7 @@ Everything the agent does runs as your user, with your account's permissions, an
 - **Restore file** checks the file against the captured result. It refuses unsaved editor changes, symbolic links and the protected engine checkout.
 - **Rewind** restores the files of several turns at once, after one confirmation that lists the files. It uses the same checks as **Restore file** for every file, and the turn texts it keeps are held in memory only, up to a fixed budget (12 turns or 32 MiB), so a long chat cannot grow the extension host without limit.
 - File links in replies open only regular files inside the open workspace folders.
+- A pasted or dropped file is copied into the extension's own storage, outside the project, with a name rewritten from the original so it cannot climb out of that folder; the copy is 0600 inside a 0700 folder, and only files of that folder are ever deleted. A file that arrives as bytes is checked by its first bytes before it is offered to the model, and a picture is converted or resampled only by the extension's own call to `sips`. The webview is allowed `img-src` with its own source and `blob:` and nothing else.
 - The extension itself makes no network requests: it talks to the local binary through pipes, and the VSIX ships without runtime dependencies.
 - **Commit the turn** runs `git add` and `git commit` in the project's own root, with `GIT_TERMINAL_PROMPT=0`, so a missing credential fails instead of waiting for a terminal.
 
@@ -48,6 +49,7 @@ Everything the agent does runs as your user, with your account's permissions, an
 | Diff snapshots in Git projects | Blob and tree objects in the repository's object store, through a temporary index. Your index and refs are never changed; Git removes the objects during garbage collection |
 | Project instructions | Read from the project root at each session start. Proxima never writes to the file |
 | Exported chat | A Markdown file in the folder you choose; nothing is exported automatically |
+| Pasted and dropped files | An `attachments` folder in the extension's workspace storage, one subfolder per message, files at 0600. Deleted with the chat that cites them, or when that chat leaves the history; a folder no chat cites is removed a week after it was written. Files attached with **+** are read in place and never deleted |
 
 ## Reporting a vulnerability
 

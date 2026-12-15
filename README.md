@@ -44,7 +44,7 @@ Context, prefill, expert cache and the other settings are kept per project in **
 
 ## Features
 
-**Conversation.** Replies stream with the prompt pinned above them and syntax-highlighted code. File references such as `src/app.js:42` open in the editor. Type `@` to reference project files. Prompt recall, chat search and history are kept per project. Copy a reply without its tool output, or send the last prompt again.
+**Conversation.** Replies stream with the prompt pinned above them and syntax-highlighted code. File references such as `src/app.js:42` open in the editor. Type `@` to reference project files. Prompt recall, chat search and history are kept per project. Copy a reply without its tool output, or send the last prompt again. Paste a screenshot or drag files in: they ride along with the message, and Qwen opens the images it is given.
 
 **Live status at a glance.** One row of icons, numbers and word-sized graphics shows what the agent is doing, the time in the step and the turn, and generation speed with a sparkline. Details appear on hover. Steps form a timeline that folds into counters when the turn ends, and a context ring shows how much of the window is in use.
 
