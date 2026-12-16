@@ -639,6 +639,98 @@ async function run() {
       await waitReady('deepseek', timeout);
       record('A copy stays while another chat still cites it');
 
+      // The + button reads a file where it lies, so its size is nothing of
+      // ours: a text file larger than the 25 MB the panel promises for a paste
+      // is taken as it stands, while bytes over that limit are still refused.
+      // An image keeps the limits of the tool that opens it instead.
+      const bigFile = path.join(cwd, 'big-export.txt');
+      fs.writeFileSync(bigFile, Buffer.alloc(26 * 1024 * 1024, 0x61));
+      owned.push(bigFile);
+      const big = await call('attachPaths', [bigFile]);
+      assert.equal(big.length, 1, 'a text file of any size is attached with +');
+      assert.equal(big[0].path, bigFile, 'it is read where it lies, with no copy');
+      assert.equal(big[0].image, false);
+      assert(!await call('attachBytes', 12, 'big-paste.txt', Buffer.alloc(26 * 1024 * 1024, 0x61)),
+        'bytes over 25 MB are refused, as the panel promises');
+      record('A large text file is attached with + without a copy');
+
+      // A PNG chosen with + keeps its own path, and the chip of the message
+      // that cites it still has a picture to show: the shrunk copy lives in a
+      // folder of ours named for the file, which the chat cites as well, so it
+      // goes with the chat while the file itself stays where it lies.
+      const photo = path.join(cwd, 'photo.png');
+      // A picture the chip can shrink: the magic alone is enough for the model,
+      // but the thumbnail is made by sips, which wants a whole image.
+      const realPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+      fs.writeFileSync(photo, realPng);
+      owned.push(photo);
+      const still = (await call('attachPaths', [photo]))[0];
+      assert.equal(still.path, photo, 'the image keeps its own path');
+      assert(still.thumb && fs.existsSync(still.thumb), 'the chip has a copy the webview can read');
+      await call('prompt', 'A picture of it\n\nAttached images (open each one with view_image before answering):\n' + JSON.stringify(photo));
+      await waitReady('deepseek', timeout);
+      const cited = (await call('transcript')).filter(message => message.role === 'user').pop();
+      assert(cited.images.length === 1 && cited.images[0].uri, 'the message shows its thumbnail at once');
+      assert(!cited.display.includes('Attached images'), 'the block of paths is not shown');
+      const photoFolder = path.dirname(still.thumb);
+      const photoChat = (await call('status', false)).chatId;
+      const answerPhoto = stub(vscode.window, 'showWarningMessage', (...args) => Promise.resolve(args[2]));
+      try { await call('deleteChat', photoChat); } finally { answerPhoto(); }
+      assert(!fs.existsSync(photoFolder), 'the copy of the image goes with the chat');
+      assert(fs.existsSync(photo), 'the file the user chose stays where it lies');
+      record('An image added with + shows its thumbnail and goes with its chat');
+
+      // The panel keeps ten attachments for a message and knows how many are in
+      // the way already: the host converts a picture it is asked for, and a
+      // picture the message has no place for is not converted at all.
+      const many = [];
+      for (let n = 0; n < 24; n++) {
+          const file = path.join(cwd, 'many' + n + '.png');
+          fs.writeFileSync(file, realPng);
+          many.push(file);
+          owned.push(file);
+      }
+      const kept = await call('attachPaths', many, 3);
+      assert.equal(kept.length, 3, 'the host stops where the message runs out of room');
+      record('A drop of more pictures than fit is not converted whole');
+
+      // A chat leaving the history takes its copies with it, but only those no
+      // chat that stays has further use for. The history holds thirty chats, so
+      // getting one out of the way takes thirty of them, and the reproduction
+      // asks for the real thing: two chats citing one message, the older of the
+      // two the oldest chat there is.
+      const evictedFile = await call('attachBytes', 13, 'evicted.png', png);
+      const evictedBlock = 'Attached images (open each one with view_image before answering):\n' + JSON.stringify(evictedFile);
+      /** The chat of the prompt that just finished, once it is in the history:
+          a chat is only saved with its checkpoint, and that is what remembers
+          the copies it cites. */
+      const waitSaved = async () => {
+          for (let n = 0; n < 240; n++) {
+              const status = await call('status', false);
+              if (status.chats.some(chat => chat.id === status.chatId)) return status.chatId;
+              await delay(250);
+          }
+          throw Error('the chat never reached the history');
+      };
+      const newChat = async text => {
+          await call('prompt', '/reset');
+          await waitReady('deepseek', timeout);
+          await call('prompt', text);
+          await waitReady('deepseek', timeout);
+          return waitSaved();
+      };
+      await newChat('The oldest chat cites it\n\n' + evictedBlock);
+      const oldest = (await call('status', false)).chatId;
+      await newChat('A newer chat cites it too\n\n' + evictedBlock);
+      for (let n = 0; n < 60; n++) {
+          if (!(await call('status', false)).chats.some(chat => chat.id === oldest)) break;
+          await newChat('Filler chat ' + n);
+      }
+      await delay(1200);
+      assert(!(await call('status', false)).chats.some(chat => chat.id === oldest), 'the oldest chat left the history');
+      assert(fs.existsSync(evictedFile), 'a chat leaving the history leaves the copies another chat cites');
+      record('A chat leaving the history spares the copies still in use');
+
       // The vision encoder is a file the user points at. Qwen gets it, DeepSeek
       // starts with exactly the arguments it had before.
       const encoder = path.join(cwd, 'mmproj-Qwen3.8-Flash-Next-Q8_0.gguf');

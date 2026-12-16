@@ -17,7 +17,7 @@ const {restoreFile} = require('./revert-file');
 const {readInstructions, instructionPrompt} = require('./instructions');
 const {push: pushTurn, mergeChanges, totals, dropNewest, forgetFile, forgetWindowFile, emptyStack} = require('./turn-stack');
 const {choices: approvalChoices, AllowedKinds} = require('./approvals');
-const {MAX_BYTES,PER_MESSAGE,IMAGE_LIMITS,batchId,save:writeAttachment,thumbnail,cleanOrphans,splitBlock,batchesIn,recognise,needsConversion,dimensions,resample} = require('./attachments');
+const {MAX_BYTES,PER_MESSAGE,IMAGE_LIMITS,batchId,save:writeAttachment,thumbnail,cleanOrphans,splitBlock,batchesIn,sidecar,COPYABLE,safeName,recognise,needsConversion,dimensions,resample} = require('./attachments');
 
 const labels = { stopped:'Stopped', loading:'Loading', ready:'Ready', busy:'Working', stopping:'Stopping', error:'Error', terminal:'Native terminal open' };
 // A path a reply mentions that is bigger than this is not opened from the chat:
@@ -116,6 +116,16 @@ function activate(context) {
             for (const batch of batchesIn(readMessage(message), attachmentsDir)) found.add(batch);
         return found;
     };
+    /**
+     * Take away the folders nothing cites any more. `batches` are the ones the
+     * chats that go out of sight were the last to name: the history has shrunk
+     * and their checkpoints are gone before this runs, so what is still cited
+     * by a chat that stays, the open one included, is kept.
+     */
+    async function removeUncited(batches) {
+        const kept = stillCited();
+        await removeAttachments(batches.filter(batch => !kept.has(batch)));
+    }
     async function removeAttachments(batches) {
         if (!attachmentsDir) return;
         for (const batch of batches) {
@@ -155,7 +165,7 @@ function activate(context) {
     const messageFields = message => {
         const text=readMessage(message);
         const {display,images,files}=splitBlock(text);
-        const list = names => names.map(file=>({path:file,uri:attachmentUri(file)}));
+        const list = names => names.map(file=>({path:file,uri:attachmentUri(file) || thumbUri(file)}));
         return {text,display,images:list(images),files:list(files)};
     };
     const liveTranscript = () => messages.map(message=>({id:message.id,role:message.role,...messageFields(message)}));
@@ -178,8 +188,9 @@ function activate(context) {
             // are gone nothing remembers which copies this chat was citing.
             const batches = citedBy(old);
             removeCheckpoint(historyDir,old.id);
-            // A chat leaving the history takes the files it pasted with it.
-            void removeAttachments(batches);
+            // A chat leaving the history takes the files it pasted with it,
+            // but only those a chat that stays has no further use for.
+            void removeUncited(batches);
         }
         if(!historyDir || evicted.some(old=>legacy.some(h=>h.id===old.id))) return context.workspaceState.update('chatHistory',history.slice());
     }
@@ -1045,8 +1056,7 @@ function activate(context) {
         }
         history.splice(at,1);
         if (historyDir) removeCheckpoint(historyDir,id);
-        const kept = stillCited();
-        await removeAttachments(batches.filter(batch => !kept.has(batch)));
+        await removeUncited(batches);
         await persistHistory();
         post({type:'historyList',items:history.map(({id,title,time,model})=>({id,title,time,model})),chatId});
         showNotice(t('Chat deleted: ')+chat.title);
@@ -1245,50 +1255,102 @@ function activate(context) {
             image:result.kind!==null&&result.kind!==undefined,uri:attachmentUri(result.path)});
         return result.path;
     }
-    async function receivePaths(paths) {
+    /**
+     * The first bytes of a file, which is all a file of the user is read for:
+     * what kind it is, and how large it is drawn, are both written at the start.
+     */
+    const HEAD_BYTES = 256 * 1024;
+    async function headOf(file) {
+        let handle;
+        try {
+            handle = await fs.open(file);
+            const buffer = Buffer.allocUnsafe(HEAD_BYTES);
+            const { bytesRead } = await handle.read(buffer, 0, HEAD_BYTES, 0);
+            return buffer.subarray(0, bytesRead);
+        } catch { return null; } finally { await handle?.close().catch(() => {}); }
+    }
+    /** The folder of the copies Proxima keeps of one file the user keeps. */
+    const sidecarDir = file => attachmentsDir && COPYABLE.test(file) ? path.join(attachmentsDir, sidecar(file)) : '';
+    /** The shrunk copy of such a file, named the same way every time. */
+    const thumbOf = file => {
+        const dir = sidecarDir(file);
+        return dir ? path.join(dir, safeName(path.basename(file)).replace(/\.[^.]+$/, '') + '-thumb.png') : '';
+    };
+    /** Where a file of the user has its copy, the webview can show it; a file of
+        ours needs no copy at all. The answer is kept, because a chat asks for
+        every message it shows again and again. */
+    const thumbCache = new Map();
+    function thumbUri(file) {
+        if (!attachmentsDir || file.startsWith(attachmentsDir + path.sep)) return '';
+        const target = thumbOf(file);
+        if (!target) return '';
+        const known = thumbCache.get(file);
+        if (known) return known;
+        const uri = require('node:fs').existsSync(target) ? attachmentUri(target) : '';
+        if (uri) thumbCache.set(file, uri);
+        return uri;
+    }
+    /**
+     * Files the panel was given the paths of: the + button, a drop from the
+     * Explorer or from an editor tab. They are read where they lie, and only an
+     * image is ever copied. `room` is how many attachments the message still has
+     * place for: converting a picture costs a second or so, and a picture the
+     * panel will not keep is not worth converting.
+     * @returns {Promise<object[]>} what the panel gets a chip for
+     */
+    async function receivePaths(paths, room) {
         const items = [];
-        // One folder for the whole drop: the shrunk copies the chips need, and
-        // the converted copies of the images, all share it and go together.
+        // One folder for the converted copies of this one ask, so they go with
+        // the message together; a PNG or JPEG has a folder of its own instead.
         const batch = batchId();
         const taken = new Set();
-        for (const file of Array.isArray(paths) ? paths : []) {
+        const list = Array.isArray(paths) ? paths : [];
+        const limit = Math.min(PER_MESSAGE, room === undefined ? list.length : Math.max(0, Math.trunc(room)));
+        for (const file of list.slice(0, limit)) {
             if (typeof file !== 'string' || !file.startsWith(path.sep)) { showNotice(t('Only files on this Mac can be attached: ')+String(file)); continue; }
             let stat;
             try {
                 stat = await fs.stat(file);
                 if (!stat.isFile()) throw Error('not a file');
             } catch { showNotice(t('The file is not available: ')+path.basename(file)); continue; }
-            if (stat.size > MAX_BYTES) { showNotice(t('The file is larger than 25 MB: ')+path.basename(file)); continue; }
-            const bytes = await fs.readFile(file).catch(() => null);
-            if (!bytes) { showNotice(t('The file is not available: ')+path.basename(file)); continue; }
-            const kind = recognise(bytes);
+            const head = await headOf(file);
+            if (!head) { showNotice(t('The file is not available: ')+path.basename(file)); continue; }
+            const kind = recognise(head);
             if (!kind) {
-                // Not an image: the model reads it where it lies, nothing is copied.
-                items.push({ path:file, name:path.basename(file), image:false, uri:'', copy:false });
+                // Not an image: the model reads it where it lies, nothing is
+                // copied, and its size is no concern of ours. The 25 MB the
+                // panel promises are for bytes out of the clipboard, which do
+                // have to be written somewhere.
+                items.push({ path:file, name:path.basename(file), image:false, uri:'', copy:false, thumb:'' });
                 continue;
             }
             // view_image opens PNG and JPEG only, and only within its own limits.
             // A HEIC, a GIF or a picture too large for the tool is written as a
             // copy in the attachments folder; the original is never touched.
-            const dims = dimensions(bytes);
-            const over = resample(dims?.width || 0, dims?.height || 0, IMAGE_LIMITS) > 0 || bytes.length > IMAGE_LIMITS.bytes;
-            if (needsConversion(kind) || over) {
+            const dims = dimensions(head);
+            const over = needsConversion(kind) || resample(dims?.width || 0, dims?.height || 0, IMAGE_LIMITS) > 0 || stat.size > IMAGE_LIMITS.bytes;
+            if (over) {
+                const bytes = await fs.readFile(file).catch(() => null);
+                if (!bytes) { showNotice(t('The file is not available: ')+path.basename(file)); continue; }
                 const result = await writeAttachment({dir:attachmentsDir,batch,taken,name:path.basename(file),bytes,convert:{}})
                     .catch(error=>({path:'',kind:null,error:String(error?.message||error)}));
                 if (!result.path) { showNotice(t('The image could not be opened: ')+path.basename(file)); continue; }
                 items.push({ path:result.path, name:path.basename(result.path), image:true,
-                    uri:attachmentUri(result.path), copy:true });
+                    uri:attachmentUri(result.path), copy:true, thumb:result.path });
                 continue;
             }
             // An image the tool opens as it stands keeps its own path. The chip
             // still needs a file the webview may read, so a shrunk copy of it
-            // goes to the attachments folder instead of another local root.
+            // goes to the attachments folder instead of another local root, and
+            // that folder is named for the file: a chat citing the file cites
+            // the copy, and the copy goes with the chat.
             const mine = attachmentsDir && file.startsWith(attachmentsDir + path.sep);
-            const thumb = mine ? '' : await thumbnail({dir:attachmentsDir,batch,taken,name:path.basename(file),file});
+            const thumb = mine ? '' : await thumbnail({dir:attachmentsDir,batch:sidecar(file),taken:new Set(),name:path.basename(file),file});
             items.push({ path:file, name:path.basename(file), image:true,
-                uri:mine ? attachmentUri(file) : attachmentUri(thumb), copy:false });
+                uri:mine ? attachmentUri(file) : attachmentUri(thumb), copy:false, thumb });
         }
         if (items.length) post({type:'files',items});
+        return items;
     }
     /** A chip can outlive its file: the panel asks which paths are still there. */
     async function checkPaths(paths) {
@@ -1371,6 +1433,7 @@ function activate(context) {
         sessionMode:value=>queue(()=>chooseMode(value)),
         history:id=>queue(()=>historyAction(id)),
         attachBytes:(id,name,bytes)=>receiveBytes({id,name,bytes}),
+        attachPaths:(paths,room)=>receivePaths(paths,room),
         renameChat:(id,title)=>queue(()=>renameChat(typeof id==='string' ? id : chatId, typeof title==='string' ? title : undefined)),
         deleteChat:id=>queue(()=>deleteChat(typeof id==='string' ? id : chatId)),
         exportChat:()=>exportChat(),
@@ -1438,7 +1501,7 @@ function activate(context) {
                     break;
                 }
                 case 'attachBytes': await receiveBytes(m);break;
-                case 'attachPaths': await receivePaths(m.paths);break;
+                case 'attachPaths': await receivePaths(m.paths, m.room);break;
                 case 'checkAttachments': await checkPaths(m.paths);break;
                 case 'openAttachment': await openAttachment(m.path);break;
                 case 'openTuning': {

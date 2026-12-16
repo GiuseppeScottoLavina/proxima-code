@@ -11,7 +11,7 @@ const path = require('node:path');
 const os = require('node:os');
 const {
     recognise, needsConversion, dimensions, resample, safeName, uniqueName, batchId,
-    save, thumbnail, cleanOrphans, splitBlock, batchesIn, MAX_BYTES, PER_MESSAGE, IMAGE_LIMITS
+    save, thumbnail, cleanOrphans, splitBlock, batchesIn, sidecar, MAX_BYTES, PER_MESSAGE, IMAGE_LIMITS
 } = require('../src/attachments');
 const { visionEncoder, visionArgs } = require('../src/installation');
 
@@ -241,7 +241,14 @@ test('a chat knows its attachments because their paths are in its messages', asy
     const text = 'x\n\nAttached images (open each one with view_image before answering):\n' + JSON.stringify(file);
     assert.deepEqual(batchesIn(text, dir), [batch]);
     assert.deepEqual(batchesIn('nothing here', dir), []);
-    assert.deepEqual(batchesIn('Attached images:\n"/elsewhere/a.png"', dir), [], 'a path outside the folder cites nothing');
+    // A PNG or JPEG the user keeps where it lies has a folder of its own all
+    // the same: the copies Proxima makes of it go with the chat that cites it.
+    assert.deepEqual(batchesIn('Attached images:\n"/elsewhere/a.png"', dir), [sidecar('/elsewhere/a.png')],
+        'a PNG outside the folder cites the copies of it');
+    assert.deepEqual(batchesIn('Attached local files:\n"/elsewhere/a.txt"', dir), [],
+        'a plain file outside the folder cites nothing');
+    assert.match(sidecar('/elsewhere/a.png'), /^[a-f0-9]{8}$/, 'the folder of the copies has the shape of a batch');
+    assert.notEqual(sidecar('/elsewhere/a.png'), sidecar('/elsewhere/b.png'), 'two files keep two folders');
     assert.deepEqual(batchesIn(text, ''), [], 'no storage folder cites nothing');
 });
 

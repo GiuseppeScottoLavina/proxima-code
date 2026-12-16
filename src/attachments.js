@@ -8,7 +8,7 @@
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { execFile } = require('node:child_process');
-const { randomBytes } = require('node:crypto');
+const { randomBytes, createHash } = require('node:crypto');
 
 // One pasted file, and how many of them one message may carry.
 const MAX_BYTES = 25 * 1024 * 1024;
@@ -103,6 +103,20 @@ function safeName(name) {
 
 /** A fresh folder for one paste or drop, so two of them never collide. */
 const batchId = () => randomBytes(4).toString('hex');
+
+/**
+ * The folder of the copies Proxima makes of a file the user keeps where it
+ * lies: named for the file itself, so a chat that cites the file cites the
+ * copies too and nothing else has to be remembered. The name is the shape a
+ * batch id has, so the folders of a paste and the folders of a + are removed
+ * the same way.
+ * @param {string} file an absolute path outside the attachments folder
+ * @returns {string} eight hexadecimal characters
+ */
+const sidecar = file => createHash('sha256').update(file).digest('hex').slice(0, 8);
+
+/** The files a copy of which the webview can show: what `thumbnail` accepts. */
+const COPYABLE = /\.(png|jpe?g)$/i;
 
 /** `name.png` with a number before the dot, for a name already taken. */
 function uniqueName(taken, name) {
@@ -284,15 +298,28 @@ function splitBlock(text) {
     return plain;
 }
 
+/**
+ * The batch folders a text cites, which is how a chat knows which attachments
+ * belong to it: the paths are in its messages, so nothing else has to be kept.
+ * A path of the attachments folder names its own batch; a path of a PNG or a
+ * JPEG somewhere else names the folder of the copies Proxima keeps of it,
+ * because those are the files of ours that go with the chat.
+ * @param {string} text
+ * @param {string} dir the attachments folder
+ * @returns {string[]} batch names, without duplicates
+ */
 function batchesIn(text, dir) {
     if (!dir) return [];
     const root = dir.endsWith(path.sep) ? dir : dir + path.sep;
     const found = new Set();
     for (const { images, files } of [splitBlock(text)])
         for (const file of [...images, ...files]) {
-            if (!file.startsWith(root)) continue;
-            const batch = file.slice(root.length).split(path.sep)[0];
-            if (batch && batch !== '.' && batch !== '..') found.add(batch);
+            if (file.startsWith(root)) {
+                const batch = file.slice(root.length).split(path.sep)[0];
+                if (batch && batch !== '.' && batch !== '..') found.add(batch);
+                continue;
+            }
+            if (COPYABLE.test(file)) found.add(sidecar(file));
         }
     return [...found];
 }
@@ -300,5 +327,5 @@ function batchesIn(text, dir) {
 module.exports = {
     MAX_BYTES, PER_MESSAGE, ORPHAN_AGE, IMAGE_LIMITS, ENCODER, SIPS,
     recognise, needsConversion, dimensions, resample, safeName, batchId, uniqueName,
-    sips, save, thumbnail, cleanOrphans, splitBlock, batchesIn
+    sips, save, thumbnail, cleanOrphans, splitBlock, batchesIn, sidecar, COPYABLE
 };
