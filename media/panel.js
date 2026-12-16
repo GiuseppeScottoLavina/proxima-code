@@ -1448,8 +1448,11 @@
                 }
             // Outside the body on purpose: the fold that hides a long prompt
             // clips the body, and a short message with attachments is meant to
-            // be seen whole, thumbnails included.
+            // be seen whole, thumbnails included. The message says so, because
+            // the button of that fold is pulled up over its last line, and a
+            // row of thumbnails below it would lose the lower edge of a chip.
             record.body.after(record.fileRow);
+            record.article.dataset.files = '1';
         }
         if (text.length < shown.length) {
             if (record.preview) finishLine(record,false);
@@ -1842,7 +1845,14 @@
         if (!entry || typeof entry !== 'object') return '';
         const wrapped = entry.resource ?? entry.uri;
         if (wrapped !== undefined) return pathOf(wrapped);
-        return uriPath(entry.fsPath || entry.path || '');
+        // A URI as VS Code writes it down into a dropped list: `fsPath` is a
+        // path on this Mac already, with a per cent sign or a hash left as the
+        // user named it, so it is used as it stands. Another scheme is not a
+        // file on this Mac at all, and a tab of one is not a file to attach.
+        if (entry.scheme && entry.scheme !== 'file') return '';
+        const plain = entry.fsPath ?? entry.path;
+        if (typeof plain === 'string' && plain.startsWith('/')) return plain;
+        return uriPath(plain ?? '');
     }
     function editorPaths(event) {
         const raw = event.dataTransfer.getData('application/vnd.code.uri-list') ||
@@ -1893,7 +1903,9 @@
         event.preventDefault();
         endDrag();
         const paths = editorPaths(event);
-        if (paths.length) { post('attachPaths', { paths }); return; }
+        // How many the message still has place for: the host converts a picture
+        // it is asked for, and one it will only throw away is not worth it.
+        if (paths.length) { post('attachPaths', { paths, room: Math.max(0, PER_MESSAGE - attachments.length) }); return; }
         const files = [...(event.dataTransfer?.files || [])];
         if (files.length) takeBytes(files);
     });

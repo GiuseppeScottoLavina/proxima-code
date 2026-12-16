@@ -331,6 +331,8 @@ test('a sent message shows its thumbnails at once, whole', { skip }, () => {
     assert.ok(append.gap >= 4, 'the chips do not touch the composer: ' + append.gap);
     assert.equal(append.longFold.long, true, 'a long prompt still folds');
     assert.equal(append.longFold.thumb, true, 'and its thumbnails stay in sight');
+    assert.equal(append.longFold.covers, false,
+        'the button of a long prompt is not pulled up over the row of thumbnails');
 });
 
 test('a dropped file keeps its path, an image gets a thumbnail and ten is ten', { skip }, () => {
@@ -341,8 +343,10 @@ test('a dropped file keeps its path, an image gets a thumbnail and ten is ten', 
     assert.equal(drop.secondThumb, false);
     assert.deepEqual(drop.resourceurls, ['/Users/you/project/a.md', '/Users/you/project/b.md'],
         'resourceurls hands over a list of URI strings');
-    assert.deepEqual(drop.codeeditors, ['/Users/you/project/c.md'],
-        'codeeditors wraps its URIs in tab objects');
+    assert.deepEqual(drop.codeeditors, ['/Users/you/project/c.md', '/Users/you/project/100% done #1.md'],
+        'a tab object hands over its own path, per cent sign and hash as they were '
+        + 'named, and a tab of another scheme is not a file on this Mac');
+    assert.equal(drop.room, 10, 'the host is told how many the message still has place for');
     assert.equal(drop.capped, 10, 'a drop stops at ten attachments, as a paste does');
     assert.deepEqual(reports.list.gone.names, ['keep.md'], 'a chip whose file went away is taken off');
 });

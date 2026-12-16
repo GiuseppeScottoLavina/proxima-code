@@ -156,6 +156,14 @@ main{padding:4px 14px;min-height:0;flex:1;scrollbar-width:thin}
     position: relative;
     margin-top: calc(-1 * var(--fold-row));
 }
+/* A message with thumbnails has a row of its own under the button, and the
+   button is pulled up over that row, where a chip would lose its lower edge. */
+.chat-turn > .message[data-role=user][data-files]:not(.prompt-expanded) .prompt-fold {
+    margin-top: 0;
+}
+/* A message with thumbnails has a row of its own under the button, and the
+   button is pulled up over that row, where a chip would lose its lower edge. */
+
 /* An open prompt may take most of the panel. The whole bubble scrolls, and the button row
    stays on its lower edge over a fade, so the text dissolves into the bubble's bottom. */
 .chat-turn > .message[data-role=user].prompt-expanded {

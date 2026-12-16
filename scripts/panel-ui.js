@@ -439,9 +439,13 @@ async function main() {
         images: [{ path: shotPath, uri: window.__picture }], files: [] });
     await wait(80);
     const longMsg = [...document.querySelectorAll('#messages article[data-role="user"]')].slice(-1)[0];
+    const foldRow = longMsg.querySelector('.prompt-fold button');
+    const chipRow = longMsg.querySelector('.message-files');
+    const over = foldRow.getBoundingClientRect(), under = chipRow.getBoundingClientRect();
     report.append.longFold = { long: longMsg.hasAttribute('data-prompt-long'),
         thumb: !!longMsg.querySelector('.message-thumb img'),
-        foldHidden: longMsg.querySelector('.prompt-fold').hidden === false };
+        foldHidden: longMsg.querySelector('.prompt-fold').hidden === false,
+        covers: over.top < under.bottom };
 
     // A file from the Explorer keeps its own path; an image arrives with a copy
     // the webview may show, and a file that is not an image keeps its icon.
@@ -457,7 +461,8 @@ async function main() {
         firstName: dropped[0].querySelector('.chip-name').textContent,
         secondIcon: !!dropped[1].querySelector('.chip-icon'),
         secondThumb: !!dropped[1].querySelector('.chip-thumb'),
-        paths: (posted('attachPaths').slice(-1)[0] || {}).paths || null
+        paths: (posted('attachPaths').slice(-1)[0] || {}).paths || null,
+        room: (posted('attachPaths').slice(-1)[0] || {}).room ?? null
     };
     // The other shapes a drop from the workbench can take.
     const alt = (type, data) => {
@@ -472,7 +477,10 @@ async function main() {
     await wait(150);
     report.drop.resourceurls = (posted('attachPaths').slice(-1)[0] || {}).paths || null;
     await removeAll();
-    alt('codeeditors', JSON.stringify([{ resource: 'file:///Users/you/project/c.md' }]));
+    alt('codeeditors', JSON.stringify([
+        { resource: { \$mid: 1, fsPath: '/Users/you/project/c.md', path: '/Users/you/project/c.md', scheme: 'file' } },
+        { resource: { \$mid: 1, fsPath: '/Users/you/project/100% done #1.md', path: '/Users/you/project/100%20done%20%231.md', scheme: 'file' } },
+        { resource: { \$mid: 1, fsPath: 'untitled:Untitled-1', path: '/1', scheme: 'untitled' } }]));
     await wait(150);
     report.drop.codeeditors = (posted('attachPaths').slice(-1)[0] || {}).paths || null;
     // One message carries ten attachments, whether they were pasted or dropped.
