@@ -170,25 +170,43 @@ const box = el => { const r = el.getBoundingClientRect(); return { x: Math.round
 // A fixed wait only says how long the harness waited, not that the page is
 // there: the panel answers a paste, a dialog, a list, and it measures a folded
 // prompt when the bubble is laid out again. Wait for the thing a measurement
-// reads, with a timeout so a wrong page fails instead of hanging.
-const until = async (check, ms) => {
+// reads, with a timeout so a wrong page fails instead of hanging, and say which
+// wait ran out: a report that timed out is a different fault than a measure.
+const until = async (what, check, ms) => {
     for (let left = ms || 1500; left > 0; left -= 20) { if (check()) return true; await wait(20); }
-    return check();
+    const arrived = check();
+    if (!arrived) (window.__waits = window.__waits || []).push(what);
+    return arrived;
 };
 // The message the harness posted, by its own id, and its fold agreeing with
 // what the text really costs: that is the invariant updatePromptFold keeps, so
 // the measure below is taken on a bubble that has finished deciding.
-const folded = async id => {
-    const settled = () => {
+const folded = id => until('folded message ' + id, () => {
+    const article = document.querySelector('article[data-message="' + id + '"]');
+    if (!article) return false;
+    const body = article.querySelector('.render-block');
+    if (!body || !body.clientHeight) return false;
+    const over = body.scrollHeight > body.clientHeight + 1;
+    return article.hasAttribute('data-prompt-long') === over &&
+        article.querySelector('.prompt-fold').hidden === !over;
+}, 2000).then(() => document.querySelector('article[data-message="' + id + '"]'));
+// The host answers a list, a rename, a delete with a message of its own, and
+// the panel throws away every row to draw what it answers with: wait for the
+// rows a measure reads, which are new elements and not the ones already there.
+const refresh = async what => {
+    const drawn = [...document.querySelectorAll('.history-row')];
+    window.__send();
+    await until('the list redrawn ' + what, () => {
+        const now = document.querySelector('.history-row');
+        return !!now && !drawn.includes(now);
+    });
+};
+// A message that is not a prompt: there to read, with its text in it.
+const shown = async id => {
+    await until('message ' + id, () => {
         const article = document.querySelector('article[data-message="' + id + '"]');
-        if (!article) return false;
-        const body = article.querySelector('.render-block');
-        if (!body || !body.clientHeight) return false;
-        const over = body.scrollHeight > body.clientHeight + 1;
-        return article.hasAttribute('data-prompt-long') === over &&
-            article.querySelector('.prompt-fold').hidden === !over;
-    };
-    await until(settled);
+        return !!article && !!article.querySelector('.render-block').textContent.trim();
+    });
     return document.querySelector('article[data-message="' + id + '"]');
 };
 const style = (el, prop) => getComputedStyle(el)[prop];
@@ -196,12 +214,17 @@ const posted = type => window.__posted.filter(m => m.type === type);
 const key = (el, k) => el.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
 const report = {};
 function finish() {
+    report.waits = window.__waits || [];
     const pre = document.createElement('pre'); pre.id = 'report';
     document.body.append(pre); pre.textContent = JSON.stringify(report);
 }
 async function main() {
     const stopAt = window.__stopAt || 'end';
-    await wait(120);
+    // The page draws itself from the first state the host sends, and the host
+    // answers when the panel says it is ready: wait for the bar the measures
+    // below read, not for a minute of a clock that says nothing about it.
+    await until('the changes bar', () => document.querySelector('.changes-head'), 3000);
+    await wait(30);
     report.window = { width: innerWidth, height: innerHeight };
     const head = document.querySelector('.changes-head'), toggle = $('changes-toggle'), title = $('change-title'),
         actions$ = document.querySelector('.change-actions'), eye = $('review-all'), commit = $('commit-turn'),
@@ -241,7 +264,8 @@ async function main() {
     };
     $('tools').open = false; await wait(10);
     if (stopAt === 'menu') { $('tools').open = true; await wait(20); return finish(); }
-    $('history').click(); await wait(40);
+    $('history').click();
+    await until('the list of chats', () => document.querySelector('.history-row'));
     const rows = [...document.querySelectorAll('.history-row')];
     const first = rows[0], age = first.querySelector('.history-age'), rowActions = first.querySelector('.history-actions');
     report.history = {
@@ -272,7 +296,8 @@ async function main() {
     key(search, 'Enter'); await wait(30);
     report.opened = posted('history').slice(-1)[0] || null;
     report.closedAfterEnter = $('history-pop').hidden;
-    $('history').click(); await wait(40);
+    $('history').click();
+    await until('the list open', () => !$('history-pop').hidden);
     if (stopAt === 'history') return finish();
     // The editor has to look like the row it replaces, not like a browser input.
     const editRow = $('history-row-chat-three');
@@ -294,7 +319,7 @@ async function main() {
         if (stopAt === 'editing') return finish();
         // A list that arrives while the title is half written keeps the field,
         // the text and the cursor: typing goes on where it stopped.
-        window.__send(); await wait(30);
+        await refresh('typing');
         const kept = document.querySelector('.history-edit');
         report.throughRefresh = { kept: !!kept, value: kept ? kept.value : null, focused: document.activeElement === kept,
             start: kept ? kept.selectionStart : null, end: kept ? kept.selectionEnd : null };
@@ -304,7 +329,7 @@ async function main() {
             report.throughRefresh.typed = kept.value;
             // And a cursor in the middle of the word is put back there.
             kept.setSelectionRange(2, 2); kept.dispatchEvent(new Event('keyup'));
-            window.__send(); await wait(30);
+            await refresh('cursor');
             const again = document.querySelector('.history-edit');
             report.throughRefresh.midStart = again ? again.selectionStart : null;
             again.setSelectionRange(3, 3);
@@ -317,7 +342,7 @@ async function main() {
     report.highlightAfterEnter = search.getAttribute('aria-activedescendant');
     // A save that failed answers with the old title, and the row takes it back.
     window.__chats.find(chat => chat.id === 'chat-three').title = 'Rewind';
-    window.__send(); await wait(30);
+    await refresh('a failed save');
     report.titleAfterRefresh = (document.querySelector('#history-row-chat-three .history-title') || {}).textContent;
     // Escape cancels: nothing is posted and the list stays open.
     const before = posted('renameChat').length;
@@ -331,7 +356,8 @@ async function main() {
     report.focusAfterEscape = document.activeElement.id;
     // A delete keeps the list open and only drops the row.
     const rowsBefore = document.querySelectorAll('.history-row').length;
-    $('history-row-chat-five').querySelectorAll('.history-actions button')[1].click(); await wait(40);
+    $('history-row-chat-five').querySelectorAll('.history-actions button')[1].click();
+    await until('the row deleted', () => !document.getElementById('history-row-chat-five'));
     report.delete = {
         posted: posted('deleteChat').slice(-1)[0] || null, open: !$('history-pop').hidden,
         rowsBefore, rowsAfter: document.querySelectorAll('.history-row').length,
@@ -342,14 +368,18 @@ async function main() {
     report.afterDeleteArrow = $('history-search').getAttribute('aria-activedescendant');
     // A refresh does not take the focus out of the prompt.
     $('draft').focus(); await wait(10);
-    window.__send(); await wait(30);
+    await refresh('the prompt focused');
     report.promptFocus = document.activeElement.id;
     // A list nobody asked for stays closed, and keeps the focus where it was.
     key(search, 'Escape'); await wait(20);
     const focusBefore = document.activeElement.id;
-    window.__send(); await wait(30);
+    // Nobody asked for this list and the popover is closed, so the panel draws
+    // nothing: there is no answer to wait for, only the moment in which the
+    // panel could open the popover on its own and take the focus away.
+    window.__send(); await wait(60);
     report.refreshClosed = { open: !$('history-pop').hidden, focus: document.activeElement.id, focusBefore };
-    $('history').click(); await wait(40);
+    $('history').click();
+    await until('the list open', () => !$('history-pop').hidden);
     // The clear button appears with a query and gives the full list back.
     $('history-search').value = 'export'; $('history-search').dispatchEvent(new Event('input')); await wait(20);
     report.filtered = document.querySelectorAll('.history-row').length;
@@ -377,13 +407,27 @@ async function main() {
         return event;
     };
     const chips = () => [...chipBox.querySelectorAll('.chip')];
+    // A chip can arrive after the click that seemed to empty the box: the host
+    // answers a drop with the files it chose, and that answer draws a chip of its
+    // own. Empty the box, give an answer on its way the time to land, empty it
+    // again if it did, and only then say the box is empty.
     const removeAll = async () => {
-        for (const chip of chips()) chip.querySelector('.chip-remove').click();
-        await wait(30);
+        for (let tries = 0; tries < 4; tries++) {
+            for (const chip of chips()) chip.querySelector('.chip-remove').click();
+            await until('the chips removed', () => chips().length === 0, 400);
+            await wait(60);
+            // An answer that was on its way draws a chip of its own: the box is
+            // empty when it stayed empty, not when it looked that way.
+            if (!chips().length) { await wait(60); if (!chips().length) return; }
+        }
     };
     report.paste = {};
     report.paste.image = paste([file('screenshot.png', 'image/png')]).defaultPrevented;
-    await wait(120);
+    // A chip is drawn twice: once for the bytes the panel hands over, once when
+    // the host answers with the path it chose. The measures below read the
+    // second one, where the picture has its thumbnail and the saving is over.
+    await until('the chip of a pasted picture', () => chips().length === 1 &&
+        !!chips()[0].querySelector('.chip-thumb') && chips()[0].dataset.saving !== 'true');
     report.paste.chips = chips().length;
     report.paste.bytes = (window.__posted.filter(m => m.type === 'attachBytes').slice(-1)[0] || {}).bytes instanceof ArrayBuffer;
     report.paste.saving = chips().some(chip => chip.dataset.saving === 'true');
@@ -412,13 +456,17 @@ async function main() {
     report.paste.word = paste([file('clip.png', 'image/png')], 'a word', '<html xmlns:w="urn:schemas-microsoft-com:office:word"><body>x</body></html>').defaultPrevented;
     // A picture inside the markup is a real image, not a screenshot of text.
     report.paste.richImage = paste([file('clip.png', 'image/png')], 'a word', '<p><img src="x.png"></p>').defaultPrevented;
-    await wait(120);
+    await until('the chip of a picture inside the markup', () => chips().length === 1);
     report.paste.chipsAfterText = chips().length;
     await removeAll();
     // Two files at once: a picture gets a thumbnail, the other an icon and a name.
     paste([file('shot.png', 'image/png'), file('notes.md', 'text/markdown')]);
-    await wait(120);
-    const pair = chips();
+    await until('the chips of two pasted files', () => {
+        const picture = chips().find(chip => chip.querySelector('.chip-name').textContent === 'shot.png');
+        const note = chips().find(chip => chip.querySelector('.chip-name').textContent === 'notes.md');
+        return !!picture?.querySelector('.chip-thumb') && !!note?.querySelector('.chip-icon');
+    });
+    const pair = chips().filter(chip => ['shot.png', 'notes.md'].includes(chip.querySelector('.chip-name').textContent));
     report.pair = { count: pair.length, firstThumb: !!pair[0].querySelector('.chip-thumb'),
         secondIcon: !!pair[1].querySelector('.chip-icon'), secondThumb: !!pair[1].querySelector('.chip-thumb'),
         sendEnabled: !$('send').disabled };
@@ -440,11 +488,11 @@ async function main() {
     report.drag.hintWithShift = !$('drop-hint').hidden;
     report.drag.highlightedWithShift = document.body.classList.contains('dropping');
     document.dispatchEvent(drag('drop', true));
-    await wait(60);
+    await until('the bytes of a file from the Finder', () => window.__posted.some(m => m.type === 'attachBytes'));
     report.drag.filesPosted = window.__posted.some(m => m.type === 'attachBytes');
     document.dispatchEvent(drag('dragenter', false));
     document.dispatchEvent(drag('drop', true, { 'application/vnd.code.uri-list': 'file:///Users/you/project/notes.md' + String.fromCharCode(10) + 'file:///Users/you/project/other.txt' }));
-    await wait(60);
+    await until('the paths of a drop from the Explorer', () => posted('attachPaths').length > 0);
     report.drag.postedPaths = (window.__posted.filter(m => m.type === 'attachPaths').slice(-1)[0] || {}).paths || null;
     report.drag.afterDrop = { hintShown: !$('drop-hint').hidden, highlighted: document.body.classList.contains('dropping') };
 
@@ -460,8 +508,7 @@ async function main() {
         'Attached images (open each one with view_image before answering):' + nl + JSON.stringify(shotPath);
     receive({ type: 'append', id: 71, role: 'user', text: blockText, display: 'Look at the picture',
         images: [{ path: shotPath, uri: window.__picture }], files: [] });
-    await wait(80);
-    const sentMsg = [...document.querySelectorAll('#messages article[data-role="user"]')].slice(-1)[0];
+    const sentMsg = await folded(71);
     const msgBody = sentMsg.querySelector('.render-block');
     report.append = {
         thumb: !!sentMsg.querySelector('.message-thumb img'),
@@ -477,8 +524,7 @@ async function main() {
     const longText = 'A long prompt to fold the body of the message. '.repeat(12).trim();
     receive({ type: 'append', id: 72, role: 'user', text: longText + nl + nl + blockText, display: longText,
         images: [{ path: shotPath, uri: window.__picture }], files: [] });
-    await wait(80);
-    const longMsg = [...document.querySelectorAll('#messages article[data-role="user"]')].slice(-1)[0];
+    const longMsg = await folded(72);
     const foldRow = longMsg.querySelector('.prompt-fold button');
     const chipRow = longMsg.querySelector('.message-files');
     const over = foldRow.getBoundingClientRect(), under = chipRow.getBoundingClientRect();
@@ -490,8 +536,7 @@ async function main() {
     // of text at most, the fade drawn over the third and no earlier, and the
     // button of the fold keeping the same air below itself as on its right.
     receive({ type: 'append', id: 73, role: 'user', text: longText, display: longText, images: [], files: [] });
-    await wait(80);
-    const plainMsg = [...document.querySelectorAll('#messages article[data-role="user"]')].slice(-1)[0];
+    const plainMsg = await folded(73);
     const plainBody = plainMsg.querySelector('.render-block');
     const plainBubble = box(plainMsg), plainText = box(plainBody);
     const plainButton = box(plainMsg.querySelector('.prompt-toggle'));
@@ -556,8 +601,12 @@ async function main() {
     document.dispatchEvent(drag('dragenter', false));
     document.dispatchEvent(drag('drop', true, { 'application/vnd.code.uri-list':
         'file:///Users/you/project/photo.HEIC' + nl + 'file:///Users/you/project/notes.md' }));
-    await wait(150);
-    const dropped = chips();
+    await until('the chips of a dropped file', () => {
+        const picture = chips().find(chip => chip.querySelector('.chip-name').textContent === 'photo.HEIC');
+        const note = chips().find(chip => chip.querySelector('.chip-name').textContent === 'notes.md');
+        return !!picture?.querySelector('.chip-thumb img') && !!note?.querySelector('.chip-icon');
+    });
+    const dropped = chips().filter(chip => ['photo.HEIC', 'notes.md'].includes(chip.querySelector('.chip-name').textContent));
     report.drop = {
         count: dropped.length,
         firstThumb: !!dropped[0].querySelector('.chip-thumb img'),
@@ -577,33 +626,33 @@ async function main() {
     };
     await removeAll();
     alt('resourceurls', JSON.stringify(['file:///Users/you/project/a.md', 'file:///Users/you/project/b.md']));
-    await wait(150);
+    await until('the paths of a resourceurls drop', () => posted('attachPaths').length > 0);
     report.drop.resourceurls = (posted('attachPaths').slice(-1)[0] || {}).paths || null;
     await removeAll();
     alt('codeeditors', JSON.stringify([
         { resource: { \$mid: 1, fsPath: '/Users/you/project/c.md', path: '/Users/you/project/c.md', scheme: 'file' } },
         { resource: { \$mid: 1, fsPath: '/Users/you/project/100% done #1.md', path: '/Users/you/project/100%20done%20%231.md', scheme: 'file' } },
         { resource: { \$mid: 1, fsPath: 'untitled:Untitled-1', path: '/1', scheme: 'untitled' } }]));
-    await wait(150);
+    await until('the paths of a tab drop', () => posted('attachPaths').length > 0);
     report.drop.codeeditors = (posted('attachPaths').slice(-1)[0] || {}).paths || null;
     // One message carries ten attachments, whether they were pasted or dropped.
     await removeAll();
     alt('resourceurls', JSON.stringify(Array.from({ length: 12 }, (unused, i) => 'file:///Users/you/project/f' + i + '.md')));
-    await wait(200);
+    await until('ten chips of a long drop', () => chips().length === 10);
     report.drop.capped = chips().length;
     // Two screenshots from the clipboard are not both named image.png.
     await removeAll();
     paste([file('image.png', 'image/png'), file('image.png', 'image/png')]);
-    await wait(200);
+    await until('the chips of two pasted pictures', () => chips().length === 2);
     report.paste.named = chips().map(chip => chip.querySelector('.chip-name').textContent);
     await removeAll();
     // A chip whose file went away is taken off when the host says so.
     document.dispatchEvent(drag('dragenter', false));
     document.dispatchEvent(drag('drop', true, { 'application/vnd.code.uri-list':
         'file:///Users/you/project/gone.png' + nl + 'file:///Users/you/project/keep.md' }));
-    await wait(150);
+    await until('the chips of the dropped pair', () => chips().length === 2);
     receive({ type: 'attachmentsGone', paths: ['/Users/you/project/gone.png'] });
-    await wait(80);
+    await until('the chip whose file went away', () => chips().length === 1);
     report.gone = { names: chips().map(chip => chip.querySelector('.chip-name').textContent) };
     // A row of thumbnails shares the bubble of its message with the text and
     // the button of the fold, and that bubble is capped at a part of the panel.
@@ -667,8 +716,7 @@ async function main() {
             const display = long ? longText : 'Guarda';
             receive({ type: 'append', id, role: 'user', text: display + nl + nl + blockText, display,
                 images: pictureRow(count), files: [] });
-            await wait(90);
-            const article = [...document.querySelectorAll('#messages article[data-role="user"]')].slice(-1)[0];
+            const article = await folded(id);
             geometry.push(Object.assign({ count, long }, measure(article)));
         }
     }
@@ -676,16 +724,19 @@ async function main() {
     // row of thumbnails is shown whole inside it.
     const opened = [...document.querySelectorAll('#messages article[data-role="user"]')].slice(-1)[0];
     opened.querySelector('.prompt-toggle').click();
-    await wait(60);
+    await until('the prompt open', () => opened.classList.contains('prompt-expanded'));
     opened.scrollTop = opened.scrollHeight;
-    await wait(40);
+    // The bubble of an open prompt is what scrolls, and a bubble short enough
+    // to hold its own answer has nothing to scroll: either way it ends at the
+    // last thing it has room for, which is what the measure below looks for.
+    await until('the open prompt scrolled down', () => opened.scrollTop > 0 ||
+        opened.scrollTop + opened.clientHeight >= opened.scrollHeight - 1);
     report.geometry = { cases: geometry, expanded: measure(opened),
         expandedClass: opened.classList.contains('prompt-expanded') };
     // A row of thumbnails is never painted over the answer that follows the
     // prompt: that is where the chips used to land, below the bubble's edge.
     receive({ type: 'append', id: 99, role: 'assistant', text: 'The answer under the prompt with ten pictures.' });
-    await wait(90);
-    const reply = [...document.querySelectorAll('#messages article[data-role="assistant"]')].slice(-1)[0];
+    const reply = await shown(99);
     opened.scrollTop = 0;
     report.geometry.overlap = { bubbleBottom: Math.round(box(opened).bottom), replyTop: Math.round(box(reply).y) };
 
@@ -696,22 +747,22 @@ async function main() {
     window.__dialog = Array.from({ length: 24 }, (unused, i) => '/Users/you/project/p' + i + '.png');
     clearNotice();
     $('files').click();
-    await wait(220);
+    await until('the files of the dialog', () => chips().length === 10);
     report.limit = { chips: chips().length, notice: $('notice').textContent,
         room: (posted('files').slice(-1)[0] || {}).room ?? null };
     // Eight chips already there: the + asks for the two places that are left.
     for (const chip of chips().slice(8)) chip.querySelector('.chip-remove').click();
-    await wait(60);
+    await until('eight chips left in the message', () => chips().length === 8);
     clearNotice();
     window.__dialog = Array.from({ length: 24 }, (unused, i) => '/Users/you/project/q' + i + '.png');
     $('files').click();
-    await wait(220);
+    await until('the two files that still fit', () => chips().length === 10);
     report.limit.afterEight = { chips: chips().length, notice: $('notice').textContent,
         room: (posted('files').slice(-1)[0] || {}).room ?? null };
     // A full message and a drop on top of it: nothing lands, and that is said.
     clearNotice();
     alt('resourceurls', JSON.stringify(['file:///Users/you/project/one.md', 'file:///Users/you/project/two.md']));
-    await wait(160);
+    await until('the notice of a message already full', () => $('notice').textContent.length > 0);
     report.limit.full = { chips: chips().length, notice: $('notice').textContent,
         room: (posted('attachPaths').slice(-1)[0] || {}).room ?? null };
     finish();
@@ -731,7 +782,10 @@ function run(options) {
     const file = path.join(dir, 'panel.html');
     fs.writeFileSync(file, page(options));
     const args = ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--force-device-scale-factor=2',
-        '--window-size=' + Math.max(options.width, 500) + ',' + (options.height || 860), '--virtual-time-budget=' + (options.budget || 6000),
+        // The virtual time is the page's clock: the harness finishes when the
+        // measures are taken, but Chrome only dumps the report when that clock
+        // runs out, so a budget too small loses the report of a slow page.
+        '--window-size=' + Math.max(options.width, 500) + ',' + (options.height || 860), '--virtual-time-budget=' + (options.budget || 12000),
         '--allow-file-access-from-files', '--user-data-dir=' + path.join(dir, 'profile')];
     if (options.shot) args.push('--screenshot=' + options.shot);
     const dumped = execFileSync(chrome, [...args.filter(arg => !arg.startsWith('--screenshot')), '--dump-dom', pathToFileURL(file).href],

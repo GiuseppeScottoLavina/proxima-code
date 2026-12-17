@@ -517,3 +517,16 @@ test('a file the limit throws away is not lost in silence', { skip }, () => {
     assert.equal(limit.full.chips, 10, 'the drop lands on nothing');
     assert.match(limit.full.notice, /10/, 'and that is said too');
 });
+
+// A measure taken too early is a measure of nothing at all: the chip the host
+// answers, the row a list draws, the bubble that has to decide its own fold all
+// arrive after the event that asks for them. The harness waits for the thing it
+// reads instead of for a minute of its own clock, and says which wait ran out:
+// a page that never answered is a different fault than a number out of place.
+test('the harness measures only what it waited for', { skip }, () => {
+    for (const [name, report] of Object.entries(reports)) {
+        if (!('waits' in report)) continue;   // one report is a part of another
+        assert.deepEqual(report.waits, [],
+            name + ': a measure was taken on a page that never answered ' + JSON.stringify(report.waits));
+    }
+});
