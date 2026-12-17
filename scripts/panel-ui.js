@@ -462,6 +462,26 @@ async function main() {
         thumb: !!longMsg.querySelector('.message-thumb img'),
         foldHidden: longMsg.querySelector('.prompt-fold').hidden === false,
         covers: over.top < under.bottom };
+    // The same prompt without attachments, which is the ordinary one: the text
+    // is filled down to the bottom of the bubble, the fade is drawn over the
+    // last lines and no earlier, and the button of the fold keeps the same air
+    // below itself as on its right.
+    receive({ type: 'append', id: 73, role: 'user', text: longText, display: longText, images: [], files: [] });
+    await wait(80);
+    const plainMsg = [...document.querySelectorAll('#messages article[data-role="user"]')].slice(-1)[0];
+    const plainBody = plainMsg.querySelector('.render-block');
+    const plainBubble = box(plainMsg), plainText = box(plainBody);
+    const plainButton = box(plainMsg.querySelector('.prompt-toggle'));
+    report.plainFold = {
+        long: plainMsg.hasAttribute('data-prompt-long'),
+        foldHidden: plainMsg.querySelector('.prompt-fold').hidden,
+        bubbleH: plainBubble.h, textH: plainText.h,
+        textGap: (plainBubble.bottom - 8) - plainText.bottom,
+        fade: (getComputedStyle(plainBody).maskImage || 'none') !== 'none',
+        cap: getComputedStyle(plainMsg).maxHeight,
+        room: document.querySelector('#conversation').clientHeight,
+        gaps: { bottom: plainBubble.bottom - plainButton.bottom, right: plainBubble.right - plainButton.right }
+    };
 
     // A file from the Explorer keeps its own path; an image arrives with a copy
     // the webview may show, and a file that is not an image keeps its icon.
@@ -549,8 +569,17 @@ async function main() {
         const reached = lastBox.bottom <= bubble.bottom + 0.5 && lastBox.y >= bubble.y - 0.5;
         const rowBox = box(row);
         row.scrollTop = 0;
+        // How far the text reaches down, and how much air the button of the fold
+        // keeps below itself and on its right: the button is tucked into the
+        // corner of the bubble, and the two gaps are meant to be the same air.
+        const buttonBox = button ? box(button) : null;
+        const under = row ? rowBox.y : bubble.bottom - 8;
         return {
             textH: Math.round(box(text).h),
+            textGap: Math.round(under - box(text).bottom),
+            fade: (getComputedStyle(text).maskImage || 'none') !== 'none',
+            gaps: buttonBox ? { bottom: Math.round(bubble.bottom - buttonBox.bottom),
+                right: Math.round(bubble.right - buttonBox.right) } : null,
             textShown: text.textContent.trim().length > 0 && box(text).h > 0,
             firstInside: inside(chips[0], bubble),
             rowInside: inside(row, bubble),

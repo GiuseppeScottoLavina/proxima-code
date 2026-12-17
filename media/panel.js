@@ -1052,21 +1052,20 @@
         }
         appendText(record, text.slice(last));
     }
-    // A user prompt is long when its text overflows the folded preview that panel.css draws.
-    // It is measured only while folded, so an open prompt keeps the button that folds it again,
-    // and only while laid out, so a hidden panel does not mark every prompt short.
+    // A user prompt is long when its text no longer fits the room the folded bubble gives
+    // it: the preview is as tall as the bubble is and ends in the fade panel.css draws over
+    // the button. The room is the block's own laid-out height, and the button row is not
+    // there until the block is known to be long — what the marking decides is exactly
+    // whether it has to be there, so the measure settles on either side of it.
+    // It is measured only while folded, so an open prompt keeps the button that folds it
+    // again, and only while laid out, so a hidden panel does not mark every prompt long.
     function updatePromptFold(record) {
         const toggle = record.promptToggle;
         if (!toggle) return;
         const box = record.article, body = record.body;
         const expanded = box.classList.contains('prompt-expanded');
-        if (!expanded && body.clientHeight) {
-            const style = getComputedStyle(body);
-            const preview = 3 * (parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.48);
-            // A long prompt's block is taller than its preview, so measure that against three lines.
-            const room = box.hasAttribute('data-prompt-long') ? preview : Math.min(preview, body.clientHeight);
-            box.toggleAttribute('data-prompt-long', body.scrollHeight > room + 1);
-        }
+        if (!expanded && body.clientHeight)
+            box.toggleAttribute('data-prompt-long', body.scrollHeight > body.clientHeight + 1);
         toggle.parentElement.hidden = !box.hasAttribute('data-prompt-long');
         toggle.firstElementChild.textContent = t(expanded ? 'Show less' : 'Show more');
         toggle.setAttribute('aria-expanded', String(expanded));

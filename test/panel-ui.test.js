@@ -337,6 +337,20 @@ test('a sent message shows its thumbnails at once, whole', { skip }, () => {
     assert.equal(append.longFold.thumb, true, 'and its thumbnails stay in sight');
     assert.equal(append.longFold.covers, false,
         'the button of a long prompt is not pulled up over the row of thumbnails');
+    const plain = reports.list.plainFold;
+    assert.ok(plain, 'the folded prompt was not measured: ' + String(reports.list.error));
+    assert.equal(plain.long, true, 'a long prompt without attachments folds');
+    assert.equal(plain.foldHidden, false, 'and its button is there');
+    assert.ok(plain.fade, 'what runs past the room of a folded prompt is faded, not cut off');
+    assert.ok(plain.textGap <= 2, 'the text of a folded prompt stops short of the bottom: ' + plain.textGap);
+    assert.ok(plain.bubbleH >= 100, 'the bubble of a folded prompt is not filled up: ' + plain.bubbleH);
+    assert.ok(plain.textH >= plain.bubbleH - 20,
+        'the room of a folded prompt is not filled with text: ' + plain.textH + ' of ' + plain.bubbleH);
+    if (!plain.foldHidden) {
+        assert.ok(plain.gaps.bottom >= 6, 'the button of the fold lies against the edge: ' + JSON.stringify(plain.gaps));
+        assert.ok(Math.abs(plain.gaps.bottom - plain.gaps.right) <= 1,
+            'the button of the fold has more air on its right than below: ' + JSON.stringify(plain.gaps));
+    }
 });
 
 test('a dropped file keeps its path, an image gets a thumbnail and ten is ten', { skip }, () => {
@@ -416,6 +430,12 @@ test('a message with thumbnails keeps its bubble, from one picture to ten', { sk
             assert.ok(one.firstInside, at + ': the first thumbnail is out of the bubble');
             assert.ok(one.buttonInside, at + ': the button of the fold is out of the bubble ' + JSON.stringify(one.where));
             assert.ok(one.reachable, at + ': the last attachment cannot be reached ' + JSON.stringify(one.where));
+            assert.equal(one.fade, !!one.long, at + ': the fade is drawn on the wrong prompt');
+            if (!one.foldHidden) {
+                assert.ok(one.gaps.bottom >= 6, at + ': the button of the fold lies against the edge ' + JSON.stringify(one.gaps));
+                assert.ok(Math.abs(one.gaps.bottom - one.gaps.right) <= 1,
+                    at + ': the button of the fold has more air on its right than below ' + JSON.stringify(one.gaps));
+            }
         }
         const open = report.geometry.expanded;
         assert.equal(report.geometry.expandedClass, true, 'the prompt of the message did not open');
