@@ -1052,11 +1052,13 @@
         }
         appendText(record, text.slice(last));
     }
-    // A user prompt is long when its text no longer fits the room the folded bubble gives
-    // it: the preview is as tall as the bubble is and ends in the fade panel.css draws over
-    // the button. The room is the block's own laid-out height, and the button row is not
-    // there until the block is known to be long — what the marking decides is exactly
-    // whether it has to be there, so the measure settles on either side of it.
+    // A user prompt is long when its text no longer fits the room the folded bubble
+    // gives it: three lines, or the room the bubble has left when that is smaller, as
+    // it is for a message whose thumbnails share the bubble. The preview is as tall as
+    // that room and ends in the fade panel.css draws over the button. The room is the
+    // block's own laid-out height, and the button row is not there until the block is
+    // known to be long — what the marking decides is exactly whether it has to be
+    // there, so the measure settles on either side of it.
     // It is measured only while folded, so an open prompt keeps the button that folds it
     // again, and only while laid out, so a hidden panel does not mark every prompt long.
     function updatePromptFold(record) {
@@ -1378,6 +1380,9 @@
             const box = el('article','message');
             const role = item.role === 'user' ? 'user' : item.role === 'system' ? 'system' : 'assistant';
             box.dataset.role = role;
+            // The chat shows a message the host names by its id; the id stays on
+            // the article, so a test can ask for that message and no other.
+            box.dataset.message = id;
             const author = el('div','author');
             author.textContent = role === 'user' ? t('You') : role === 'system' ? t('Session') : 'Proxima';
             const body = el('div','render-block');
@@ -1420,7 +1425,6 @@
         if (text.length < shown.length && /[\uD800-\uDBFF]$/.test(text)) text = text.slice(0,-1);
         append(record, text);
         record.displayed += text.length;
-        updatePromptFold(record);
         if (record.actions && text) record.article.append(record.actions);
         if (!record.fileRow && (item.images?.length || item.files?.length)) {
             record.fileRow = el('div', 'message-files');
@@ -1469,6 +1473,11 @@
             record.limitNotice.textContent = t('Display limit reached. Set Max Response Characters to 0 to show the full response.');
             record.body.after(record.limitNotice);
         }
+        // Measured last, once the bubble is whole: the row of thumbnails takes
+        // its room from the text, and a prompt that fits before it is not the
+        // same prompt after it. The observer answers for a later relayout, but
+        // the fold of a message that arrives is decided in this one.
+        updatePromptFold(record);
         requestFollow();
     }
     function revealMatch(id,offset) {

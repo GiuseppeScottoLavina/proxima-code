@@ -167,6 +167,30 @@ window.acquireVsCodeApi = () => {
 const $ = id => document.getElementById(id);
 const wait = ms => new Promise(done => setTimeout(done, ms));
 const box = el => { const r = el.getBoundingClientRect(); return { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.width), h: Math.round(r.height), left: Math.round(r.x), right: Math.round(r.right), bottom: Math.round(r.bottom) }; };
+// A fixed wait only says how long the harness waited, not that the page is
+// there: the panel answers a paste, a dialog, a list, and it measures a folded
+// prompt when the bubble is laid out again. Wait for the thing a measurement
+// reads, with a timeout so a wrong page fails instead of hanging.
+const until = async (check, ms) => {
+    for (let left = ms || 1500; left > 0; left -= 20) { if (check()) return true; await wait(20); }
+    return check();
+};
+// The message the harness posted, by its own id, and its fold agreeing with
+// what the text really costs: that is the invariant updatePromptFold keeps, so
+// the measure below is taken on a bubble that has finished deciding.
+const folded = async id => {
+    const settled = () => {
+        const article = document.querySelector('article[data-message="' + id + '"]');
+        if (!article) return false;
+        const body = article.querySelector('.render-block');
+        if (!body || !body.clientHeight) return false;
+        const over = body.scrollHeight > body.clientHeight + 1;
+        return article.hasAttribute('data-prompt-long') === over &&
+            article.querySelector('.prompt-fold').hidden === !over;
+    };
+    await until(settled);
+    return document.querySelector('article[data-message="' + id + '"]');
+};
 const style = (el, prop) => getComputedStyle(el)[prop];
 const posted = type => window.__posted.filter(m => m.type === type);
 const key = (el, k) => el.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
@@ -462,10 +486,9 @@ async function main() {
         thumb: !!longMsg.querySelector('.message-thumb img'),
         foldHidden: longMsg.querySelector('.prompt-fold').hidden === false,
         covers: over.top < under.bottom };
-    // The same prompt without attachments, which is the ordinary one: the text
-    // is filled down to the bottom of the bubble, the fade is drawn over the
-    // last lines and no earlier, and the button of the fold keeps the same air
-    // below itself as on its right.
+    // The same prompt without attachments, which is the ordinary one: three lines
+    // of text at most, the fade drawn over the third and no earlier, and the
+    // button of the fold keeping the same air below itself as on its right.
     receive({ type: 'append', id: 73, role: 'user', text: longText, display: longText, images: [], files: [] });
     await wait(80);
     const plainMsg = [...document.querySelectorAll('#messages article[data-role="user"]')].slice(-1)[0];
@@ -476,12 +499,56 @@ async function main() {
         long: plainMsg.hasAttribute('data-prompt-long'),
         foldHidden: plainMsg.querySelector('.prompt-fold').hidden,
         bubbleH: plainBubble.h, textH: plainText.h,
+        lineH: parseFloat(getComputedStyle(plainBody.querySelector('p')).lineHeight),
         textGap: (plainBubble.bottom - 8) - plainText.bottom,
         fade: (getComputedStyle(plainBody).maskImage || 'none') !== 'none',
         cap: getComputedStyle(plainMsg).maxHeight,
         room: document.querySelector('#conversation').clientHeight,
         gaps: { bottom: plainBubble.bottom - plainButton.bottom, right: plainBubble.right - plainButton.right }
     };
+
+    // A folded prompt in every shape a panel can have: two, three, four or forty
+    // lines of text, with no attachment, with two and with ten. Three lines is
+    // the most the preview ever shows, the fade covers the third one only, and
+    // nothing but the bubble's own padding lies under the text — or the row of
+    // thumbnails, which is the part that gives way above it.
+    const pictureName = n => Array.from({ length: n }, (unused, i) =>
+        '/Users/you/Library/Proxima/attachments/ab12cd34/Immagine incollata' + (i ? ' ' + (i + 1) : '') + '.png');
+    const pictureRow = n => pictureName(n).map(path => ({ path, uri: window.__picture }));
+    const foldCases = [];
+    for (const lines of [2, 3, 4, 40]) for (const images of [0, 2, 10]) {
+        const id = 120 + foldCases.length;
+        receive({ type: 'append', id, role: 'user',
+            text: Array.from({ length: lines }, (unused, i) => 'Line ' + (i + 1) + ' of the prompt').join(nl),
+            images: pictureRow(images), files: [] });
+        const article = await folded(id);
+        const bubble = box(article), body = article.querySelector('.render-block'), text = box(body);
+        const fold = article.querySelector('.prompt-fold'), row = article.querySelector('.message-files');
+        const button = article.querySelector('.prompt-toggle');
+        const lineH = parseFloat(getComputedStyle(body.querySelector('p')).lineHeight);
+        const mask = getComputedStyle(body).maskImage || 'none';
+        // How long the fade is and where it begins: the mask is one line long,
+        // so it begins where the third line begins and every line above it keeps
+        // its colour; the room the block shows is never more than three lines.
+        const stop = /min\\(([0-9.]+)px, *([0-9.]+)%\\)/.exec(mask);
+        const fadeLen = stop ? Math.min(parseFloat(stop[1]), text.h * parseFloat(stop[2]) / 100) : 0;
+        const buttonBox = button && !fold.hidden ? box(button) : null;
+        const rowBox = row ? box(row) : null;
+        foldCases.push({ lines, images, lineH: Math.round(lineH * 100) / 100,
+            roomLines: Math.round((text.h / lineH) * 100) / 100, textH: text.h,
+            scrollH: body.scrollHeight, rowH: rowBox ? rowBox.h : null,
+            long: article.hasAttribute('data-prompt-long'), foldHidden: fold.hidden,
+            fade: mask !== 'none', fadeLen: Math.round(fadeLen * 100) / 100,
+            fadeStart: stop ? Math.round((text.h - fadeLen) * 100) / 100 : null,
+            bubbleH: bubble.h,
+            underText: Math.round(bubble.bottom - text.bottom),
+            rowTop: rowBox ? Math.round(rowBox.y - text.bottom) : null,
+            rowBottom: rowBox ? Math.round(bubble.bottom - rowBox.bottom) : null,
+            buttonLine: buttonBox ? Math.round(text.bottom - buttonBox.y) : null,
+            gaps: buttonBox ? { bottom: Math.round(bubble.bottom - buttonBox.bottom),
+                right: Math.round(bubble.right - buttonBox.right) } : null });
+    }
+    report.folds = foldCases;
 
     // A file from the Explorer keeps its own path; an image arrives with a copy
     // the webview may show, and a file that is not an image keeps its icon.
@@ -544,8 +611,6 @@ async function main() {
     // scrolls the chips it cannot show, and the button stays on the edge.
     await removeAll();
     const clearNotice = () => { $('notice').textContent = ''; $('notice').hidden = true; };
-    const pictureName = n => Array.from({ length: n }, (unused, i) =>
-        '/Users/you/Library/Proxima/attachments/ab12cd34/Immagine incollata' + (i ? ' ' + (i + 1) : '') + '.png');
     const measure = article => {
         const bubble = box(article);
         const row = article.querySelector('.message-files');
@@ -601,7 +666,7 @@ async function main() {
             const id = 90 + geometry.length;
             const display = long ? longText : 'Guarda';
             receive({ type: 'append', id, role: 'user', text: display + nl + nl + blockText, display,
-                images: pictureName(count).map(path => ({ path, uri: window.__picture })), files: [] });
+                images: pictureRow(count), files: [] });
             await wait(90);
             const article = [...document.querySelectorAll('#messages article[data-role="user"]')].slice(-1)[0];
             geometry.push(Object.assign({ count, long }, measure(article)));
@@ -666,7 +731,7 @@ function run(options) {
     const file = path.join(dir, 'panel.html');
     fs.writeFileSync(file, page(options));
     const args = ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--force-device-scale-factor=2',
-        '--window-size=' + Math.max(options.width, 500) + ',' + (options.height || 860), '--virtual-time-budget=6000',
+        '--window-size=' + Math.max(options.width, 500) + ',' + (options.height || 860), '--virtual-time-budget=' + (options.budget || 6000),
         '--allow-file-access-from-files', '--user-data-dir=' + path.join(dir, 'profile')];
     if (options.shot) args.push('--screenshot=' + options.shot);
     const dumped = execFileSync(chrome, [...args.filter(arg => !arg.startsWith('--screenshot')), '--dump-dom', pathToFileURL(file).href],

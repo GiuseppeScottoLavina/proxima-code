@@ -143,16 +143,18 @@ main{padding:4px 14px;min-height:0;flex:1;scrollbar-width:thin}
     flex-direction: column;
     background: var(--prompt-fill);
 }
-/* A folded prompt is filled to the bottom of the bubble it lives in: the text takes
-   the room the sticky cap leaves and gives way no further than that, and panel.js
-   marks it long when its text runs past the room. What goes past is not cut off but
-   faded, over the last lines and no earlier, into the bubble's lower edge where the
-   button sits — the way a terminal shows a prompt that goes on. Where the room is
-   only a line, which is a message with thumbnails, the fade is as short as the room
-   is and the line that stays keeps its colour. */
+/* A folded prompt shows three lines of its text and no more, in every panel: the
+   preview is that tall whether the panel is tall or short, and the sticky cap only
+   bites on a panel too low to hold the three. panel.js marks the prompt long when
+   its text runs past that room. What goes past is not cut off but faded, over the
+   third line and no earlier, into the lower edge of the text where the button sits
+   — the way a terminal shows a prompt that goes on. Where the room is shorter than
+   three lines, which is a message with thumbnails in a low panel, the fade is as
+   short as the room is and the line that stays keeps its colour. */
 .chat-turn > .message[data-role=user] .render-block {
     flex: 0 1 auto;
     min-height: 0;
+    max-height: calc(1.48em * 3);
     overflow: hidden;
 }
 /* A row of thumbnails is the part that gives way, not the message: when the
@@ -161,8 +163,11 @@ main{padding:4px 14px;min-height:0;flex:1;scrollbar-width:thin}
 .chat-turn > .message[data-role=user][data-files][data-text] .render-block {
     min-height: 1.48em;
 }
+/* The fade is one line long, so it starts where the third line starts and the two
+   above it keep their colour; the per cent keeps it to a part of the room when the
+   room is shorter than three lines, so the line that stays is still readable. */
 .chat-turn > .message[data-role=user][data-prompt-long]:not(.prompt-expanded) .render-block {
-    mask-image: linear-gradient(to bottom, #000 calc(100% - min(2.2em, 45%)), transparent);
+    mask-image: linear-gradient(to bottom, #000 calc(100% - min(1.48em, 45%)), transparent);
 }
 .chat-turn > .message[data-role=user][data-prompt-long]:not(.prompt-expanded) .prompt-fold {
     position: relative;

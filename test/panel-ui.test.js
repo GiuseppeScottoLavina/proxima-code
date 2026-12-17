@@ -32,7 +32,11 @@ const reports = skip ? {} : {
     // The bubble of a message with attachments, measured in three panels.
     tight: run({ language: 'it', theme: 'dark', width: 240, height: 640 }),
     narrow340: run({ language: 'en', theme: 'dark', width: 340, height: 640 }),
-    tall: run({ language: 'en', theme: 'dark', width: 520, height: 1000 })
+    tall: run({ language: 'en', theme: 'dark', width: 520, height: 1000 }),
+    // A folded prompt is measured in a panel as short as it can be and in one
+    // three times taller: the preview may not grow with the room it is in.
+    low: run({ language: 'en', theme: 'dark', width: 850, height: 300 }),
+    huge: run({ language: 'en', theme: 'dark', width: 850, height: 1400 })
 };
 
 test('the chat list reads as a session list, in Italian', { skip }, () => {
@@ -343,9 +347,8 @@ test('a sent message shows its thumbnails at once, whole', { skip }, () => {
     assert.equal(plain.foldHidden, false, 'and its button is there');
     assert.ok(plain.fade, 'what runs past the room of a folded prompt is faded, not cut off');
     assert.ok(plain.textGap <= 2, 'the text of a folded prompt stops short of the bottom: ' + plain.textGap);
-    assert.ok(plain.bubbleH >= 100, 'the bubble of a folded prompt is not filled up: ' + plain.bubbleH);
-    assert.ok(plain.textH >= plain.bubbleH - 20,
-        'the room of a folded prompt is not filled with text: ' + plain.textH + ' of ' + plain.bubbleH);
+    assert.ok(Math.abs(plain.textH - plain.lineH * 3) <= 2,
+        'the preview of a folded prompt is not three lines: ' + plain.textH + ' on ' + plain.lineH);
     if (!plain.foldHidden) {
         assert.ok(plain.gaps.bottom >= 6, 'the button of the fold lies against the edge: ' + JSON.stringify(plain.gaps));
         assert.ok(Math.abs(plain.gaps.bottom - plain.gaps.right) <= 1,
@@ -445,6 +448,56 @@ test('a message with thumbnails keeps its bubble, from one picture to ten', { sk
         const overlap = report.geometry.overlap;
         assert.ok(overlap.replyTop >= overlap.bubbleBottom,
             'the answer below the prompt is painted over by its thumbnails: ' + JSON.stringify(overlap));
+    }
+});
+
+// A folded prompt is three lines of text, in a panel as short as it can be and
+// in one three times taller: the preview does not grow with the room it is
+// given, the fade washes the third line and no earlier, and nothing but the
+// bubble's own padding is left under the text — or the row of thumbnails, the
+// part that gives way above it, which never takes the last line away. Two lines
+// and three are shown whole, with no button and no fade.
+test('a folded prompt is three lines, in a short panel and in a tall one', { skip }, () => {
+    for (const name of ['tight', 'narrow340', 'tall', 'low', 'huge']) {
+        const report = reports[name];
+        assert.equal(report.error, undefined, name + ': ' + String(report.error));
+        for (const one of report.folds) {
+            const at = name + ', ' + one.lines + ' lines, ' + one.images + ' attachments';
+            assert.ok(one.textH <= one.lineH * 3 + 1, at + ': the preview is taller than three lines: ' + one.textH);
+            assert.ok(one.textH >= one.lineH - 1, at + ': not even one line of text is left: ' + one.textH);
+            assert.equal(one.long, one.scrollH > one.textH + 1,
+                at + ': the fold does not answer what the room cannot show: ' + one.scrollH + ' of ' + one.textH);
+            assert.equal(one.fade, one.long, at + ': the fade is drawn on the wrong prompt');
+            assert.equal(one.foldHidden, !one.long, at + ': the button of the fold is not where the fold is');
+            if (one.fade) {
+                assert.ok(one.fadeLen <= one.lineH + 1, at + ': the fade washes more than the last line: ' + one.fadeLen);
+                assert.ok(one.fadeStart >= one.textH - one.lineH - 1,
+                    at + ': the fade climbs above the last line: ' + one.fadeStart);
+            }
+            if (one.lines <= 3 && !one.images) {
+                assert.equal(one.long, false, at + ': three lines count as a long prompt');
+                assert.equal(one.fade, false, at + ': a prompt shown whole is faded');
+                assert.equal(one.foldHidden, true, at + ': a prompt shown whole has a button');
+            }
+            if (one.lines >= 4 && !one.images) {
+                assert.equal(one.long, true, at + ': four lines do not count as a long prompt');
+                assert.equal(one.foldHidden, false, at + ': a folded prompt keeps its button to itself');
+                assert.ok(Math.abs(one.fadeLen - one.lineH) <= 1, at + ': the fade is not the third line alone: ' + one.fadeLen);
+                assert.ok(Math.abs(one.fadeStart - one.lineH * 2) <= 1,
+                    at + ': the fade does not start where the third line does: ' + one.fadeStart);
+            }
+            if (!one.images) assert.ok(Math.abs(one.underText - 8) <= 1, at + ': space left under the text: ' + one.underText);
+            else {
+                assert.ok(Math.abs(one.rowTop - 6) <= 1, at + ': the row of thumbnails does not start under the text: ' + one.rowTop);
+                assert.ok(Math.abs(one.rowBottom - (one.foldHidden ? 8 : 35)) <= 1,
+                    at + ': space left under the row of thumbnails: ' + one.rowBottom);
+            }
+            if (one.gaps) {
+                assert.ok(one.gaps.bottom >= 6, at + ': the button of the fold lies against the edge: ' + JSON.stringify(one.gaps));
+                assert.ok(Math.abs(one.gaps.bottom - one.gaps.right) <= 1,
+                    at + ': the button of the fold has more air on its right than below: ' + JSON.stringify(one.gaps));
+            }
+        }
     }
 });
 
