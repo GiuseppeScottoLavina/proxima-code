@@ -178,6 +178,11 @@ const until = async (what, check, ms) => {
     if (!arrived) (window.__waits = window.__waits || []).push(what);
     return arrived;
 };
+// A thumbnail is worth its box only once its picture has decoded: an img whose
+// bytes have not arrived has a box of nothing, and the row it sits in changes
+// size the moment they do. Existence is not enough to measure a size.
+const decoded = inWhat => [...inWhat.querySelectorAll('.chip-thumb img, .message-thumb img')]
+    .every(img => img.complete && img.naturalWidth > 0);
 // The message the harness posted, by its own id, and its fold agreeing with
 // what the text really costs: that is the invariant updatePromptFold keeps, so
 // the measure below is taken on a bubble that has finished deciding.
@@ -188,7 +193,7 @@ const folded = id => until('folded message ' + id, () => {
     if (!body || !body.clientHeight) return false;
     const over = body.scrollHeight > body.clientHeight + 1;
     return article.hasAttribute('data-prompt-long') === over &&
-        article.querySelector('.prompt-fold').hidden === !over;
+        article.querySelector('.prompt-fold').hidden === !over && decoded(article);
 }, 2000).then(() => document.querySelector('article[data-message="' + id + '"]'));
 // The host answers a list, a rename, a delete with a message of its own, and
 // the panel throws away every row to draw what it answers with: wait for the
@@ -427,7 +432,8 @@ async function main() {
     // the host answers with the path it chose. The measures below read the
     // second one, where the picture has its thumbnail and the saving is over.
     await until('the chip of a pasted picture', () => chips().length === 1 &&
-        !!chips()[0].querySelector('.chip-thumb') && chips()[0].dataset.saving !== 'true');
+        !!chips()[0].querySelector('.chip-thumb') && chips()[0].dataset.saving !== 'true' &&
+        decoded(chips()[0]));
     report.paste.chips = chips().length;
     report.paste.bytes = (window.__posted.filter(m => m.type === 'attachBytes').slice(-1)[0] || {}).bytes instanceof ArrayBuffer;
     report.paste.saving = chips().some(chip => chip.dataset.saving === 'true');
@@ -464,7 +470,8 @@ async function main() {
     await until('the chips of two pasted files', () => {
         const picture = chips().find(chip => chip.querySelector('.chip-name').textContent === 'shot.png');
         const note = chips().find(chip => chip.querySelector('.chip-name').textContent === 'notes.md');
-        return !!picture?.querySelector('.chip-thumb') && !!note?.querySelector('.chip-icon');
+        return !!picture?.querySelector('.chip-thumb') && !!note?.querySelector('.chip-icon') &&
+            decoded(picture);
     });
     const pair = chips().filter(chip => ['shot.png', 'notes.md'].includes(chip.querySelector('.chip-name').textContent));
     report.pair = { count: pair.length, firstThumb: !!pair[0].querySelector('.chip-thumb'),
@@ -604,7 +611,8 @@ async function main() {
     await until('the chips of a dropped file', () => {
         const picture = chips().find(chip => chip.querySelector('.chip-name').textContent === 'photo.HEIC');
         const note = chips().find(chip => chip.querySelector('.chip-name').textContent === 'notes.md');
-        return !!picture?.querySelector('.chip-thumb img') && !!note?.querySelector('.chip-icon');
+        return !!picture?.querySelector('.chip-thumb img') && !!note?.querySelector('.chip-icon') &&
+            decoded(picture);
     });
     const dropped = chips().filter(chip => ['photo.HEIC', 'notes.md'].includes(chip.querySelector('.chip-name').textContent));
     report.drop = {
