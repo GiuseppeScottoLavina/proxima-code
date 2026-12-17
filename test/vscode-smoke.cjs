@@ -679,6 +679,17 @@ async function run() {
       try { await call('deleteChat', photoChat); } finally { answerPhoto(); }
       assert(!fs.existsSync(photoFolder), 'the copy of the image goes with the chat');
       assert(fs.existsSync(photo), 'the file the user chose stays where it lies');
+      // The same picture asked for again, which is what the up arrow does with
+      // a prompt: the folder of the thumbnail went away with the chat, and the
+      // address the host kept of it goes with that folder. An address kept of a
+      // file that is not there is a broken picture in the panel, where the icon
+      // of the file is what a reader wants instead.
+      await waitReady('deepseek', timeout);
+      await call('prompt', 'A picture of it again\n\nAttached images (open each one with view_image before answering):\n' + JSON.stringify(photo));
+      await waitReady('deepseek', timeout);
+      const recalled = (await call('transcript')).filter(message => message.role === 'user').pop();
+      assert.equal(recalled.images.length, 1, 'the message cites the picture again');
+      assert.equal(recalled.images[0].uri, '', 'the address of the thumbnail that left is left behind');
       record('An image added with + shows its thumbnail and goes with its chat');
 
       // The panel keeps ten attachments for a message and knows how many are in

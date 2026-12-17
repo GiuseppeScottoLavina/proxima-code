@@ -116,6 +116,15 @@ function activate(context) {
             for (const batch of batchesIn(readMessage(message), attachmentsDir)) found.add(batch);
         return found;
     };
+    /** The addresses of the thumbnails the panel was given, each kept with the
+        file it was made of: a folder of ours goes with a chat, and what the
+        panel was told about a picture inside it goes with the folder. */
+    const thumbCache = new Map();
+    /** Forget the thumbnails that lived in `folder`, now on its way out. */
+    const forgetThumbs = folder => {
+        for (const [file, entry] of thumbCache)
+            if (entry.thumb.startsWith(folder + path.sep)) thumbCache.delete(file);
+    };
     /**
      * Take away the folders nothing cites any more. `batches` are the ones the
      * chats that go out of sight were the last to name: the history has shrunk
@@ -132,7 +141,12 @@ function activate(context) {
             // Only a folder of ours is ever removed, and only inside the folder:
             // a file the user chose with the + button stays where it is.
             if (!/^[a-f0-9]{8}$/.test(batch)) continue;
-            await fs.rm(path.join(attachmentsDir,batch),{recursive:true,force:true}).catch(()=>{});
+            const folder = path.join(attachmentsDir,batch);
+            await fs.rm(folder,{recursive:true,force:true}).catch(()=>{});
+            // A message recalled with the up arrow asks for its picture again.
+            // An address kept of a folder that is gone is a broken image then,
+            // where the icon of the file would have been right.
+            forgetThumbs(folder);
         }
     }
     /** The webview can show a file of this folder; a file of the user, not. */
@@ -1278,16 +1292,18 @@ function activate(context) {
     };
     /** Where a file of the user has its copy, the webview can show it; a file of
         ours needs no copy at all. The answer is kept, because a chat asks for
-        every message it shows again and again. */
-    const thumbCache = new Map();
+        every message it shows again and again — and it is kept with the file it
+        was made of, because a folder of ours can go away with a chat and take
+        the picture with it: the address of a file that is not there any more is
+        a broken image in the panel, where the icon would have been right. */
     function thumbUri(file) {
         if (!attachmentsDir || file.startsWith(attachmentsDir + path.sep)) return '';
         const target = thumbOf(file);
         if (!target) return '';
         const known = thumbCache.get(file);
-        if (known) return known;
+        if (known) return known.uri;
         const uri = require('node:fs').existsSync(target) ? attachmentUri(target) : '';
-        if (uri) thumbCache.set(file, uri);
+        if (uri) thumbCache.set(file, { thumb: target, uri });
         return uri;
     }
     /**
