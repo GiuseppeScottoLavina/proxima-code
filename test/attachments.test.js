@@ -11,7 +11,8 @@ const path = require('node:path');
 const os = require('node:os');
 const {
     recognise, needsConversion, dimensions, resample, safeName, uniqueName, batchId,
-    save, thumbnail, cleanOrphans, splitBlock, batchesIn, sidecar, MAX_BYTES, PER_MESSAGE, IMAGE_LIMITS
+    save, thumbnail, cleanOrphans, splitBlock, batchesIn, sidecar, MAX_BYTES, PER_MESSAGE, IMAGE_LIMITS,
+    limitToRoom
 } = require('../src/attachments');
 const { visionEncoder, visionArgs } = require('../src/installation');
 
@@ -279,4 +280,23 @@ test('only Qwen is given the encoder, and only when it is there', async t => {
     assert.deepEqual(await visionEncoder(config, 'qwen'), {}, 'no modelsDirectory starts without vision');
     assert.deepEqual(await visionEncoder(config, 'qwen', dir), { file: encoder }, 'the model folder answers as well');
     assert.deepEqual(visionArgs('qwen', undefined), [], 'no encoder adds no argument');
+});
+
+// The host cuts a list of files to the room the message has left, and counts
+// what it cut: only the panel can say that a file did not make it into the
+// message, and it can only say it with that number. The + button asks with a
+// room as well, so a dialog of twenty-four files converts ten pictures, not
+// twenty-four.
+test('the room of one message cuts the list and counts what is left out', () => {
+    const files = Array.from({ length: 24 }, (unused, i) => '/Users/you/f' + i + '.png');
+    assert.deepEqual(limitToRoom(files, 3), { taken: files.slice(0, 3), dropped: 21 });
+    assert.deepEqual(limitToRoom(files, 0), { taken: [], dropped: 24 }, 'no place left is said, not hidden');
+    assert.deepEqual(limitToRoom(files, -4), { taken: [], dropped: 24 }, 'a negative room is no room');
+    assert.deepEqual(limitToRoom(files), { taken: files.slice(0, 10), dropped: 14 },
+        'nobody said the room: one message is still the most');
+    assert.deepEqual(limitToRoom(files, 30), { taken: files.slice(0, 10), dropped: 14 },
+        'a room bigger than a message is still one message');
+    assert.deepEqual(limitToRoom([], 5), { taken: [], dropped: 0 });
+    assert.deepEqual(limitToRoom(null), { taken: [], dropped: 0 }, 'nothing asked, nothing dropped');
+    assert.deepEqual(limitToRoom(files, 3, 2), { taken: files.slice(0, 2), dropped: 22 }, 'the limit is the one asked for');
 });

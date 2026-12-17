@@ -107,14 +107,20 @@
             box.append(chip);
         }
     }
-    function addItems(items) {
+    /**
+     * The chips for files the host answered with. `dropped` is how many of the
+     * files the host already threw away for the limit before answering: it cut
+     * the list to what the message has place for, and a file that went out of
+     * the message without a word is a file the user thinks he sent.
+     */
+    function addItems(items, dropped) {
         const fresh = items.filter(item => item.path && !attachments.some(other => other.path === item.path));
         const room = Math.max(0, PER_MESSAGE - attachments.length);
         const taken = fresh.slice(0, room);
         attachments.push(...taken.map(item => ({ path: item.path, name: item.name || baseName(item.path),
             image: item.image ?? looksLikeImage(item.path), uri: item.uri || '', copy: !!item.copy })));
         drawAttachments(); refreshControls(); persist();
-        if (taken.length < fresh.length) notice(t('A message carries at most 10 attachments.'));
+        if (dropped || taken.length < fresh.length) notice(t('A message carries at most 10 attachments.'));
     }
     function attachmentBlock() {
         const ready = attachments.filter(item => item.path);
@@ -1453,6 +1459,10 @@
             // row of thumbnails below it would lose the lower edge of a chip.
             record.body.after(record.fileRow);
             record.article.dataset.files = '1';
+            // The row of thumbnails takes the room the bubble has left, and the
+            // text is not to disappear with it: the bubble says whether it has
+            // any at all, so that one line of it always stays readable.
+            if (shown.trim()) record.article.dataset.text = '1';
         }
         if (text.length < shown.length) {
             if (record.preview) finishLine(record,false);
@@ -1790,7 +1800,11 @@
     button('queue-follow-up',()=>send('queue'));
     button('interrupt-follow-up',()=>send('interrupt'));
     button('interrupt',()=>post('interrupt'));
-    for (const id of ['fresh','files','voice']) button(id,()=>post(id));
+    for (const id of ['fresh','voice']) button(id,()=>post(id));
+    // The + button hands the ask to the host, which answers with the files of
+    // its own dialog. The room the message still has goes with the ask, so the
+    // host cuts the list where the message runs out of place and says so.
+    button('files', () => post('files', { room: Math.max(0, PER_MESSAGE - attachments.length) }));
     button('native', () => post('native',{model:$('model').value}));
     for (const id of ['attach','logs','status','clear','stop','restart']) button(id, () => post(id));
 
@@ -2008,7 +2022,7 @@
                 notice(data.text);
                 refreshControls();
                 break;
-            case 'files': addItems(data.items || (data.paths || []).map(path => ({ path })));break;
+            case 'files': addItems(data.items || (data.paths || []).map(path => ({ path })), data.dropped);break;
             case 'attachmentsGone': {
                 const gone = new Set(data.paths || []);
                 const before = attachments.length;

@@ -17,7 +17,7 @@ const {restoreFile} = require('./revert-file');
 const {readInstructions, instructionPrompt} = require('./instructions');
 const {push: pushTurn, mergeChanges, totals, dropNewest, forgetFile, forgetWindowFile, emptyStack} = require('./turn-stack');
 const {choices: approvalChoices, AllowedKinds} = require('./approvals');
-const {MAX_BYTES,PER_MESSAGE,IMAGE_LIMITS,batchId,save:writeAttachment,thumbnail,cleanOrphans,splitBlock,batchesIn,sidecar,COPYABLE,safeName,recognise,needsConversion,dimensions,resample} = require('./attachments');
+const {MAX_BYTES,limitToRoom,IMAGE_LIMITS,batchId,save:writeAttachment,thumbnail,cleanOrphans,splitBlock,batchesIn,sidecar,COPYABLE,safeName,recognise,needsConversion,dimensions,resample} = require('./attachments');
 
 const labels = { stopped:'Stopped', loading:'Loading', ready:'Ready', busy:'Working', stopping:'Stopping', error:'Error', terminal:'Native terminal open' };
 // A path a reply mentions that is bigger than this is not opened from the chat:
@@ -1295,8 +1295,12 @@ function activate(context) {
      * Explorer or from an editor tab. They are read where they lie, and only an
      * image is ever copied. `room` is how many attachments the message still has
      * place for: converting a picture costs a second or so, and a picture the
-     * panel will not keep is not worth converting.
-     * @returns {Promise<object[]>} what the panel gets a chip for
+     * panel will not keep is not worth converting. What the host leaves out for
+     * the limit goes with the answer, because only the panel can say it to the
+     * user, and it has to say it: a file thrown away in silence is a file he
+     * thinks he sent.
+     * @returns {Promise<{items:object[], dropped:number}>} what the panel gets
+     *   chips for, and how many files the limit took away on the way
      */
     async function receivePaths(paths, room) {
         const items = [];
@@ -1304,9 +1308,8 @@ function activate(context) {
         // the message together; a PNG or JPEG has a folder of its own instead.
         const batch = batchId();
         const taken = new Set();
-        const list = Array.isArray(paths) ? paths : [];
-        const limit = Math.min(PER_MESSAGE, room === undefined ? list.length : Math.max(0, Math.trunc(room)));
-        for (const file of list.slice(0, limit)) {
+        const { taken: list, dropped } = limitToRoom(paths, room);
+        for (const file of list) {
             if (typeof file !== 'string' || !file.startsWith(path.sep)) { showNotice(t('Only files on this Mac can be attached: ')+String(file)); continue; }
             let stat;
             try {
@@ -1349,8 +1352,8 @@ function activate(context) {
             items.push({ path:file, name:path.basename(file), image:true,
                 uri:mine ? attachmentUri(file) : attachmentUri(thumb), copy:false, thumb });
         }
-        if (items.length) post({type:'files',items});
-        return items;
+        if (items.length || dropped) post({ type:'files', items, dropped });
+        return { items, dropped };
     }
     /** A chip can outlive its file: the panel asks which paths are still there. */
     async function checkPaths(paths) {
@@ -1497,7 +1500,7 @@ function activate(context) {
                 case 'openFile': await openReference(m.path,m.line);break;
                 case 'files': {
                     const files=await vscode.window.showOpenDialog({canSelectMany:true,canSelectFiles:true,canSelectFolders:false,openLabel:t('Attach to chat')});
-                    if(files?.length) await receivePaths(files.map(f=>f.fsPath));
+                    if(files?.length) await receivePaths(files.map(f=>f.fsPath), m.room);
                     break;
                 }
                 case 'attachBytes': await receiveBytes(m);break;

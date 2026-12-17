@@ -299,6 +299,24 @@ function splitBlock(text) {
 }
 
 /**
+ * How many files of a list the host may take for one message, and how many it
+ * has to throw away for the limit. `room` is what the panel says it still has
+ * place for; it is left out when nobody said, and then a whole message is
+ * still on the table. The host cuts the list before it converts anything, and
+ * the panel needs the count it left out to say so: a file that went away
+ * without a word is a file the user thinks he sent.
+ * @param {string[]} paths
+ * @param {number} [room] how many the message still has place for
+ * @param {number} [perMessage] the most one message carries
+ * @returns {{taken:string[], dropped:number}}
+ */
+function limitToRoom(paths, room, perMessage = PER_MESSAGE) {
+    const list = Array.isArray(paths) ? paths : [];
+    const limit = Math.min(perMessage, room === undefined ? list.length : Math.max(0, Math.trunc(room)));
+    return { taken: list.slice(0, limit), dropped: Math.max(0, list.length - limit) };
+}
+
+/**
  * The batch folders a text cites, which is how a chat knows which attachments
  * belong to it: the paths are in its messages, so nothing else has to be kept.
  * A path of the attachments folder names its own batch; a path of a PNG or a
@@ -327,5 +345,6 @@ function batchesIn(text, dir) {
 module.exports = {
     MAX_BYTES, PER_MESSAGE, ORPHAN_AGE, IMAGE_LIMITS, ENCODER, SIPS,
     recognise, needsConversion, dimensions, resample, safeName, batchId, uniqueName,
-    sips, save, thumbnail, cleanOrphans, splitBlock, batchesIn, sidecar, COPYABLE
+    sips, save, thumbnail, cleanOrphans, splitBlock, batchesIn, sidecar, COPYABLE,
+    limitToRoom
 };

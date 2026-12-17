@@ -13,6 +13,9 @@ const os = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const { panelHtml } = require('../src/panel');
+// The mock host of the harness cuts a list of files with the very function the
+// extension uses, so a test of the composer walks the whole road to the host.
+const { PER_MESSAGE, limitToRoom } = require('../src/attachments');
 
 const root = path.resolve(__dirname, '..');
 const chrome = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
@@ -109,6 +112,8 @@ function page({ language, theme, width = 0, changes = 3, driver = true }) {
     const tokens = '<style>:root{' + Object.entries(themes[theme]).map(([k, v]) => '--vscode-' + k + ':' + v + ';').join('') + '}</style>';
     const mock = `<script>
 const chats = ${JSON.stringify(chats())};
+const PER_MESSAGE = ${PER_MESSAGE};
+const limitToRoom = ${limitToRoom.toString()};
 window.__posted = [];
 window.acquireVsCodeApi = () => {
     let first = true;
@@ -132,9 +137,20 @@ window.acquireVsCodeApi = () => {
         if (m.type === 'attachBytes') setTimeout(() => send({ type: 'attachmentSaved', id: m.id, name: m.name,
             path: '/Users/you/Library/Proxima/attachments/ab12cd34/' + m.name, image: /\.(png|jpe?g|gif|webp|heic|tiff)$/i.test(m.name || ''), uri: picture }), 20);
         const isImage = f => ['png', 'jpg', 'jpeg', 'gif', 'webp', 'heic', 'tiff'].includes(String(f).split('.').pop().toLowerCase());
-        if (m.type === 'attachPaths') setTimeout(() => send({ type: 'files', items: (m.paths || []).map(file => ({
-            path: file, name: file.split('/').pop(), image: isImage(file),
-            uri: isImage(file) ? picture : '', copy: false })) }), 20);
+        const itemFor = file => ({ path: file, name: file.split('/').pop(), image: isImage(file),
+            uri: isImage(file) ? picture : '', copy: false });
+        // The host cuts the list to the room the message has left, with the very
+        // function the extension uses, and answers with what it left out too:
+        // only the panel can say that a file did not make it into the message.
+        const answerPaths = (paths, room) => {
+            const { taken, dropped } = limitToRoom(paths, room);
+            if (!taken.length && !dropped) return;
+            send({ type: 'files', items: taken.map(itemFor), dropped });
+        };
+        if (m.type === 'attachPaths') setTimeout(() => answerPaths(m.paths, m.room), 20);
+        // The + button hands the ask to the host, which answers with the files
+        // of its own dialog: a test puts those files in window.__dialog.
+        if (m.type === 'files') setTimeout(() => answerPaths(window.__dialog, m.room), 20);
         // A chip can outlive its file. The host answers only with what is gone;
         // a test marks a path as gone by naming it so.
         if (m.type === 'checkAttachments') setTimeout(() => {
@@ -502,6 +518,108 @@ async function main() {
     receive({ type: 'attachmentsGone', paths: ['/Users/you/project/gone.png'] });
     await wait(80);
     report.gone = { names: chips().map(chip => chip.querySelector('.chip-name').textContent) };
+    // A row of thumbnails shares the bubble of its message with the text and
+    // the button of the fold, and that bubble is capped at a part of the panel.
+    // Nothing may spill out of it: the text keeps a line of its own, the row
+    // scrolls the chips it cannot show, and the button stays on the edge.
+    await removeAll();
+    const clearNotice = () => { $('notice').textContent = ''; $('notice').hidden = true; };
+    const pictureName = n => Array.from({ length: n }, (unused, i) =>
+        '/Users/you/Library/Proxima/attachments/ab12cd34/Immagine incollata' + (i ? ' ' + (i + 1) : '') + '.png');
+    const measure = article => {
+        const bubble = box(article);
+        const row = article.querySelector('.message-files');
+        const text = article.querySelector('.render-block');
+        const button = article.querySelector('.prompt-toggle');
+        const fold = article.querySelector('.prompt-fold');
+        const chips = [...row.querySelectorAll('.message-file')];
+        const last = chips[chips.length - 1];
+        const inside = (el, at) => {
+            const r = box(el);
+            return r.y >= at.y - 0.5 && r.bottom <= at.bottom + 0.5 &&
+                r.x >= at.x - 0.5 && r.right <= at.right + 0.5;
+        };
+        // A chip inside the box of the row is a chip the reader sees and can
+        // click; the rest of them come with a scroll, of the row or, when the
+        // prompt is open, of the bubble itself. Everything is scrolled to its
+        // end, because the last attachment is the one that goes out of sight.
+        article.scrollTop = article.scrollHeight;
+        row.scrollTop = row.scrollHeight;
+        const lastBox = box(last);
+        const reached = lastBox.bottom <= bubble.bottom + 0.5 && lastBox.y >= bubble.y - 0.5;
+        const rowBox = box(row);
+        row.scrollTop = 0;
+        return {
+            textH: Math.round(box(text).h),
+            textShown: text.textContent.trim().length > 0 && box(text).h > 0,
+            firstInside: inside(chips[0], bubble),
+            rowInside: inside(row, bubble),
+            buttonInside: !button || box(button).bottom <= bubble.bottom + 0.5,
+            reachable: reached,
+            scrollable: row.scrollHeight > row.clientHeight + 1,
+            bubbleScrolls: article.scrollHeight > article.clientHeight + 1,
+            count: chips.length,
+            long: article.hasAttribute('data-prompt-long'),
+            foldHidden: fold.hidden,
+            where: { bubble: bubble.y + '-' + bubble.bottom, row: rowBox.y + '-' + rowBox.bottom,
+                last: lastBox.y + '-' + lastBox.bottom, textH: box(text).h,
+                rowScroll: row.scrollHeight + '/' + row.clientHeight }
+        };
+    };
+    const geometry = [];
+    for (const count of [1, 2, 4, 10]) {
+        for (const long of [false, true]) {
+            const id = 90 + geometry.length;
+            const display = long ? longText : 'Guarda';
+            receive({ type: 'append', id, role: 'user', text: display + nl + nl + blockText, display,
+                images: pictureName(count).map(path => ({ path, uri: window.__picture })), files: [] });
+            await wait(90);
+            const article = [...document.querySelectorAll('#messages article[data-role="user"]')].slice(-1)[0];
+            geometry.push(Object.assign({ count, long }, measure(article)));
+        }
+    }
+    // The last of them with its prompt open: the bubble itself scrolls, and the
+    // row of thumbnails is shown whole inside it.
+    const opened = [...document.querySelectorAll('#messages article[data-role="user"]')].slice(-1)[0];
+    opened.querySelector('.prompt-toggle').click();
+    await wait(60);
+    opened.scrollTop = opened.scrollHeight;
+    await wait(40);
+    report.geometry = { cases: geometry, expanded: measure(opened),
+        expandedClass: opened.classList.contains('prompt-expanded') };
+    // A row of thumbnails is never painted over the answer that follows the
+    // prompt: that is where the chips used to land, below the bubble's edge.
+    receive({ type: 'append', id: 99, role: 'assistant', text: 'The answer under the prompt with ten pictures.' });
+    await wait(90);
+    const reply = [...document.querySelectorAll('#messages article[data-role="assistant"]')].slice(-1)[0];
+    opened.scrollTop = 0;
+    report.geometry.overlap = { bubbleBottom: Math.round(box(opened).bottom), replyTop: Math.round(box(reply).y) };
+
+    // The host cuts a list of files to the room the message has left, and the
+    // panel says so: a file thrown away for the limit is a file the user would
+    // otherwise think he sent. The + button asks with that room as well.
+    await removeAll();
+    window.__dialog = Array.from({ length: 24 }, (unused, i) => '/Users/you/project/p' + i + '.png');
+    clearNotice();
+    $('files').click();
+    await wait(220);
+    report.limit = { chips: chips().length, notice: $('notice').textContent,
+        room: (posted('files').slice(-1)[0] || {}).room ?? null };
+    // Eight chips already there: the + asks for the two places that are left.
+    for (const chip of chips().slice(8)) chip.querySelector('.chip-remove').click();
+    await wait(60);
+    clearNotice();
+    window.__dialog = Array.from({ length: 24 }, (unused, i) => '/Users/you/project/q' + i + '.png');
+    $('files').click();
+    await wait(220);
+    report.limit.afterEight = { chips: chips().length, notice: $('notice').textContent,
+        room: (posted('files').slice(-1)[0] || {}).room ?? null };
+    // A full message and a drop on top of it: nothing lands, and that is said.
+    clearNotice();
+    alt('resourceurls', JSON.stringify(['file:///Users/you/project/one.md', 'file:///Users/you/project/two.md']));
+    await wait(160);
+    report.limit.full = { chips: chips().length, notice: $('notice').textContent,
+        room: (posted('attachPaths').slice(-1)[0] || {}).room ?? null };
     finish();
 }
 main().catch(e => { report.error = String((e && e.stack) || e); finish(); });

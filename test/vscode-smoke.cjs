@@ -647,9 +647,10 @@ async function run() {
       fs.writeFileSync(bigFile, Buffer.alloc(26 * 1024 * 1024, 0x61));
       owned.push(bigFile);
       const big = await call('attachPaths', [bigFile]);
-      assert.equal(big.length, 1, 'a text file of any size is attached with +');
-      assert.equal(big[0].path, bigFile, 'it is read where it lies, with no copy');
-      assert.equal(big[0].image, false);
+      assert.equal(big.items.length, 1, 'a text file of any size is attached with +');
+      assert.equal(big.items[0].path, bigFile, 'it is read where it lies, with no copy');
+      assert.equal(big.items[0].image, false);
+      assert.equal(big.dropped, 0, 'nothing of it was thrown away');
       assert(!await call('attachBytes', 12, 'big-paste.txt', Buffer.alloc(26 * 1024 * 1024, 0x61)),
         'bytes over 25 MB are refused, as the panel promises');
       record('A large text file is attached with + without a copy');
@@ -664,7 +665,7 @@ async function run() {
       const realPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
       fs.writeFileSync(photo, realPng);
       owned.push(photo);
-      const still = (await call('attachPaths', [photo]))[0];
+      const still = (await call('attachPaths', [photo])).items[0];
       assert.equal(still.path, photo, 'the image keeps its own path');
       assert(still.thumb && fs.existsSync(still.thumb), 'the chip has a copy the webview can read');
       await call('prompt', 'A picture of it\n\nAttached images (open each one with view_image before answering):\n' + JSON.stringify(photo));
@@ -691,8 +692,15 @@ async function run() {
           owned.push(file);
       }
       const kept = await call('attachPaths', many, 3);
-      assert.equal(kept.length, 3, 'the host stops where the message runs out of room');
-      record('A drop of more pictures than fit is not converted whole');
+      assert.equal(kept.items.length, 3, 'the host stops where the message runs out of room');
+      assert.equal(kept.dropped, 21, 'and says how many it left out, which is what the panel warns about');
+      const none = await call('attachPaths', many, 0);
+      assert.equal(none.items.length, 0, 'a message with no place left takes nothing of the list');
+      assert.equal(none.dropped, 24, 'and still says the files were thrown away');
+      const full = await call('attachPaths', many);
+      assert.equal(full.items.length, 10, 'the + button fills one message when nobody said the room');
+      assert.equal(full.dropped, 14, 'and counts the files beyond it for the panel');
+      record('A drop of more pictures than fit is not converted whole, and is said');
 
       // A chat leaving the history takes its copies with it, but only those no
       // chat that stays has further use for. The history holds thirty chats, so

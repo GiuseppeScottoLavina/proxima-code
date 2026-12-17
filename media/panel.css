@@ -126,7 +126,10 @@ button.icon:active:enabled,.toolbar button:active:enabled,.compose-actions butto
 main{padding:4px 14px;min-height:0;flex:1;scrollbar-width:thin}
 #empty{height:100%;display:grid;place-items:center;text-align:center;color:var(--vscode-foreground);font-size:clamp(17px,5vw,24px);font-weight:550;letter-spacing:-.035em}
 .message{border:0;padding:10px 0}.message[data-role=user]{background:color-mix(in srgb,currentColor 8%,transparent);width:fit-content;max-width:90%;margin:10px 0 10px auto;padding:8px 12px;border-radius:16px}.message .author{display:none}
-/* A sticky prompt leaves the viewport with its own reply. */
+/* A sticky prompt leaves the viewport with its own reply. The cap is a part of
+   the panel, but never less than what the bubble has to hold to be read at all:
+   one line of the text, one row of thumbnails and the button of the fold,
+   which is what a short panel runs out of long before a wide one does. */
 .chat-turn { display: flow-root; }
 #conversation { container-type: size; }
 .chat-turn > .message[data-role=user] {
@@ -135,7 +138,7 @@ main{padding:4px 14px;min-height:0;flex:1;scrollbar-width:thin}
     position: sticky;
     top: 0;
     z-index: 1;
-    max-height: 30cqh;
+    max-height: max(30cqh, 8.4em);
     display: flex;
     flex-direction: column;
     background: var(--prompt-fill);
@@ -148,6 +151,12 @@ main{padding:4px 14px;min-height:0;flex:1;scrollbar-width:thin}
     min-height: 0;
     max-height: calc(1.48em * 3);
     overflow: hidden;
+}
+/* A row of thumbnails is the part that gives way, not the message: when the
+   bubble is capped the text keeps one line of its own above the chips. A
+   message made only of attachments has no text to keep, and says so. */
+.chat-turn > .message[data-role=user][data-files][data-text] .render-block {
+    min-height: 1.48em;
 }
 .chat-turn > .message[data-role=user][data-prompt-long]:not(.prompt-expanded) .render-block {
     mask-image: linear-gradient(to bottom, #000 1.48em, transparent);
@@ -175,6 +184,13 @@ main{padding:4px 14px;min-height:0;flex:1;scrollbar-width:thin}
 .chat-turn > .message[data-role=user].prompt-expanded .render-block {
     flex: none;
     max-height: none;
+    overflow: visible;
+}
+/* An open prompt shows everything the bubble holds, and it is the bubble that
+   scrolls: the row of thumbnails is shown whole inside it, with no scrollbar
+   of its own to catch the wheel on the way. */
+.chat-turn > .message[data-role=user].prompt-expanded .message-files {
+    flex: none;
     overflow: visible;
 }
 .message[data-role=user] .prompt-fold {
@@ -244,9 +260,14 @@ footer textarea{display:block;resize:none;margin:0;width:100%;min-height:33px;ma
 .chip[data-saving=true]{opacity:.72}
 .chip[data-saving=true] .chip-state svg{animation:agent-spin .8s linear infinite;transform-origin:12px 12px}
 .chip[data-blind=true]{border-color:var(--vscode-editorWarning-foreground,#b89500)}
-.message-files{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+/* The row of thumbnails of a sent message shares its bubble with the text and
+   the button of the fold, and the bubble is capped: so the row keeps one row of
+   chips in sight and scrolls the rest of them itself, and a chip is the size of
+   one in the composer, where the message says the file is the same file. */
+.message-files{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;align-content:flex-start;
+    min-height:40px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
 .message-thumb{border:0;background:none;padding:0;cursor:pointer;border-radius:4px;overflow:hidden;line-height:0}
-.message-thumb img{display:block;width:58px;height:58px;object-fit:cover}
+.message-thumb img{display:block;width:34px;height:34px;object-fit:cover}
 .message-thumb:focus-visible{outline:2px solid var(--vscode-focusBorder);outline-offset:1px}
 #drop-hint{font-size:11px;padding:4px 8px;border:1px dashed var(--vscode-focusBorder);border-radius:6px;margin-bottom:5px;color:var(--vscode-descriptionForeground)}
 body.dropping{outline:2px solid var(--vscode-focusBorder);outline-offset:-2px}

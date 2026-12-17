@@ -28,7 +28,11 @@ const reports = skip ? {} : {
     bar: [240, 330, 386].flatMap(width => ['it', 'en'].map(language =>
         Object.assign({ width, language }, withChanges(12, { language, theme: 'dark', width }).changes))),
     narrow: run({ language: 'it', theme: 'light', width: 240 }),
-    english: run({ language: 'en', theme: 'dark', width: 320 })
+    english: run({ language: 'en', theme: 'dark', width: 320 }),
+    // The bubble of a message with attachments, measured in three panels.
+    tight: run({ language: 'it', theme: 'dark', width: 240, height: 640 }),
+    narrow340: run({ language: 'en', theme: 'dark', width: 340, height: 640 }),
+    tall: run({ language: 'en', theme: 'dark', width: 520, height: 1000 })
 };
 
 test('the chat list reads as a session list, in Italian', { skip }, () => {
@@ -392,4 +396,51 @@ test('the chip follows the model the message would go to', { skip }, async () =>
     assert.equal(seen.qwen, 'off', 'Qwen with its encoder sees the picture');
     assert.equal(seen.chosen, 'true', 'the chip follows the model the selector is on');
     assert.equal(seen.running, 'true', 'a running model answers with how it was started');
+});
+
+// A row of thumbnails shares the bubble of its message with the text and the
+// button of the fold, and that bubble is capped at a part of the panel. Nothing
+// may spill out of it: the text keeps a line of its own, the chips and the
+// button stay inside, and the last of ten attachments stays reachable, with a
+// scroll of the row or, when the prompt is open, of the bubble itself. The
+// measurements are taken in three panels, a short one and a wide one.
+test('a message with thumbnails keeps its bubble, from one picture to ten', { skip }, () => {
+    for (const name of ['tight', 'narrow340', 'tall']) {
+        const report = reports[name];
+        assert.equal(report.error, undefined, name + ': ' + String(report.error));
+        for (const one of report.geometry.cases) {
+            const at = name + ', ' + one.count + ' attachments, ' + (one.long ? 'a long prompt' : 'a short one');
+            assert.ok(one.textH > 0, at + ': the text has no height ' + JSON.stringify(one.where));
+            assert.ok(one.textShown, at + ': the text of the message is not shown');
+            assert.ok(one.rowInside, at + ': the row of thumbnails is out of the bubble ' + JSON.stringify(one.where));
+            assert.ok(one.firstInside, at + ': the first thumbnail is out of the bubble');
+            assert.ok(one.buttonInside, at + ': the button of the fold is out of the bubble ' + JSON.stringify(one.where));
+            assert.ok(one.reachable, at + ': the last attachment cannot be reached ' + JSON.stringify(one.where));
+        }
+        const open = report.geometry.expanded;
+        assert.equal(report.geometry.expandedClass, true, 'the prompt of the message did not open');
+        assert.ok(open.textH > 0, 'an open prompt shows its text ' + JSON.stringify(open.where));
+        assert.ok(open.reachable, 'the last attachment of an open prompt cannot be reached ' + JSON.stringify(open.where));
+        assert.ok(open.buttonInside, 'the button of an open prompt is out of the bubble');
+        const overlap = report.geometry.overlap;
+        assert.ok(overlap.replyTop >= overlap.bubbleBottom,
+            'the answer below the prompt is painted over by its thumbnails: ' + JSON.stringify(overlap));
+    }
+});
+
+// The host cuts a list of files to the room the message has left, and the panel
+// says what did not make it: a file lost in silence is a file the user thinks
+// he sent. The + button asks with that room as well, so the host prepares no
+// more pictures than the two places a message with eight chips still has.
+test('a file the limit throws away is not lost in silence', { skip }, () => {
+    const limit = reports.list.limit;
+    assert.equal(limit.room, 10, 'the + button tells the host how many the message still has place for');
+    assert.equal(limit.chips, 10, 'a dialog of twenty-four files stops at ten attachments');
+    assert.match(limit.notice, /10/, 'and the panel says so');
+    assert.equal(limit.afterEight.room, 2, 'eight chips leave two places for the files of the dialog');
+    assert.equal(limit.afterEight.chips, 10, 'and two files land');
+    assert.match(limit.afterEight.notice, /10/, 'the files left out are said as well');
+    assert.equal(limit.full.room, 0, 'a full message asks with no place left');
+    assert.equal(limit.full.chips, 10, 'the drop lands on nothing');
+    assert.match(limit.full.notice, /10/, 'and that is said too');
 });
