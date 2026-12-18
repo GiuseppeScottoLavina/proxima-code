@@ -23,11 +23,21 @@ async function main() {
       'proxima.autoOpenDiff': false,
       'workbench.startupEditor': 'none'
     }));
+    // PROXIMA_EXTENSION_PATH tests an unpacked VSIX instead of the sources. VS
+    // Code gives every extension folder a `vscode` module of its own, and the
+    // test answers the dialogs of the extension by replacing functions of that
+    // module: from outside the folder it would replace its own copy, and wait
+    // for ever on a dialog nobody answers. So the test goes inside a copy.
+    let extension = root;
+    if (process.env.PROXIMA_EXTENSION_PATH) {
+      extension = path.join(base, 'extension');
+      fs.cpSync(process.env.PROXIMA_EXTENSION_PATH, extension, { recursive: true });
+      fs.cpSync(path.join(root, 'test'), path.join(extension, 'test'), { recursive: true });
+    }
     await runTests({
       version: process.env.VSCODE_TEST_VERSION || 'stable',
-      // PROXIMA_EXTENSION_PATH tests an unpacked VSIX instead of the sources.
-      extensionDevelopmentPath: process.env.PROXIMA_EXTENSION_PATH || root,
-      extensionTestsPath: path.join(root, 'test', 'vscode-smoke.cjs'),
+      extensionDevelopmentPath: extension,
+      extensionTestsPath: path.join(extension, 'test', 'vscode-smoke.cjs'),
       launchArgs: [project, '--new-window', '--disable-workspace-trust', '--disable-extensions',
         '--user-data-dir', path.join(base, 'profile'), '--extensions-dir', path.join(base, 'extensions')],
       extensionTestsEnv: {
