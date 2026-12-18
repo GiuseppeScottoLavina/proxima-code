@@ -197,6 +197,9 @@ main{padding:4px 14px;min-height:0;flex:1;scrollbar-width:thin}
    of its own to catch the wheel on the way. */
 .chat-turn > .message[data-role=user].prompt-expanded .message-files {
     flex: none;
+    flex-wrap: wrap;
+    max-height: none;
+    align-content: flex-start;
     overflow: visible;
 }
 .message[data-role=user] .prompt-fold {
@@ -268,11 +271,14 @@ footer textarea{display:block;resize:none;margin:0;width:100%;min-height:33px;ma
 .chip[data-saving=true] .chip-state svg{animation:agent-spin .8s linear infinite;transform-origin:12px 12px}
 .chip[data-blind=true]{border-color:var(--vscode-editorWarning-foreground,#b89500)}
 /* The row of thumbnails of a sent message shares its bubble with the text and
-   the button of the fold, and the bubble is capped: so the row keeps one row of
-   chips in sight and scrolls the rest of them itself, and a chip is the size of
-   one in the composer, where the message says the file is the same file. */
-.message-files{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px;align-content:flex-start;
-    min-height:40px;overflow:auto;overscroll-behavior:contain;scrollbar-width:thin}
+   the button of the fold, and the bubble is capped: the row is one row of chips
+   tall in every panel, however many the pictures are, and the chips that do not
+   fit are scrolled along it. The bubble of ten pictures is therefore as tall as
+   the bubble of two, and a chip is the size of one in the composer, where the
+   message says the file is the same file. */
+.message-files{display:flex;gap:4px;margin-top:6px;align-content:flex-start;
+    min-height:40px;max-height:40px;overflow-x:auto;overflow-y:hidden;
+    overscroll-behavior-x:contain;scrollbar-width:thin}
 .message-thumb{border:0;background:none;padding:0;cursor:pointer;border-radius:4px;overflow:hidden;line-height:0}
 .message-thumb img{display:block;width:34px;height:34px;object-fit:cover}
 .message-thumb:focus-visible{outline:2px solid var(--vscode-focusBorder);outline-offset:1px}

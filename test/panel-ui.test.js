@@ -501,6 +501,33 @@ test('a folded prompt is three lines, in a short panel and in a tall one', { ski
     }
 });
 
+// One row of thumbnails is all a folded prompt ever shows of them, in a panel as
+// short as it can be and in one more than twice as tall: the row never shows
+// more than the one row of chips it holds, the bubble of ten pictures is as tall
+// as the bubble of two, and the pictures that do not fit come with a scroll
+// along the row. The open prompt is not here: it shows them all, as it always
+// did, and the bubble itself scrolls.
+test('a folded prompt keeps one row of thumbnails, at any height', { skip }, () => {
+    for (const name of ['narrow340', 'tall', 'huge']) {
+        const report = reports[name];
+        assert.equal(report.error, undefined, name + ': ' + String(report.error));
+        const first = new Map();
+        for (const one of report.folds) {
+            if (!one.images) continue;
+            const at = name + ', ' + one.lines + ' lines, ' + one.images + ' attachments';
+            assert.ok(one.rowVisible <= 41,
+                at + ': the row of thumbnails shows more than one row: ' + one.rowVisible);
+            assert.ok(one.rowReach, at + ': the last thumbnail is not reached by scrolling the row');
+            if (one.images >= 10) assert.ok(one.rowScrolls, at + ': the row of thumbnails does not scroll');
+            const before = first.get(one.lines);
+            if (!before) { first.set(one.lines, one); continue; }
+            assert.ok(Math.abs(one.bubbleH - before.bubbleH) <= 1,
+                at + ': the bubble is not as tall as the one with ' + before.images + ' attachments: ' +
+                one.bubbleH + ' against ' + before.bubbleH);
+        }
+    }
+});
+
 // The host cuts a list of files to the room the message has left, and the panel
 // says what did not make it: a file lost in silence is a file the user thinks
 // he sent. The + button asks with that room as well, so the host prepares no

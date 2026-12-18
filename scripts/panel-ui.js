@@ -586,9 +586,23 @@ async function main() {
         const fadeLen = stop ? Math.min(parseFloat(stop[1]), text.h * parseFloat(stop[2]) / 100) : 0;
         const buttonBox = button && !fold.hidden ? box(button) : null;
         const rowBox = row ? box(row) : null;
+        // How tall the row of thumbnails really shows, and whether the last of
+        // its chips comes with a scroll along it: the row of a folded prompt is
+        // one row of chips tall in every panel and scrolls the others sideways,
+        // so the chip that goes out of sight to the right is the one to look for.
+        const rowVisible = rowBox ? Math.round(Math.min(rowBox.bottom, bubble.bottom) - Math.max(rowBox.y, bubble.y)) : null;
+        let rowScrolls = null, rowReach = null;
+        if (row) {
+            rowScrolls = row.scrollWidth > row.clientWidth + 1 || row.scrollHeight > row.clientHeight + 1;
+            row.scrollLeft = row.scrollWidth;
+            const lastBox = box(row.lastElementChild);
+            rowReach = lastBox.right <= rowBox.right + 0.5 && lastBox.x >= rowBox.x - 0.5;
+            row.scrollLeft = 0;
+        }
         foldCases.push({ lines, images, lineH: Math.round(lineH * 100) / 100,
             roomLines: Math.round((text.h / lineH) * 100) / 100, textH: text.h,
             scrollH: body.scrollHeight, rowH: rowBox ? rowBox.h : null,
+            rowVisible, rowScrolls, rowReach,
             long: article.hasAttribute('data-prompt-long'), foldHidden: fold.hidden,
             fade: mask !== 'none', fadeLen: Math.round(fadeLen * 100) / 100,
             fadeStart: stop ? Math.round((text.h - fadeLen) * 100) / 100 : null,
@@ -682,15 +696,21 @@ async function main() {
                 r.x >= at.x - 0.5 && r.right <= at.right + 0.5;
         };
         // A chip inside the box of the row is a chip the reader sees and can
-        // click; the rest of them come with a scroll, of the row or, when the
-        // prompt is open, of the bubble itself. Everything is scrolled to its
-        // end, because the last attachment is the one that goes out of sight.
+        // click; the rest of them come with a scroll, along the row or, when
+        // the prompt is open, of the bubble itself. Everything is scrolled to
+        // its end, because the last attachment is the one that goes out of
+        // sight: the row of a folded prompt only ever shows one row of chips
+        // and scrolls the others sideways, so the scroll to look for is the one
+        // that goes to the right.
         article.scrollTop = article.scrollHeight;
         row.scrollTop = row.scrollHeight;
+        row.scrollLeft = row.scrollWidth;
         const lastBox = box(last);
-        const reached = lastBox.bottom <= bubble.bottom + 0.5 && lastBox.y >= bubble.y - 0.5;
+        const reached = lastBox.bottom <= bubble.bottom + 0.5 && lastBox.y >= bubble.y - 0.5 &&
+            lastBox.right <= bubble.right + 0.5 && lastBox.x >= bubble.x - 0.5;
         const rowBox = box(row);
         row.scrollTop = 0;
+        row.scrollLeft = 0;
         // How far the text reaches down, and how much air the button of the fold
         // keeps below itself and on its right: the button is tucked into the
         // corner of the bubble, and the two gaps are meant to be the same air.
@@ -705,16 +725,17 @@ async function main() {
             textShown: text.textContent.trim().length > 0 && box(text).h > 0,
             firstInside: inside(chips[0], bubble),
             rowInside: inside(row, bubble),
+            rowVisible: Math.round(Math.min(rowBox.bottom, bubble.bottom) - Math.max(rowBox.y, bubble.y)),
             buttonInside: !button || box(button).bottom <= bubble.bottom + 0.5,
             reachable: reached,
-            scrollable: row.scrollHeight > row.clientHeight + 1,
+            scrollable: row.scrollHeight > row.clientHeight + 1 || row.scrollWidth > row.clientWidth + 1,
             bubbleScrolls: article.scrollHeight > article.clientHeight + 1,
             count: chips.length,
             long: article.hasAttribute('data-prompt-long'),
             foldHidden: fold.hidden,
             where: { bubble: bubble.y + '-' + bubble.bottom, row: rowBox.y + '-' + rowBox.bottom,
                 last: lastBox.y + '-' + lastBox.bottom, textH: box(text).h,
-                rowScroll: row.scrollHeight + '/' + row.clientHeight }
+                rowScroll: row.scrollWidth + '/' + row.clientWidth + 'x' + row.scrollHeight + '/' + row.clientHeight }
         };
     };
     const geometry = [];
