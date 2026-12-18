@@ -406,6 +406,67 @@ replace("""        bool complete = false, implicit_invoke = false;
             return;
         }
         if (qwen_marker < 0 && agent_stream_dsml_start_match(sr->syntax,""")
+# Qwen can end its message while it is still reasoning, which left a turn with no
+# call and no answer. Once per round, close the reasoning for it and go on: what
+# it does next is a call, an answer, or a stop that is then taken at its word.
+replace("""            int token = worker_sample_with_mode(w, cfg, greedy_sampling, &rng);
+            if (ds4_token_is_stop_for_think_mode(w->engine, token, think_mode)) {
+""", """            int token = worker_sample_with_mode(w, cfg, greedy_sampling, &rng);
+            if (ds4_token_is_stop_for_think_mode(w->engine, token, think_mode)) {
+                if (agent_qwen_stopped_in_think(&stream, &think_closed, max_tokens - generated)) {
+                    if (worker_close_think(w, max_tokens, &generated, t0, &stream,
+                                           err, sizeof(err)) == 0) continue;
+                    agent_dsml_parser_free(&dsml);
+                    agent_set_error(w, err);
+                    return 1;
+                }
+""")
+replace("""                                                     think_mode)) {
+                    model_stopped = true;
+                    ds4_session_rewind(w->session, block_start + ti);
+""", """                                                     think_mode)) {
+                    if (agent_qwen_stopped_in_think(&stream, &think_closed, max_tokens - generated)) {
+                        if (agent_worker_rewind(w, block_start + ti, err, sizeof(err)) != 0 ||
+                            worker_close_think(w, max_tokens, &generated, t0, &stream,
+                                               err, sizeof(err)) != 0) {
+                            agent_dsml_parser_free(&dsml);
+                            agent_set_error(w, err);
+                            return 1;
+                        }
+                        restart_sampling = true;
+                        break;
+                    }
+                    model_stopped = true;
+                    ds4_session_rewind(w->session, block_start + ti);
+""")
+replace("""        agent_edit_upto_forcer upto_forcer = {0};
+""", """        agent_edit_upto_forcer upto_forcer = {0};
+        bool think_closed = false;
+""")
+replace("""/* ============================================================================
+ * Model Worker Thread
+""", """static bool agent_qwen_stopped_in_think(const agent_stream_renderer *sr, bool *closed, int room) {
+    if (sr->syntax != AGENT_TOOL_SYNTAX_QWEN || !sr->in_think || sr->dsml_active ||
+        *closed || room < 64) return false;
+    *closed = true;
+    return true;
+}
+
+static int worker_close_think(agent_worker *w, int max_tokens, int *generated, double t0,
+                              agent_stream_renderer *stream, char *err, size_t err_len) {
+    ds4_tokens tokens = {0};
+    ds4_tokenize_rendered_chat(w->engine, "\\n</think>\\n\\n", &tokens);
+    agent_trace(w, "message ended inside the reasoning: closing it and going on");
+    int rc = 0;
+    for (int i = 0; !rc && i < tokens.len && *generated < max_tokens; i++)
+        rc = worker_accept_generated_token(w, tokens.v[i], generated, t0, stream, err, err_len);
+    ds4_tokens_free(&tokens);
+    return rc;
+}
+
+/* ============================================================================
+ * Model Worker Thread
+""")
 if '--patch' in sys.argv:
     out = Path(sys.argv[sys.argv.index('--patch') + 1])
     out.write_text(''.join(difflib.unified_diff(original.splitlines(True), source.splitlines(True),

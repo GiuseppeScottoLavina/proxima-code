@@ -291,7 +291,33 @@
          chatlog_tool(&w->chatlog, &calls->v[i], res);
          agent_tool_observation_puts(&obs, res);
          if (res[0] && res[strlen(res) - 1] != '\n')
-@@ -10632,7 +10807,6 @@
+@@ -10564,6 +10739,25 @@
+     return 0;
+ }
+ 
++static bool agent_qwen_stopped_in_think(const agent_stream_renderer *sr, bool *closed, int room) {
++    if (sr->syntax != AGENT_TOOL_SYNTAX_QWEN || !sr->in_think || sr->dsml_active ||
++        *closed || room < 64) return false;
++    *closed = true;
++    return true;
++}
++
++static int worker_close_think(agent_worker *w, int max_tokens, int *generated, double t0,
++                              agent_stream_renderer *stream, char *err, size_t err_len) {
++    ds4_tokens tokens = {0};
++    ds4_tokenize_rendered_chat(w->engine, "\n</think>\n\n", &tokens);
++    agent_trace(w, "message ended inside the reasoning: closing it and going on");
++    int rc = 0;
++    for (int i = 0; !rc && i < tokens.len && *generated < max_tokens; i++)
++        rc = worker_accept_generated_token(w, tokens.v[i], generated, t0, stream, err, err_len);
++    ds4_tokens_free(&tokens);
++    return rc;
++}
++
+ /* ============================================================================
+  * Model Worker Thread
+  * ============================================================================
+@@ -10632,7 +10826,6 @@
      ds4_think_mode think_mode = effective_think_mode(cfg);
      const bool sample_tool_syntax = ds4_engine_is_qwen4_35b(w->engine);
      pthread_mutex_lock(&w->mu);
@@ -299,15 +325,49 @@
      w->status.error[0] = '\0';
      agent_wake_locked(w);
      pthread_mutex_unlock(&w->mu);
-@@ -10805,6 +10979,7 @@
+@@ -10805,7 +10998,9 @@
              .syntax = tool_syntax,
              .in_think = in_think,
          };
 +        if (in_think) agent_panel_think_open(w);
          agent_edit_upto_forcer upto_forcer = {0};
++        bool think_closed = false;
          bool got_tool = false;
          bool malformed_tool = false;
-@@ -11627,6 +11802,7 @@
+         bool early_tool_error = false;
+@@ -10830,6 +11025,13 @@
+             }
+             int token = worker_sample_with_mode(w, cfg, greedy_sampling, &rng);
+             if (ds4_token_is_stop_for_think_mode(w->engine, token, think_mode)) {
++                if (agent_qwen_stopped_in_think(&stream, &think_closed, max_tokens - generated)) {
++                    if (worker_close_think(w, max_tokens, &generated, t0, &stream,
++                                           err, sizeof(err)) == 0) continue;
++                    agent_dsml_parser_free(&dsml);
++                    agent_set_error(w, err);
++                    return 1;
++                }
+                 model_stopped = true;
+                 if (tool_syntax == AGENT_TOOL_SYNTAX_GLM &&
+                     token != ds4_token_eos(w->engine)) {
+@@ -10879,6 +11081,17 @@
+                 if (ds4_token_is_stop_for_think_mode(w->engine,
+                                                      token,
+                                                      think_mode)) {
++                    if (agent_qwen_stopped_in_think(&stream, &think_closed, max_tokens - generated)) {
++                        if (agent_worker_rewind(w, block_start + ti, err, sizeof(err)) != 0 ||
++                            worker_close_think(w, max_tokens, &generated, t0, &stream,
++                                               err, sizeof(err)) != 0) {
++                            agent_dsml_parser_free(&dsml);
++                            agent_set_error(w, err);
++                            return 1;
++                        }
++                        restart_sampling = true;
++                        break;
++                    }
+                     model_stopped = true;
+                     ds4_session_rewind(w->session, block_start + ti);
+                     stop_block = true;
+@@ -11627,6 +11840,7 @@
      bool ok = w->initialized && w->status.state == AGENT_WORKER_IDLE &&
                !w->cmd_text && !w->think_requested;
      if (ok) {
@@ -315,7 +375,7 @@
          w->cmd_text = xstrdup(text);
          /* A submitted turn is no longer idle, even if the worker thread has
           * not yet reached its real prefill accounting.  Non-interactive mode
-@@ -13236,6 +13412,22 @@
+@@ -13236,6 +13450,22 @@
      write_all(STDERR_FILENO, "\n", 1);
  }
  
@@ -338,7 +398,7 @@
  static int agent_read_stdin_available(agent_input_buf *in, bool *eof) {
      char buf[4096];
      for (;;) {
-@@ -13260,11 +13452,40 @@
+@@ -13260,11 +13490,40 @@
   * stdin protocol: announce readiness on stderr, collect bytes until stdin has
   * been quiet for 200 ms, submit that buffer as one prompt, and keep reading so
   * later input can be queued while the model is still working. */
@@ -379,7 +439,7 @@
      bool one_shot_submitted = false;
      bool stdin_eof = false;
      bool waiting_announced = false;
-@@ -13288,6 +13509,20 @@
+@@ -13288,6 +13547,20 @@
          bool initialized = worker_is_initialized(&worker, NULL);
          bool idle = worker_is_idle(&worker);
  
@@ -400,7 +460,7 @@
          if (one_shot && !one_shot_submitted && initialized) {
              if (worker_submit(&worker, cfg->gen.prompt))
                  one_shot_submitted = true;
-@@ -13309,6 +13544,17 @@
+@@ -13309,6 +13582,17 @@
              input.len == 0 && !stdin_eof && !waiting_announced)
          {
              agent_noninteractive_marker("+DWARFSTAR_WAITING");
@@ -418,7 +478,7 @@
              waiting_announced = true;
          }
  
-@@ -13342,10 +13588,41 @@
+@@ -13342,10 +13626,41 @@
                  rc = 1;
                  break;
              }
@@ -460,7 +520,7 @@
          }
  
          char *out = NULL;
-@@ -13358,6 +13635,23 @@
+@@ -13358,6 +13673,23 @@
          }
          free(out);
  
@@ -484,7 +544,7 @@
          if (worker_take_queued_user_drain_request(&worker)) {
              char *queued = agent_prompt_queue_take_all(&queue);
              worker_answer_queued_user_drain(&worker, queued);
-@@ -13375,7 +13669,9 @@
+@@ -13375,7 +13707,9 @@
          {
              char *prompt = agent_input_buf_take(&input);
              if (worker_is_idle(&worker) && queue.len == 0) {
@@ -495,7 +555,7 @@
                      agent_prompt_queue_push(&queue, prompt);
                      agent_noninteractive_marker("+DWARFSTAR_QUEUED");
                  }
-@@ -13389,8 +13685,11 @@
+@@ -13389,8 +13723,11 @@
  
          if (one_shot && one_shot_submitted && worker_is_idle(&worker)) break;
          if (!one_shot && stdin_eof && input.len == 0 &&
