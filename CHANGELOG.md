@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Qwen calls its tools reliably: the companion agent now gives it the markers of a tool call as the single tokens it was trained on, where they used to arrive in pieces and many calls were refused. A marker that Qwen only quotes, while it reasons or in the middle of a sentence, is text and no longer cuts the turn short.
+- The companion patch follows DwarfStar `f9d70f7b` and also applies to `e87db232`. Rebuild the agent whenever you update DwarfStar, then delete `~/.ds4/kvcache/sysprompt.kv`: it rebuilds itself on the next start.
+- The manual and the security notes now say that DwarfStar keeps a plain-text log of each conversation in `~/.ds4/chatlogs`, and that deleting a chat in Proxima does not remove it.
 - Qwen's context window goes up to 256K tokens, its native length (192K and 256K in **Model settings**).
 - Stopping a model no longer fails with “ds4-agent did not finish shutting down” when the engine takes a few seconds to free its memory, or when a command the model started in the background keeps running.
 - The panel shows when the Mac overheats and macOS lowers CPU and GPU clocks (**Hot**, **Overheating**), and when Low Power Mode slows a turn. Hover **Ready** for the thermal state.

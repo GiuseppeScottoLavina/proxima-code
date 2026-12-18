@@ -1,9 +1,63 @@
 --- a/ds4_agent.c
 +++ b/ds4_agent.c
-@@ -2527,6 +2527,100 @@
-     else agent_publish(r->worker, s, n);
+@@ -1580,6 +1580,28 @@
+     return out;
  }
  
++static void agent_append_qwen_tools(ds4_engine *engine, ds4_tokens *tokens, const char *text) {
++    static const char *const markers[] = {"<tool_call>", "</tool_call>"};
++    ds4_tokenize_rendered_chat(engine, "<|im_start|>system\n", tokens);
++    const char *span = text;
++    for (const char *p = text; ; p++) {
++        const char *marker = NULL;
++        for (size_t i = 0; *p == '<' && i < 2; i++)
++            if (!strncmp(p, markers[i], strlen(markers[i]))) marker = markers[i];
++        if (*p && !marker) continue;
++        if (p > span) {
++            char *plain = xstrndup(span, (size_t)(p - span));
++            ds4_tokenize_text(engine, plain, tokens);
++            free(plain);
++        }
++        if (!*p) break;
++        ds4_tokenize_rendered_chat(engine, marker, tokens);
++        span = p + strlen(marker);
++        p = span - 1;
++    }
++    ds4_tokenize_rendered_chat(engine, "<|im_end|>\n", tokens);
++}
++
+ static void agent_append_system_prompt(ds4_engine *engine, ds4_tokens *tokens,
+                                        const char *extra, bool edit_upto) {
+     /* The built-in tool prompt is trusted DS4 control text.  Tokenize it like a
+@@ -1588,7 +1610,9 @@
+      * supplied -sys text: arbitrary user text containing <｜User｜>, <think>, or
+      * ｜DSML｜ must remain plain content, not control tokens. */
+     char *tools_prompt = agent_build_tools_prompt(engine, edit_upto);
+-    if (agent_syntax_is_xml_tool_call(agent_tool_syntax_for_engine(engine)))
++    if (agent_tool_syntax_for_engine(engine) == AGENT_TOOL_SYNTAX_QWEN)
++        agent_append_qwen_tools(engine, tokens, tools_prompt);
++    else if (agent_syntax_is_xml_tool_call(agent_tool_syntax_for_engine(engine)))
+         ds4_chat_append_message(engine, tokens, "system", tools_prompt);
+     else {
+         if (ds4_engine_is_deepseek41(engine))
+@@ -1646,7 +1670,10 @@
+     agent_trace(w, "system prompt reminder injected at transcript=%d",
+                 w->transcript.len);
+     if (agent_syntax_is_xml_tool_call(agent_tool_syntax_for_engine(w->engine))) {
+-        ds4_chat_append_message(w->engine, &w->transcript, "system", reminder);
++        if (agent_tool_syntax_for_engine(w->engine) == AGENT_TOOL_SYNTAX_QWEN)
++            agent_append_qwen_tools(w->engine, &w->transcript, reminder);
++        else
++            ds4_chat_append_message(w->engine, &w->transcript, "system", reminder);
+     } else {
+         ds4_tokenize_rendered_chat(w->engine, reminder, &w->transcript);
+     }
+@@ -2561,6 +2588,100 @@
+     if (r->log_only) return;
+     if (r->capture) agent_tail_capture_append(r->capture, s, n);
+     else agent_publish(r->worker, s, n);
++}
++
 +static void agent_panel_event(agent_worker *w, const char *event) {
 +    static int enabled = -1;
 +    if (enabled < 0) enabled = getenv("PROXIMA_SESSIONS") != NULL;
@@ -96,20 +150,18 @@
 +        if (sscanf(text, "%d match", &matches) == 1 || !strncmp(text, "No matches", 10))
 +            snprintf(end, left, " matches=%d", matches);
 +    }
-+}
-+
- static void renderer_set_grey(agent_token_renderer *r) {
-     if (r->use_color) renderer_write(r, "\x1b[38;5;245m", 11);
- }
-@@ -3559,6 +3653,7 @@
  }
  
+ static void renderer_set_grey(agent_token_renderer *r) {
+@@ -3597,6 +3718,7 @@
  static void renderer_write_char(agent_token_renderer *r, char c) {
+     if (r->chatlog && !r->in_think) chatlog_byte(r->chatlog, "agent", (unsigned char)c);
+     if (r->log_only) return;
 +    if (r->in_think) agent_panel_think_char(c);
      if (!r->format_markdown || r->in_think) {
          renderer_markdown_emit_pending_literals(r);
          renderer_hint_end(r);
-@@ -4237,6 +4332,7 @@
+@@ -4279,6 +4401,7 @@
      sr->dsml_active = true;
      sr->dsml_ignored = ignored;
      if (ignored) sr->dsml_in_think = true;
@@ -117,7 +169,47 @@
      sr->dsml_start_len = 0;
      sr->post_think_gap = false;
      agent_trace(sr->renderer->worker, "%s tool start detected%s",
-@@ -4460,6 +4556,7 @@
+@@ -4398,6 +4521,19 @@
+     }
+ }
+ 
++/* -1: the usual detector decides; 0: text; 1: undecided yet; 2: a call. */
++static int agent_qwen_marker_kind(const agent_stream_renderer *sr) {
++    static const char *const forms[] = {"<tool_call>\n<function=", "<tool_call><function="};
++    if (sr->syntax != AGENT_TOOL_SYNTAX_QWEN ||
++        (!sr->in_think && sr->renderer->last_output_newline)) return -1;
++    for (size_t i = 0; i < 2; i++) {
++        size_t len = strlen(forms[i]);
++        if (sr->dsml_start_len <= len && !memcmp(forms[i], sr->dsml_start_tail, sr->dsml_start_len))
++            return sr->dsml_start_len == len ? 2 : 1;
++    }
++    return 0;
++}
++
+ /* Route ordinary assistant bytes either to normal markdown rendering or into
+  * the DSML detector.  The detector must hold short prefixes because the model
+  * can split "<｜DSML｜tool_calls>" across arbitrary tokens. */
+@@ -4424,7 +4560,18 @@
+         if (sr->dsml_start_len < sizeof(sr->dsml_start_tail))
+             sr->dsml_start_tail[sr->dsml_start_len++] = c;
+         bool complete = false, implicit_invoke = false;
+-        if (agent_stream_dsml_start_match(sr->syntax,
++        const int qwen_marker = agent_qwen_marker_kind(sr);
++        if (qwen_marker == 1) return;
++        if (qwen_marker == 2) {
++            char held[sizeof(sr->dsml_start_tail)];
++            const size_t held_len = sr->dsml_start_len;
++            memcpy(held, sr->dsml_start_tail, held_len);
++            agent_stream_start_dsml(sr, sr->in_think);
++            for (size_t i = strlen(start); i < held_len; i++)
++                agent_stream_feed_dsml_byte(sr, held[i]);
++            return;
++        }
++        if (qwen_marker < 0 && agent_stream_dsml_start_match(sr->syntax,
+                                           sr->dsml_start_tail, sr->dsml_start_len,
+                                           &complete, &implicit_invoke))
+         {
+@@ -4502,6 +4649,7 @@
              sr->post_think_gap = false;
              sr->in_think = true;
              sr->renderer->in_think = true;
@@ -125,7 +217,7 @@
              i += strlen(think_open);
              continue;
          }
-@@ -4468,6 +4565,7 @@
+@@ -4510,6 +4658,7 @@
              renderer_hint_end(sr->renderer);
              sr->in_think = false;
              sr->renderer->in_think = false;
@@ -133,7 +225,7 @@
              renderer_reset_color(sr->renderer);
              if (!sr->renderer->last_output_newline)
                  renderer_write(sr->renderer, "\n", 1);
-@@ -4540,6 +4638,8 @@
+@@ -4582,6 +4731,8 @@
   * ============================================================================
   */
  
@@ -142,7 +234,7 @@
  static void worker_progress_cb(void *ud, const char *event, int current, int total) {
      agent_worker *w = ud;
      if (!w || !event) return;
-@@ -4572,8 +4672,18 @@
+@@ -4614,8 +4765,18 @@
      double elapsed = now_sec() - w->progress_started_at;
      w->status.prefill_tps =
          done > 0 && elapsed > 0.0 ? (double)done / elapsed : 0.0;
@@ -161,7 +253,7 @@
  }
  
  static bool worker_should_interrupt(agent_worker *w) {
-@@ -5171,7 +5281,9 @@
+@@ -5350,7 +5511,9 @@
  static int agent_web_confirm(void *privdata, const char *message,
                               char *err, size_t err_len) {
      agent_worker *w = privdata;
@@ -172,7 +264,7 @@
          snprintf(err, err_len,
                   "visible Chrome browser startup requires interactive approval");
          return 0;
-@@ -9455,6 +9567,12 @@
+@@ -9666,6 +9829,12 @@
      agent_buf result = {0};
      if (!call->name) return xstrdup("Tool error: missing tool name\n");
  
@@ -185,8 +277,8 @@
      if (!strcmp(call->name, "read")) return agent_tool_read(w, call);
      if (!strcmp(call->name, "more")) return agent_tool_more(w, call);
      if (!strcmp(call->name, "write")) return agent_tool_write(w, call);
-@@ -9525,7 +9643,13 @@
-             agent_tool_view_image(w, &calls->v[i], &obs);
+@@ -9765,7 +9934,13 @@
+             chatlog_tool(&w->chatlog, &calls->v[i], obs.image_count > before ? "ok" : "Tool error:");
              continue;
          }
 +        char panel_event[96];
@@ -196,18 +288,18 @@
          char *res = agent_execute_tool_call(w, &calls->v[i]);
 +        agent_panel_result(panel_event, sizeof(panel_event), i + 1, calls->v[i].name, res);
 +        agent_panel_event(w, panel_event);
+         chatlog_tool(&w->chatlog, &calls->v[i], res);
          agent_tool_observation_puts(&obs, res);
          if (res[0] && res[strlen(res) - 1] != '\n')
-             agent_tool_observation_puts(&obs, "\n");
-@@ -10292,7 +10416,6 @@
-     agent_config *cfg = w->cfg;
+@@ -10632,7 +10807,6 @@
      ds4_think_mode think_mode = effective_think_mode(cfg);
+     const bool sample_tool_syntax = ds4_engine_is_qwen4_35b(w->engine);
      pthread_mutex_lock(&w->mu);
 -    w->interrupt = false;
      w->status.error[0] = '\0';
      agent_wake_locked(w);
      pthread_mutex_unlock(&w->mu);
-@@ -10459,6 +10582,7 @@
+@@ -10805,6 +10979,7 @@
              .syntax = tool_syntax,
              .in_think = in_think,
          };
@@ -215,7 +307,7 @@
          agent_edit_upto_forcer upto_forcer = {0};
          bool got_tool = false;
          bool malformed_tool = false;
-@@ -11250,6 +11374,7 @@
+@@ -11627,6 +11802,7 @@
      bool ok = w->initialized && w->status.state == AGENT_WORKER_IDLE &&
                !w->cmd_text && !w->think_requested;
      if (ok) {
@@ -223,7 +315,7 @@
          w->cmd_text = xstrdup(text);
          /* A submitted turn is no longer idle, even if the worker thread has
           * not yet reached its real prefill accounting.  Non-interactive mode
-@@ -12858,6 +12983,22 @@
+@@ -13236,6 +13412,22 @@
      write_all(STDERR_FILENO, "\n", 1);
  }
  
@@ -246,7 +338,7 @@
  static int agent_read_stdin_available(agent_input_buf *in, bool *eof) {
      char buf[4096];
      for (;;) {
-@@ -12882,11 +13023,40 @@
+@@ -13260,11 +13452,40 @@
   * stdin protocol: announce readiness on stderr, collect bytes until stdin has
   * been quiet for 200 ms, submit that buffer as one prompt, and keep reading so
   * later input can be queued while the model is still working. */
@@ -287,7 +379,7 @@
      bool one_shot_submitted = false;
      bool stdin_eof = false;
      bool waiting_announced = false;
-@@ -12910,6 +13080,20 @@
+@@ -13288,6 +13509,20 @@
          bool initialized = worker_is_initialized(&worker, NULL);
          bool idle = worker_is_idle(&worker);
  
@@ -308,7 +400,7 @@
          if (one_shot && !one_shot_submitted && initialized) {
              if (worker_submit(&worker, cfg->gen.prompt))
                  one_shot_submitted = true;
-@@ -12931,6 +13115,17 @@
+@@ -13309,6 +13544,17 @@
              input.len == 0 && !stdin_eof && !waiting_announced)
          {
              agent_noninteractive_marker("+DWARFSTAR_WAITING");
@@ -326,7 +418,7 @@
              waiting_announced = true;
          }
  
-@@ -12964,10 +13159,41 @@
+@@ -13342,10 +13588,41 @@
                  rc = 1;
                  break;
              }
@@ -368,7 +460,7 @@
          }
  
          char *out = NULL;
-@@ -12980,6 +13206,23 @@
+@@ -13358,6 +13635,23 @@
          }
          free(out);
  
@@ -392,7 +484,7 @@
          if (worker_take_queued_user_drain_request(&worker)) {
              char *queued = agent_prompt_queue_take_all(&queue);
              worker_answer_queued_user_drain(&worker, queued);
-@@ -12997,7 +13240,9 @@
+@@ -13375,7 +13669,9 @@
          {
              char *prompt = agent_input_buf_take(&input);
              if (worker_is_idle(&worker) && queue.len == 0) {
@@ -403,7 +495,7 @@
                      agent_prompt_queue_push(&queue, prompt);
                      agent_noninteractive_marker("+DWARFSTAR_QUEUED");
                  }
-@@ -13011,8 +13256,11 @@
+@@ -13389,8 +13685,11 @@
  
          if (one_shot && one_shot_submitted && worker_is_idle(&worker)) break;
          if (!one_shot && stdin_eof && input.len == 0 &&

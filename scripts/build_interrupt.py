@@ -300,8 +300,8 @@ replace('        char *res = agent_execute_tool_call(w, &calls->v[i]);\n',
         agent_panel_result(panel_event, sizeof(panel_event), i + 1, calls->v[i].name, res);
         agent_panel_event(w, panel_event);
 """)
-replace('static void renderer_write_char(agent_token_renderer *r, char c) {\n    if (!r->format_markdown || r->in_think) {',
-        'static void renderer_write_char(agent_token_renderer *r, char c) {\n    if (r->in_think) agent_panel_think_char(c);\n    if (!r->format_markdown || r->in_think) {')
+replace('    if (r->log_only) return;\n    if (!r->format_markdown || r->in_think) {',
+        '    if (r->log_only) return;\n    if (r->in_think) agent_panel_think_char(c);\n    if (!r->format_markdown || r->in_think) {')
 # A tool call written inside the reasoning is hidden and not run: say so.
 replace('    if (ignored) sr->dsml_in_think = true;\n    sr->dsml_start_len = 0;',
         '    if (ignored) sr->dsml_in_think = true;\n    if (ignored) agent_panel_event(sr->renderer->worker, "think-tool");\n    sr->dsml_start_len = 0;')
@@ -332,6 +332,80 @@ replace("""    w->status.prefill_tps =
 prefix, body = source.split("static int worker_run_turn(agent_worker *w, const char *user_text) {")
 source = prefix + "static int worker_run_turn(agent_worker *w, const char *user_text) {" + body.replace("    w->interrupt = false;\n    w->status.error[0]", "    w->status.error[0]", 1)
 replace('        w->cmd_text = xstrdup(text);','        w->interrupt = false;\n        w->cmd_text = xstrdup(text);')
+# Qwen has a token of its own for <tool_call> and one for </tool_call>. The
+# engine writes the system text of Qwen as plain text, so the markers of the
+# tool format reach the model in pieces it never saw in that role, and it opens
+# calls that the parser refuses. Only those two markers become tokens here: the
+# rest of the text stays plain, the -sys text of the user included.
+replace("""static void agent_append_system_prompt(ds4_engine *engine, ds4_tokens *tokens,
+                                       const char *extra, bool edit_upto) {""", """static void agent_append_qwen_tools(ds4_engine *engine, ds4_tokens *tokens, const char *text) {
+    static const char *const markers[] = {"<tool_call>", "</tool_call>"};
+    ds4_tokenize_rendered_chat(engine, "<|im_start|>system\\n", tokens);
+    const char *span = text;
+    for (const char *p = text; ; p++) {
+        const char *marker = NULL;
+        for (size_t i = 0; *p == '<' && i < 2; i++)
+            if (!strncmp(p, markers[i], strlen(markers[i]))) marker = markers[i];
+        if (*p && !marker) continue;
+        if (p > span) {
+            char *plain = xstrndup(span, (size_t)(p - span));
+            ds4_tokenize_text(engine, plain, tokens);
+            free(plain);
+        }
+        if (!*p) break;
+        ds4_tokenize_rendered_chat(engine, marker, tokens);
+        span = p + strlen(marker);
+        p = span - 1;
+    }
+    ds4_tokenize_rendered_chat(engine, "<|im_end|>\\n", tokens);
+}
+
+static void agent_append_system_prompt(ds4_engine *engine, ds4_tokens *tokens,
+                                       const char *extra, bool edit_upto) {""")
+replace("""    if (agent_syntax_is_xml_tool_call(agent_tool_syntax_for_engine(engine)))
+        ds4_chat_append_message(engine, tokens, "system", tools_prompt);""", """    if (agent_tool_syntax_for_engine(engine) == AGENT_TOOL_SYNTAX_QWEN)
+        agent_append_qwen_tools(engine, tokens, tools_prompt);
+    else if (agent_syntax_is_xml_tool_call(agent_tool_syntax_for_engine(engine)))
+        ds4_chat_append_message(engine, tokens, "system", tools_prompt);""")
+replace("""        ds4_chat_append_message(w->engine, &w->transcript, "system", reminder);""", """        if (agent_tool_syntax_for_engine(w->engine) == AGENT_TOOL_SYNTAX_QWEN)
+            agent_append_qwen_tools(w->engine, &w->transcript, reminder);
+        else
+            ds4_chat_append_message(w->engine, &w->transcript, "system", reminder);""")
+# Qwen also quotes the marker while it reasons or explains: that is text, not a
+# call, and stopping there cut its reasoning short and ended turns with nothing
+# done. In the reasoning, and in the middle of a line of an answer, a call is
+# one only when its function line follows; at the start of a line of an answer
+# nothing changes, so a malformed call still goes back to the model.
+replace("""/* Route ordinary assistant bytes either to normal markdown rendering or into
+ * the DSML detector.""", """/* -1: the usual detector decides; 0: text; 1: undecided yet; 2: a call. */
+static int agent_qwen_marker_kind(const agent_stream_renderer *sr) {
+    static const char *const forms[] = {"<tool_call>\\n<function=", "<tool_call><function="};
+    if (sr->syntax != AGENT_TOOL_SYNTAX_QWEN ||
+        (!sr->in_think && sr->renderer->last_output_newline)) return -1;
+    for (size_t i = 0; i < 2; i++) {
+        size_t len = strlen(forms[i]);
+        if (sr->dsml_start_len <= len && !memcmp(forms[i], sr->dsml_start_tail, sr->dsml_start_len))
+            return sr->dsml_start_len == len ? 2 : 1;
+    }
+    return 0;
+}
+
+/* Route ordinary assistant bytes either to normal markdown rendering or into
+ * the DSML detector.""")
+replace("""        bool complete = false, implicit_invoke = false;
+        if (agent_stream_dsml_start_match(sr->syntax,""", """        bool complete = false, implicit_invoke = false;
+        const int qwen_marker = agent_qwen_marker_kind(sr);
+        if (qwen_marker == 1) return;
+        if (qwen_marker == 2) {
+            char held[sizeof(sr->dsml_start_tail)];
+            const size_t held_len = sr->dsml_start_len;
+            memcpy(held, sr->dsml_start_tail, held_len);
+            agent_stream_start_dsml(sr, sr->in_think);
+            for (size_t i = strlen(start); i < held_len; i++)
+                agent_stream_feed_dsml_byte(sr, held[i]);
+            return;
+        }
+        if (qwen_marker < 0 && agent_stream_dsml_start_match(sr->syntax,""")
 if '--patch' in sys.argv:
     out = Path(sys.argv[sys.argv.index('--patch') + 1])
     out.write_text(''.join(difflib.unified_diff(original.splitlines(True), source.splitlines(True),

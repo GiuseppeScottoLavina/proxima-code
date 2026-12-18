@@ -74,7 +74,7 @@ test('the size of a picture comes from its header, and only a large one shrinks'
 test('a hostile name cannot leave the folder it is written into', () => {
     assert.equal(safeName('../../x'), 'x');
     assert.equal(safeName('..\\..\\x'), 'x');
-    assert.equal(safeName('/Users/giuseppe/Documenti/Screenshot.png'), 'Screenshot.png');
+    assert.equal(safeName('/Users/you/Documenti/Screenshot.png'), 'Screenshot.png');
     assert.equal(safeName(''), 'file');
     assert.equal(safeName(null), 'file');
     assert.equal(safeName('   '), 'file');

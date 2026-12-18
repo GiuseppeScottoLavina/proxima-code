@@ -8,7 +8,7 @@ The stock agent already provides the first two stderr markers and the stdin fram
 python3 scripts/build_interrupt.py /absolute/path/to/ds4 --patch docs/proxima-protocol.patch
 ```
 
-`docs/proxima-protocol.patch` is that diff for upstream revision `b3f50180ec2c7324892be1f50bc83555ccb8d5e7`. A weekly CI job applies the patch to the latest upstream revision and compiles it (`build_interrupt.py --check`).
+`docs/proxima-protocol.patch` is that diff for upstream revision `f9d70f7b2b962523c4d93624d1ff1651153031df`. A weekly CI job applies the patch to the latest upstream revision and compiles it (`build_interrupt.py --check`).
 
 ## Channels
 
