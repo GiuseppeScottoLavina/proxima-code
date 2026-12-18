@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.1.0
 
-- Qwen calls its tools reliably: the companion agent now gives it the markers of a tool call as the single tokens it was trained on, where they used to arrive in pieces and many calls were refused. A marker that Qwen only quotes, while it reasons or in the middle of a sentence, is text and no longer cuts the turn short.
+- Qwen calls its tools reliably: the companion agent now gives it the markers of a tool call as the single tokens it was trained on, where they used to arrive in pieces and many calls were refused. A marker that Qwen only quotes, while it reasons or in the middle of a sentence, is text and no longer cuts the turn short. When Qwen ends its message while it is still reasoning, the agent closes the reasoning and lets it go on, instead of ending the turn with nothing done.
 - The companion patch follows DwarfStar `f9d70f7b` and also applies to `e87db232`. Rebuild the agent whenever you update DwarfStar, then delete `~/.ds4/kvcache/sysprompt.kv`: it rebuilds itself on the next start.
 - The manual and the security notes now say that DwarfStar keeps a plain-text log of each conversation in `~/.ds4/chatlogs`, and that deleting a chat in Proxima does not remove it.
 - Qwen's context window goes up to 256K tokens, its native length (192K and 256K in **Model settings**).
