@@ -36,7 +36,14 @@ const reports = skip ? {} : {
     // A folded prompt is measured in a panel as short as it can be and in one
     // three times taller: the preview may not grow with the room it is in.
     low: run({ language: 'en', theme: 'dark', width: 850, height: 300 }),
-    huge: run({ language: 'en', theme: 'dark', width: 850, height: 1400 })
+    huge: run({ language: 'en', theme: 'dark', width: 850, height: 1400 }),
+    // The three panels again with the scrollbars drawn, the way a Mac draws them
+    // with a mouse connected or with "Show scroll bars: Always": there the bar
+    // is drawn and takes its eleven pixels somewhere, and the row of thumbnails
+    // is the first thing around that could give them room.
+    bars340: at('folds', { language: 'en', theme: 'dark', width: 340, height: 640, scrollbars: true }),
+    bars520: at('folds', { language: 'en', theme: 'dark', width: 520, height: 1000, scrollbars: true }),
+    bars850: at('folds', { language: 'en', theme: 'dark', width: 850, height: 300, scrollbars: true })
 };
 
 test('the chat list reads as a session list, in Italian', { skip }, () => {
@@ -170,13 +177,14 @@ test('a search with no match stops pointing at a row', { skip }, () => {
 });
 
 test('a delete keeps the focus where the arrows are typed', { skip }, async () => {
-    const seen = await withPage({ language: 'it', theme: 'dark', width: 320 }, async ({ evaluate, rect, click, key, sleep }) => {
-        await sleep(400);
-        evaluate(`document.getElementById('history').click()`);
-        await sleep(150);
+    const seen = await withPage({ language: 'it', theme: 'dark', width: 320 }, async ({ evaluate, waitFor, settled, rect, click, key, sleep }) => {
+        await waitFor('the chat drawn', `!!document.querySelector('article[data-message="2"]')`);
+        await evaluate(`document.getElementById('history').click()`);
+        await waitFor('the list of chats', `!!document.querySelector('.history-row')`);
         const trash = await rect(`document.querySelectorAll('#history-row-chat-five .history-actions button')[1]`);
         await click(trash.x, trash.y);
-        await sleep(150);
+        await waitFor('the row deleted', `!document.getElementById('history-row-chat-five')`);
+        await settled();
         const before = await evaluate(`document.getElementById('history-search').getAttribute('aria-activedescendant')`);
         await key('ArrowDown');
         await sleep(60);
@@ -191,17 +199,17 @@ test('a delete keeps the focus where the arrows are typed', { skip }, async () =
 
 // A click that is held down for the time a hand holds it, on a row that is
 // being renamed: the rename lets go of the field, and the click has to land.
-const firstClick = target => withPage({ language: 'it', theme: 'dark', width: 320 }, async ({ evaluate, rect, click, sleep }) => {
-    await sleep(400);
-    evaluate(`document.getElementById('history').click()`);
-    await sleep(150);
+const firstClick = target => withPage({ language: 'it', theme: 'dark', width: 320 }, async ({ evaluate, waitFor, settled, rect, click, sleep }) => {
+    await waitFor('the chat drawn', `!!document.querySelector('article[data-message="2"]')`);
+    await evaluate(`document.getElementById('history').click()`);
+    await waitFor('the list of chats', `!!document.querySelector('.history-row')`);
     const pencil = await rect(`document.querySelector('#history-row-chat-two .history-actions button')`);
     await click(pencil.x, pencil.y);
-    await sleep(80);
-    evaluate(`(() => { const field = document.querySelector('.history-edit'); field.value = 'Half typed'; field.dispatchEvent(new Event('input')); })()`);
+    await waitFor('the field being typed', `!!document.querySelector('.history-edit')`);
+    await evaluate(`(() => { const field = document.querySelector('.history-edit'); field.value = 'Half typed'; field.dispatchEvent(new Event('input')); })()`);
     const spot = await rect(target);
     await click(spot.x, spot.y);
-    await sleep(200);
+    await settled();
     return {
         renamed: await evaluate(`window.__posted.some(m => m.type === 'renameChat')`),
         editing: await evaluate(`(() => { const field = document.querySelector('.history-edit'); return field ? field.closest('.history-row').id : null; })()`),
@@ -300,21 +308,35 @@ test('the chips survive a reload, and a blind model says so', { skip }, async ()
     const count = () => 'document.querySelectorAll("#attachments .chip").length';
     const blind = () => 'document.querySelector("#attachments .chip")?.dataset.blind || "off"';
     const seen = await withPage({ language: 'en', theme: 'dark', width: 320 }, async page => {
-        await page.sleep(500);     // the page has to be there before anything is asked of it
+        // The page has to be there before anything is asked of it, and the bar
+        // of the changes is no witness of that: it is in the HTML the panel is
+        // only going to read later. The chat the host answers with is: by the
+        // time it is drawn the panel has listened to everything it listens to.
+        await page.waitFor('the chat drawn', `!!document.querySelector('article[data-message="2"]')`);
         await page.evaluate(paste('shot.png'));
         await page.evaluate(paste('gone.png'));
-        await page.sleep(250);
+        // Two chips in the box is not enough: a chip is drawn for the bytes the
+        // panel hands over and again when the host answers with the path it
+        // chose, and the reload has to find the second one, because a chip of
+        // bytes that were never saved is not a file the composer can give back.
+        await page.waitFor('the chips of both pastes', `${count()} === 2 && !document.querySelector('#attachments .chip[data-saving]')`);
         const before = await page.evaluate(count());
         await page.send('Page.reload');
-        await page.sleep(900);
+        // The composer comes back with the chip the host still has: the panel
+        // asks which of its files are there, the host answers by naming the one
+        // that is not, and the chip of that one is taken off. Reading the box
+        // before that answer is read would count a chip on its way out as a
+        // chip that survived the reload.
+        await page.waitFor('the composer after the reload',
+            `${count()} >= 1 && ![...document.querySelectorAll('#attachments .chip-name')].some(n => n.textContent === 'gone.png')`);
         const after = await page.evaluate(count());
         const thumb = await page.evaluate('!!document.querySelector("#attachments .chip-thumb img")');
         const names = await page.evaluate('[...document.querySelectorAll("#attachments .chip-name")].map(n => n.textContent).join(",")');
         await page.evaluate(`window.dispatchEvent(new MessageEvent('message', { data: { type: 'state', state: { phase: 'ready', model: 'deepseek', vision: false } } }))`);
-        await page.sleep(120);
+        await page.settled();
         const marked = await page.evaluate(blind());
         await page.evaluate(`window.dispatchEvent(new MessageEvent('message', { data: { type: 'state', state: { phase: 'ready', model: 'qwen', vision: true } } }))`);
-        await page.sleep(120);
+        await page.settled();
         return { before, after, thumb, names, marked, cleared: await page.evaluate(blind()) };
     });
     assert.equal(seen.before, 2, 'both pasted files are in the composer');
@@ -382,31 +404,31 @@ test('two screenshots from the clipboard are not named the same', { skip }, () =
 // one that runs, when one runs, and the one the selector is on otherwise.
 test('the chip follows the model the message would go to', { skip }, async () => {
     const seen = await withPage({ language: 'en', theme: 'dark', width: 320 }, async page => {
-        await page.sleep(500);
+        await page.waitFor('the chat drawn', `!!document.querySelector('article[data-message="2"]')`);
         await page.evaluate(`(() => {
             const dt = new DataTransfer();
             dt.items.add(new File([new Uint8Array([137, 80, 78, 71])], 'shot.png', { type: 'image/png' }));
             document.getElementById('draft').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
         })()`);
-        await page.sleep(250);
+        await page.waitFor('the chip of the pasted picture', `!!document.querySelector('#attachments .chip')`);
         const blind = () => 'document.querySelector("#attachments .chip")?.dataset.blind || "off"';
         const state = data => `window.dispatchEvent(new MessageEvent('message', { data: { type: 'state', state: ${data} } }))`;
         // Nothing is running and the selector is on Qwen, which has its encoder.
         const choose = name => `(() => { const select = document.getElementById('model'); select.value = '${name}'; select.dispatchEvent(new Event('change', { bubbles: true })); })()`;
         await page.evaluate(choose('qwen'));
         await page.evaluate(state(`{ phase: 'stopped', model: 'qwen', visionBy: { qwen: true, deepseek: false } }`));
-        await page.sleep(120);
+        await page.settled();
         const qwen = await page.evaluate(blind());
         // The selector moves to DeepSeek: the next message goes to a model that
         // cannot see it, and the chip says so before anything is started.
         await page.evaluate(choose('deepseek'));
-        await page.sleep(120);
+        await page.settled();
         const chosen = await page.evaluate(blind());
         // A model that is running answers with how it was started, not with what
         // a setting says about it now: an encoder set half way through a session
         // does not give eyes to a model that started without one.
         await page.evaluate(state(`{ phase: 'ready', model: 'qwen', vision: false, visionBy: { qwen: false, deepseek: false } }`));
-        await page.sleep(120);
+        await page.settled();
         const running = await page.evaluate(blind());
         return { qwen, chosen, running };
     });
@@ -526,6 +548,129 @@ test('a folded prompt keeps one row of thumbnails, at any height', { skip }, () 
                 one.bubbleH + ' against ' + before.bubbleH);
         }
     }
+});
+
+// The same row, measured where a bar is really drawn: on a Mac with a mouse
+// connected, or with "Show scroll bars: Always", the horizontal bar of the row
+// appears and asks for eleven pixels. The row does not give them: a chip of
+// forty pixels would be left twenty nine of them, and the picture of thirty
+// four cut above and below. Nor is the row made taller for the bar, because in
+// a panel 850x300 the button of the fold goes out of the bubble for it. The
+// chat is the witness that a bar is really drawn: a long chat has something to
+// scroll either way, and the width taken out of it is the width of the bar.
+test('a row of thumbnails keeps its chips when the scrollbars are shown', { skip }, () => {
+    for (const name of ['bars340', 'bars520', 'bars850']) {
+        const report = reports[name];
+        assert.equal(report.error, undefined, name + ': ' + String(report.error));
+        assert.ok(report.bars.over > 0, name + ': the chat has nothing to scroll at all: ' + JSON.stringify(report.bars));
+        assert.ok(report.bars.taken > 0,
+            name + ': no scrollbar is drawn, so the row would pass for nothing: ' + JSON.stringify(report.bars));
+        const first = new Map();
+        for (const one of report.folds) {
+            if (!one.images) continue;
+            const at = name + ', ' + one.lines + ' lines, ' + one.images + ' attachments';
+            assert.equal(one.rowShown, 40, at + ': the row does not keep the room of one row of chips: ' + one.rowShown);
+            assert.equal(one.chipH, 40, at + ': the chip is not forty pixels tall: ' + one.chipH);
+            assert.ok(one.pictureShown, at + ': the picture is cut above or below by the row it sits in');
+            assert.ok(one.rowReach, at + ': the last thumbnail is not reached by scrolling the row');
+            if (one.images >= 10) assert.ok(one.rowScrolls, at + ': the row of thumbnails does not scroll');
+            if (one.gaps) {
+                assert.ok(one.gaps.bottom >= 6, at + ': the button of the fold lies against the edge ' + JSON.stringify(one.gaps));
+                assert.ok(Math.abs(one.gaps.bottom - one.gaps.right) <= 1,
+                    at + ': the button of the fold has more air on its right than below ' + JSON.stringify(one.gaps));
+            }
+            const before = first.get(one.lines);
+            if (!before) { first.set(one.lines, one); continue; }
+            assert.ok(Math.abs(one.bubbleH - before.bubbleH) <= 1,
+                at + ': the bubble is not as tall as the one with ' + before.images + ' attachments: ' +
+                one.bubbleH + ' against ' + before.bubbleH);
+        }
+    }
+});
+
+// One row of chips is all the row ever shows, and the rest of them come back
+// with a scroll along it, with no bar drawn to say so: an ordinary mouse has to
+// answer that. A wheel over the row is a vertical one, so the panel turns it
+// into a scroll along the row until the last thumbnail is in sight; from there
+// on the same wheel scrolls the chat again, because the row has nothing left to
+// give. The other way round as well: at the first thumbnail the wheel goes back
+// to the chat, and the row is not dragged along with it.
+test('a wheel over the row of thumbnails brings the rest of them back', { skip }, async () => {
+const rowOf = 'document.querySelector(\'article[data-message="71"] .message-files\')';
+const seen = await withPage({ language: 'en', theme: 'dark', width: 340, height: 640, scrollbars: true }, async page => {
+    const read = '(() => { const row = ' + rowOf + ', main = document.querySelector("main");' +
+        'const shown = row.getBoundingClientRect(), last = row.lastElementChild.getBoundingClientRect(),' +
+        ' first = row.firstElementChild.getBoundingClientRect();' +
+        'return { left: Math.round(row.scrollLeft), max: Math.round(row.scrollWidth - row.clientWidth),' +
+        ' chipH: Math.round(row.firstElementChild.getBoundingClientRect().height),' +
+        ' bar: main.offsetWidth - main.clientWidth, chat: Math.round(main.scrollTop),' +
+        ' lastIn: last.right <= shown.right + 0.5 && last.left >= shown.left - 0.5,' +
+        ' firstIn: first.left <= shown.right + 0.5 && first.right >= shown.left - 0.5 }; })()';
+    const centre = '(() => { const r = ' + rowOf + '.getBoundingClientRect();' +
+        ' return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()';
+    await page.waitFor('the chat drawn', `!!document.querySelector('article[data-message="2"]')`);
+    await page.evaluate('(() => { const send = data => window.dispatchEvent(new MessageEvent("message", { data }));' +
+        'const pictures = Array.from({ length: 10 }, (unused, i) => ({ path: "/Users/you/Library/Proxima/attachments/ab12cd34/p" + i + ".png", uri: window.__picture }));' +
+        'const long = ("A long prompt to fold the body of the message. " + String.fromCharCode(10)).repeat(20).trim();' +
+        'send({ type: "append", id: 71, role: "user", text: long, display: long, images: pictures, files: [] });' +
+        'for (let i = 80; i < 96; i++) send({ type: "append", id: i, role: "assistant",' +
+        ' text: "A reply that makes the chat long enough to have something to scroll." }); })()');
+    // The fold is decided when the bubble is laid out again, not when the
+    // message arrives: the wheel is only tested on a row that has its room.
+    await page.waitFor('the prompt folded', 'document.querySelector(\'article[data-message="71"]\').hasAttribute("data-prompt-long")', 25000);
+    // The chat is drawn scrolled to its end, where a new answer leaves it: a
+    // wheel down would have nothing to scroll there and the handover of the
+    // wheel from the row to the chat would be tested on a chat that cannot
+    // move. It is put in the middle of its own room, able to go both ways.
+    const chat = async fraction => {
+        await page.evaluate('(() => { const main = document.querySelector("main");' +
+            ' main.scrollTop = Math.round((main.scrollHeight - main.clientHeight) * ' + fraction + '); })()');
+        await page.sleep(80);
+        return page.evaluate(centre);
+    };
+    let at = await chat(0.4);
+    const wheel = async deltaY => { await page.wheel(at.x, at.y, deltaY); await page.sleep(60); };
+    // One wheel at a time, until the row stops answering. The state returned is
+    // the last one where the row really moved: the wheel that came after it is
+    // the first one the row left to the chat.
+    const along = async (deltaY, limit) => {
+        let last = await page.evaluate(read), steps = 0;
+        for (let i = 0; i < limit; i++) {
+            await wheel(deltaY); steps++;
+            const now = await page.evaluate(read);
+            if (now.left === last.left) return { state: last, steps };
+            last = now;
+        }
+        return { state: last, steps };
+    };
+    const start = await page.evaluate(read);
+    const down = await along(120, 30);
+    // The chat now, with the row at the end of its road.
+    for (let i = 0; i < 6; i++) await wheel(120);
+    const chatDown = await page.evaluate(read);
+    // The same road backwards: the chat is put back in the middle of its room,
+    // the row is still at the end it had reached, and the wheel has to bring
+    // the first thumbnail back before it takes the chat up again.
+    at = await chat(0.5);
+    const chatReset = await page.evaluate(read);
+    const up = await along(-120, 40);
+    for (let i = 0; i < 6; i++) await wheel(-120);
+    const chatUp = await page.evaluate(read);
+    return { start, down, chatDown, chatReset, up, chatUp };
+});
+assert.ok(seen.start.lastIn === false && seen.start.left === 0, 'the row does not start at its first thumbnail: ' + JSON.stringify(seen.start));
+assert.ok(seen.start.bar > 0, 'no scrollbar is drawn, the wheel would be tested on a page without any: ' + seen.start.bar);
+assert.ok(seen.start.max > 0, 'the row of thumbnails has nothing to scroll at all');
+assert.equal(seen.start.chipH, 40, 'the chip is not forty pixels tall: ' + seen.start.chipH);
+assert.ok(seen.down.state.left >= seen.down.state.max - 1,
+    'the row did not scroll to its end in ' + seen.down.steps + ' wheels: ' + JSON.stringify(seen.down.state));
+assert.equal(seen.down.state.lastIn, true, 'the last thumbnail is still out of sight at the end of the row');
+assert.equal(seen.down.state.chat, seen.start.chat, 'the chat moved while the row had room of its own to give');
+assert.ok(seen.chatDown.chat > seen.down.state.chat, 'the wheel does not go on scrolling the chat at the end of the row');
+assert.equal(seen.up.state.left, 0, 'the row did not come back to its first thumbnail: ' + JSON.stringify(seen.up.state));
+assert.equal(seen.up.state.firstIn, true, 'the first thumbnail is out of sight at the start of the row');
+assert.equal(seen.up.state.chat, seen.chatReset.chat, 'the chat moved while the row was on its way back');
+assert.ok(seen.chatUp.chat < seen.chatReset.chat, 'the wheel does not go on scrolling the chat at the start of the row');
 });
 
 // The host cuts a list of files to the room the message has left, and the panel

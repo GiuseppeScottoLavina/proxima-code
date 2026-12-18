@@ -115,6 +115,15 @@ const chats = ${JSON.stringify(chats())};
 const PER_MESSAGE = ${PER_MESSAGE};
 const limitToRoom = ${limitToRoom.toString()};
 window.__posted = [];
+// The panel reads a pasted file with arrayBuffer(), and a browser answers that
+// from a thread of its own, in real time, while every wait below counts on the
+// virtual clock Chrome runs this page with. Under load the read takes longer
+// than a wait and the measure is then taken on a chip that is still saving:
+// the two clocks are not the same clock. The bytes are already in memory here,
+// so the harness answers them itself. The read stays a promise, with the chip
+// drawn twice as it is for real; only the thread is left out.
+const pastedBytes = new ArrayBuffer(13);
+File.prototype.arrayBuffer = () => Promise.resolve(pastedBytes);
 window.acquireVsCodeApi = () => {
     let first = true;
     const send = data => window.dispatchEvent(new MessageEvent('message', { data }));
@@ -172,11 +181,20 @@ const box = el => { const r = el.getBoundingClientRect(); return { x: Math.round
 // prompt when the bubble is laid out again. Wait for the thing a measurement
 // reads, with a timeout so a wrong page fails instead of hanging, and say which
 // wait ran out: a report that timed out is a different fault than a measure.
+// A wait that runs out is not a slow page, it is a page that never answered,
+// and every number read after it is worth nothing: the report stops there,
+// with the name of the wait in it, instead of going on into a TypeError over
+// the chip or the row that is not there yet. maybe() is the wait that asks
+// whether the page moved on its own, where not moving is the answer itself.
 const until = async (what, check, ms) => {
     for (let left = ms || 1500; left > 0; left -= 20) { if (check()) return true; await wait(20); }
-    const arrived = check();
-    if (!arrived) (window.__waits = window.__waits || []).push(what);
-    return arrived;
+    if (check()) return true;
+    (window.__waits = window.__waits || []).push(what);
+    throw Error('the wait for ' + what + ' ran out');
+};
+const maybe = async (what, check, ms) => {
+    try { return await until(what, check, ms); }
+    catch (e) { (window.__waits = window.__waits || []).pop(); return false; }
 };
 // A thumbnail is worth its box only once its picture has decoded: an img whose
 // bytes have not arrived has a box of nothing, and the row it sits in changes
@@ -419,7 +437,7 @@ async function main() {
     const removeAll = async () => {
         for (let tries = 0; tries < 4; tries++) {
             for (const chip of chips()) chip.querySelector('.chip-remove').click();
-            await until('the chips removed', () => chips().length === 0, 400);
+            await maybe('the chips removed', () => chips().length === 0, 400);
             await wait(60);
             // An answer that was on its way draws a chip of its own: the box is
             // empty when it stayed empty, not when it looked that way.
@@ -592,7 +610,20 @@ async function main() {
         // so the chip that goes out of sight to the right is the one to look for.
         const rowVisible = rowBox ? Math.round(Math.min(rowBox.bottom, bubble.bottom) - Math.max(rowBox.y, bubble.y)) : null;
         let rowScrolls = null, rowReach = null;
+        let chipH = null, rowShown = null, pictureShown = null;
         if (row) {
+            // The height of the row's own box says nothing about a drawn bar,
+            // because a bar is taken out of what the row shows and not out of
+            // the bubble: what matters is the room the row keeps for its chips
+            // and whether the picture of a chip fits in it whole, or is cut off
+            // above and below by a bar eleven pixels tall.
+            const first = row.querySelector('.message-file');
+            const picture = row.querySelector('.message-thumb img');
+            const pictureBox = picture ? box(picture) : null;
+            chipH = first ? box(first).h : null;
+            rowShown = row.clientHeight;
+            pictureShown = pictureBox ? pictureBox.y >= rowBox.y - 0.5
+                && pictureBox.bottom <= rowBox.y + rowShown + 0.5 : null;
             rowScrolls = row.scrollWidth > row.clientWidth + 1 || row.scrollHeight > row.clientHeight + 1;
             row.scrollLeft = row.scrollWidth;
             const lastBox = box(row.lastElementChild);
@@ -602,7 +633,7 @@ async function main() {
         foldCases.push({ lines, images, lineH: Math.round(lineH * 100) / 100,
             roomLines: Math.round((text.h / lineH) * 100) / 100, textH: text.h,
             scrollH: body.scrollHeight, rowH: rowBox ? rowBox.h : null,
-            rowVisible, rowScrolls, rowReach,
+            rowVisible, rowScrolls, rowReach, chipH, rowShown, pictureShown,
             long: article.hasAttribute('data-prompt-long'), foldHidden: fold.hidden,
             fade: mask !== 'none', fadeLen: Math.round(fadeLen * 100) / 100,
             fadeStart: stop ? Math.round((text.h - fadeLen) * 100) / 100 : null,
@@ -615,6 +646,15 @@ async function main() {
                 right: Math.round(bubble.right - buttonBox.right) } : null });
     }
     report.folds = foldCases;
+    // A measure of a row with its scrollbar shown is only worth something when
+    // a bar is really shown: the harness runs Chrome with the bars hidden
+    // otherwise, and every row would look whole on a page that draws none. The
+    // chat itself is the witness, because a long chat has something to scroll
+    // in either case, and the width a bar takes out of it is the bar.
+    const scroller = document.querySelector('main');
+    report.bars = { taken: scroller.offsetWidth - scroller.clientWidth,
+        over: scroller.scrollHeight - scroller.clientHeight };
+    if (stopAt === 'folds') return finish();
 
     // A file from the Explorer keeps its own path; an image arrives with a copy
     // the webview may show, and a file that is not an image keeps its icon.
@@ -806,23 +846,40 @@ main().catch(e => { report.error = String((e && e.stack) || e); finish(); });
         .replace('</body>', driver ? '<script>window.__stopAt = ' + JSON.stringify(process.env.STOP_AT || 'end') + ';</script>' + driverScript + '</body>' : '</body>');
 }
 
+// The bars are hidden by default, which is also how the harness hides a row of
+// thumbnails that gives its room to a bar: on a Mac with a mouse connected, or
+// with "Show scroll bars: Always", the bar is drawn and takes its eleven pixels
+// out of the row instead of out of the bubble. `scrollbars: true` asks for the
+// drawn ones, the wide kind that occupy the layout instead of floating over it.
+const barsOf = options => options.scrollbars
+    ? ['--disable-features=OverlayScrollbar'] : ['--hide-scrollbars'];
+
 function run(options) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'proxima-ui-'));
     const file = path.join(dir, 'panel.html');
     fs.writeFileSync(file, page(options));
-    const args = ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--force-device-scale-factor=2',
+    const args = ['--headless=new', '--disable-gpu', ...barsOf(options), '--force-device-scale-factor=2',
         // The virtual time is the page's clock: the harness finishes when the
         // measures are taken, but Chrome only dumps the report when that clock
         // runs out, so a budget too small loses the report of a slow page.
         '--window-size=' + Math.max(options.width, 500) + ',' + (options.height || 860), '--virtual-time-budget=' + (options.budget || 12000),
         '--allow-file-access-from-files', '--user-data-dir=' + path.join(dir, 'profile')];
     if (options.shot) args.push('--screenshot=' + options.shot);
-    const dumped = execFileSync(chrome, [...args.filter(arg => !arg.startsWith('--screenshot')), '--dump-dom', pathToFileURL(file).href],
-        { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    // Chrome writes the report into the DOM it dumps and then its own teardown
+    // decides the code it leaves behind: on a loaded machine that teardown can
+    // fire before Chrome is done, and the dump is there all the same. The
+    // report is the witness, not the code; a page that really never answered
+    // has no report to find, and says so below.
+    let dumped = '';
+    try {
+        dumped = execFileSync(chrome, [...args.filter(arg => !arg.startsWith('--screenshot')), '--dump-dom', pathToFileURL(file).href],
+            { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] });
+    } catch (e) { dumped = String((e && e.stdout) || ''); }
     const found = [...dumped.matchAll(/<pre id="report">([^<]*)<\/pre>/g)];
     const report = found.length ? JSON.parse(found[found.length - 1][1].replace(/&quot;/g, '"').replace(/&amp;/g, '&')) : { error: 'no report' };
     if (options.shot) execFileSync(chrome, [...args, pathToFileURL(file).href], { stdio: 'ignore' });
-    fs.rmSync(dir, { recursive: true, force: true });
+    try { fs.rmSync(dir, { recursive: true, force: true }); }
+    catch (e) { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 30, maxRetryTime: 4000 }); }
     return report;
 }
 
@@ -858,37 +915,85 @@ async function withPage(options, fn) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'proxima-cdp-'));
     const file = path.join(dir, 'panel.html');
     fs.writeFileSync(file, page(Object.assign({ driver: false }, options)));
-    const port = 9400 + (process.pid % 90);
-    const child = spawn(chrome, ['--headless=new', '--disable-gpu', '--hide-scrollbars', '--force-device-scale-factor=2',
+    // Chrome is asked for a port it finds free itself: ten of these running at
+    // once, as the panel suite does when two of them share a machine, is more
+    // than a port chosen from the process number can promise to itself.
+    const child = spawn(chrome, ['--headless=new', '--disable-gpu', ...barsOf(options), '--force-device-scale-factor=2',
         '--window-size=' + Math.max(options.width, 500) + ',' + (options.height || 860), '--allow-file-access-from-files',
-        '--remote-debugging-port=' + port, '--user-data-dir=' + path.join(dir, 'profile'), pathToFileURL(file).href], { stdio: 'ignore' });
+        '--remote-debugging-port=0', '--user-data-dir=' + path.join(dir, 'profile'), pathToFileURL(file).href],
+        { stdio: ['ignore', 'ignore', 'pipe'] });
+    let logs = '';
+    child.stderr.on('data', chunk => { logs += chunk; });
+    const port = await new Promise((done, fail) => {
+        const asked = setInterval(() => {
+            const found = /ws:\/\/127\.0\.0\.1:(\d+)\/devtools\//.exec(logs);
+            if (!found) return;
+            clearInterval(asked); clearTimeout(never); done(found[1]);
+        }, 40);
+        const never = setTimeout(() => {
+            clearInterval(asked);
+            fail(Error('no DevTools port in ' + JSON.stringify(logs.slice(0, 200))));
+        }, 20000);
+    }).catch(e => { child.kill(); throw e; });
     const send = await connectCdp(port).catch(e => { child.kill(); throw e; });
     const sleep = ms => new Promise(done => setTimeout(done, ms));
+    const view = {
+        evaluate: async expression => (await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result.value,
+        rect: async expression => (await send('Runtime.evaluate', { expression: '(() => { const r = ' + expression + '.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()', returnByValue: true })).result.value,
+        // The actions of a row only show on hover, so a click has to move the
+        // pointer there first: without it the hit test walks past a control
+        // that is still invisible. The button is also held down for the time a
+        // hand holds it, because a press and release in the same tick answers
+        // every time, whether the page is right or wrong.
+        click: async (x, y) => {
+            await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+            await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1, buttons: 1 });
+            await sleep(90);
+            await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
+        },
+        // A wheel of an ordinary mouse, with the pointer over the page: the
+        // only way to ask a page what it does with a scroll wheel, because a
+        // wheel built on the element itself says nothing about the scroll a
+        // browser would have done on its own, or about who answers it.
+        wheel: async (x, y, deltaY, deltaX = 0) => {
+            await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+            await send('Input.dispatchMouseEvent', { type: 'mouseWheel', x, y, deltaX, deltaY });
+        },
+        key: async key => {
+            await send('Input.dispatchKeyEvent', { type: 'keyDown', key });
+            await send('Input.dispatchKeyEvent', { type: 'keyUp', key });
+        },
+        // A live page has no virtual clock to run out, but it has the same
+        // trouble the driver has: a measure taken before the page answered is
+        // a measure of nothing at all. Wait for the thing the measure reads,
+        // and say what never arrived instead of reading a null.
+        waitFor: async (what, expression, ms) => {
+            for (let left = ms || 10000; left > 0; left -= 60) {
+                const answer = await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true });
+                if ((answer.result || {}).value) return true;
+                await sleep(60);
+            }
+            throw Error('the page never answered with ' + what);
+        },
+        sleep, send
+    };;
+    // Two frames of the page: the input it was handed has been answered, and
+    // the page has drawn what it answers with. The honest moment to read a
+    // state that a click, a key or a paste is meant to have changed.
+    view.settled = () => view.evaluate('(() => { window.__frames = 0;' +
+        ' requestAnimationFrame(() => requestAnimationFrame(() => { window.__frames = 2; })); return true; })()')
+        .then(() => view.waitFor('two frames of the page', 'window.__frames === 2'));
     try {
-        return await fn({
-            evaluate: async expression => (await send('Runtime.evaluate', { expression, returnByValue: true, awaitPromise: true })).result.value,
-            rect: async expression => (await send('Runtime.evaluate', { expression: '(() => { const r = ' + expression + '.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()', returnByValue: true })).result.value,
-            // The actions of a row only show on hover, so a click has to move the
-            // pointer there first: without it the hit test walks past a control
-            // that is still invisible. The button is also held down for the time a
-            // hand holds it, because a press and release in the same tick answers
-            // every time, whether the page is right or wrong.
-            click: async (x, y) => {
-                await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
-                await send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1, buttons: 1 });
-                await sleep(90);
-                await send('Input.dispatchMouseEvent', { type: 'mouseReleased', x, y, button: 'left', clickCount: 1 });
-            },
-            key: async key => {
-                await send('Input.dispatchKeyEvent', { type: 'keyDown', key });
-                await send('Input.dispatchKeyEvent', { type: 'keyUp', key });
-            },
-            sleep, send
-        });
+        return await fn(view);
     } finally {
+        // Chrome is told to go and the profile is left behind: on a loaded
+        // machine Chrome can still be writing into it when the removal asks
+        // for it, and a directory it is not done with is not a failure of the
+        // page, only a moment too early.
         child.kill();
         await sleep(120);
-        fs.rmSync(dir, { recursive: true, force: true });
+        try { fs.rmSync(dir, { recursive: true, force: true }); }
+        catch (e) { fs.rmSync(dir, { recursive: true, force: true, maxRetries: 30, maxRetryTime: 4000 }); }
     }
 }
 

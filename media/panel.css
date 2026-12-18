@@ -275,10 +275,17 @@ footer textarea{display:block;resize:none;margin:0;width:100%;min-height:33px;ma
    tall in every panel, however many the pictures are, and the chips that do not
    fit are scrolled along it. The bubble of ten pictures is therefore as tall as
    the bubble of two, and a chip is the size of one in the composer, where the
-   message says the file is the same file. */
+   message says the file is the same file.
+   The row's own scrollbar is never drawn: a Mac shows it as soon as a mouse is
+   connected, and it would take its eleven pixels out of the row instead of out
+   of the bubble, leaving a forty pixel chip twenty nine of them and cutting the
+   picture above and below. The row is not made taller for the bar either: in a
+   panel 850x300 the button of the fold goes out of the bubble for it. The wheel
+   over the row is turned into a scroll along it by the panel itself, which is
+   what answers the bar nobody can see. */
 .message-files{display:flex;gap:4px;margin-top:6px;align-content:flex-start;
     min-height:40px;max-height:40px;overflow-x:auto;overflow-y:hidden;
-    overscroll-behavior-x:contain;scrollbar-width:thin}
+    overscroll-behavior-x:contain;scrollbar-width:none}
 .message-thumb{border:0;background:none;padding:0;cursor:pointer;border-radius:4px;overflow:hidden;line-height:0}
 .message-thumb img{display:block;width:34px;height:34px;object-fit:cover}
 .message-thumb:focus-visible{outline:2px solid var(--vscode-focusBorder);outline-offset:1px}

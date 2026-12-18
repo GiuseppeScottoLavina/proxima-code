@@ -1462,6 +1462,20 @@
             // row of thumbnails below it would lose the lower edge of a chip.
             record.body.after(record.fileRow);
             record.article.dataset.files = '1';
+            // The row shows one row of chips and keeps the rest of them out of
+            // sight to the right, with no bar drawn to say so. A wheel over the
+            // row is a vertical one, so it is answered here as a scroll along
+            // the row: every thumbnail comes back with an ordinary mouse. The
+            // wheel is only taken while the row has room to give, so at the end
+            // of the row the same wheel goes on scrolling the chat; the open
+            // prompt is not taken at all, there it is the bubble that scrolls.
+            record.fileRow.addEventListener('wheel', event => {
+                if (event.deltaX || event.shiftKey || event.ctrlKey) return;
+                if (record.article.classList.contains('prompt-expanded')) return;
+                const before = record.fileRow.scrollLeft;
+                record.fileRow.scrollLeft = before + event.deltaY;
+                if (record.fileRow.scrollLeft !== before) event.preventDefault();
+            }, { passive: false });
             // The row of thumbnails takes the room the bubble has left, and the
             // text is not to disappear with it: the bubble says whether it has
             // any at all, so that one line of it always stays readable.
