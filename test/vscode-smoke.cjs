@@ -114,11 +114,21 @@ function fakeAgent() {
       if (path.basename(name) !== name || !name.startsWith('smoke-')) throw new Error('Unsupported fixture filename');
       fs.writeFileSync(name, body, { flag: task.over ? 'w' : 'wx' });
     }
-    // Two Chrome permission requests in one turn: the panel answers the first,
-    // and one answered "for this session" must answer the second as well.
+    // A Chrome request, which Full access covers, then two of another kind in
+    // the same turn: one answered "for this session" must answer the second too.
     if (task.approve) {
+      const other = '+PROXIMA_APPROVAL smoke.operation ' + Buffer.from('Go on?').toString('hex');
       marker('+PROXIMA_WEB_APPROVAL');
-      setTimeout(() => marker('+PROXIMA_WEB_APPROVAL'), 250);
+      setTimeout(() => marker(other), 250);
+      setTimeout(() => marker(other), 500);
+      pending = setTimeout(() => answer('Saved ' + task.reply), 1000);
+      return;
+    }
+    // One request that nobody answers: the panel denies it when its time is up.
+    if (task.unanswered) {
+      marker('+PROXIMA_APPROVAL smoke.unanswered ' + Buffer.from('Anybody there?').toString('hex'));
+      pending = setTimeout(() => answer('Saved ' + task.reply), 1500);
+      return;
     }
     exitDelay = task.slowExit || 0;
     // The context this turn filled, written the way the engine writes it: the
@@ -140,6 +150,7 @@ function fakeAgent() {
         continue;
       }
       // Submit and the approval answers are control bytes with no text in them.
+      if (char === '\x1e' || char === '\x1f') fs.appendFileSync('smoke-answers.txt', char === '\x1f' ? 'y' : 'n');
       if (char === '\x1d' || char === '\x1e' || char === '\x1f') continue;
       if (char === '\n') { const line = buffer; buffer = ''; handle(line); continue; }
       buffer += char;
@@ -355,9 +366,10 @@ async function run() {
       await waitReady('deepseek', timeout);
       record('Stop wins over a restart while the agent is closing');
 
-      // Full access is where the agent asks for permission. Two Chrome requests
-      // in one turn: the first is answered with "for this session", so the
-      // second has to be answered without showing the picker again.
+      // Full access is where the agent asks for permission. Chrome is covered by
+      // the confirmation of the mode, so it never shows the picker. Of the two
+      // requests of another kind the first is answered "for this session", so
+      // the second has to be answered without showing the picker again.
       const beforePid = (await call('status', false)).pid;
       const confirmMode = stub(vscode.window, 'showWarningMessage', async (...args) => args[2]);
       try { await call('sessionMode', 'full'); } finally { confirmMode(); }
@@ -369,14 +381,48 @@ async function run() {
       });
       const approveName = 'smoke-approve-' + randomBytes(6).toString('hex') + '.txt';
       const approveFile = path.join(cwd, approveName);
-      owned.push(approveFile);
+      const answersFile = path.join(cwd, 'smoke-answers.txt');
+      owned.push(approveFile, answersFile);
       try {
         await call('prompt', JSON.stringify({ file: approveName, body: 'approved \u2713\n', reply: 'approve', approve: true }));
         await waitReady('deepseek', timeout, () => assistantContains('Saved approve'));
       } finally { answerChoice(); }
-      assert.equal(asked, 1, 'the second request of the same kind was answered for the session');
+      assert.equal(asked, 1, 'only the first request of the other kind was shown');
+      assert.equal(fs.readFileSync(answersFile, 'utf8'), 'yyy', 'Chrome and both other requests were allowed');
       assert.ok(fs.existsSync(approveFile), 'the turn ran to the end');
-      record('Session approval answered the second request without asking');
+      record('Full access started Chrome without asking, and a session approval answered the second request');
+
+      // Nobody at the Mac: the notification closes with the request instead of
+      // asking for an answer nothing waits for, and a message says what happened.
+      fs.rmSync(answersFile, { force: true });
+      const notices = [], warnings = [];
+      const realTimeout = globalThis.setTimeout;
+      const away = [
+        stub(vscode.window, 'state', { focused: false, active: false }),
+        stub(vscode.window, 'withProgress', (options, task) => {
+          const notice = { title: options.title, open: true };
+          notices.push(notice);
+          return task({ report() {} }).then(() => { notice.open = false; });
+        }),
+        stub(vscode.window, 'showQuickPick', (options, how, token) => new Promise(resolve => {
+          token.onCancellationRequested(() => resolve(undefined));
+        })),
+        stub(vscode.window, 'showWarningMessage', async text => { warnings.push(text); }),
+        // Only the 30 second limit of a request is shortened.
+        stub(globalThis, 'setTimeout', (fn, ms, ...args) => realTimeout(fn, ms === 30000 ? 300 : ms, ...args))
+      ];
+      const awayName = 'smoke-away-' + randomBytes(6).toString('hex') + '.txt';
+      owned.push(path.join(cwd, awayName));
+      try {
+        await call('prompt', JSON.stringify({ file: awayName, body: 'away \u2713\n', reply: 'away', unanswered: true }));
+        await waitReady('deepseek', timeout, () => assistantContains('Saved away'));
+      } finally { for (const restore of away.reverse()) restore(); }
+      assert.equal(notices.length, 1, 'the request was announced once');
+      assert.equal(notices[0].open, false, 'the notification closed with the request');
+      assert.equal(warnings.length, 1, 'one message says how the request ended');
+      assert.match(warnings[0], /Anybody there\?/);
+      assert.equal(fs.readFileSync(answersFile, 'utf8'), 'n', 'the request was denied once');
+      record('An unanswered request closed its notification and said it was denied');
 
       // The context ring of a chat with a saved native session: the number the
       // engine measured stays with the chat across a stop, a start and a reopen,

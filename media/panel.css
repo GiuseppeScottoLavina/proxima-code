@@ -506,6 +506,7 @@ body.vscode-light .brand-star{fill:#ef5a36}body.vscode-light .brand-planet{fill:
 .message .tool-time { margin-inline-start: auto; flex: none; color: var(--vscode-descriptionForeground); font-size: 11px; font-variant-numeric: tabular-nums; }
 .message details.tool .tool-state { order: 3; display: inline-flex; }
 .message details.tool .tool-state .glyph { width: 12px; height: 12px; color: var(--vscode-testing-iconPassed, var(--vscode-charts-green)); }
+.message details.tool .tool-result.err ~ .tool-state .glyph { color: var(--vscode-errorForeground); }
 .message details.thinking.live .glyph { animation: dot-pulse 1.4s ease-in-out infinite; }
 .message details.tool > .tool-body, .message details.thinking > .render-block { border-left: 2px solid var(--vscode-panel-border); padding-left: 8px; margin-left: 6px; }
 .message details.steps { margin: 4px 0; }

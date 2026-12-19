@@ -9,7 +9,7 @@ Proxima runs a local coding agent that reads files, writes files and runs shell 
 | **Read** | Temporary folders and `~/.ds4` only | Blocked | `read`, `more`, `list`, `search` | No |
 | **Plan** | Same as Read | Blocked | Same as Read | No |
 | **Edit** (default) | Project folder, temporary folders and `~/.ds4` | Blocked | All | No |
-| **Full access** | Anything your account can write | Allowed | All | After you approve each request |
+| **Full access** | Anything your account can write | Allowed | All | Yes, covered by the confirmation of the mode |
 
 The extension applies write and network limits with a macOS Seatbelt profile (`sandbox-exec`). The sandbox covers the agent and every process it starts. The agent is launched through `/usr/sbin/taskpolicy -d important`, which only raises its disk I/O priority and grants no other access. The agent enforces the Read and Plan tool lists itself, which requires the panel-enabled binary. Switching to Edit or Full access always asks for confirmation.
 
@@ -25,12 +25,12 @@ macOS privacy permissions (Apple Menu → *Privacy & Security* → *Files and Fo
 
 ## Trust model
 
-Everything the agent does runs as your user, with your account's permissions, and the model decides what to run. A file it reads, a page it fetches or a command's own output can contain text that steers it, so treat tool results as untrusted input. The mitigations are the mode sandbox, the confirmation before a mode with more access, the per-turn diff with one-click undo, Chrome starting only after you approve it, and the fact that you review and commit the turn yourself. **Commit the turn** adds and commits only the files the turn touched, never the files you had staged. Project instructions (`PROXIMA.md` or `AGENTS.md`) are given to the agent for the whole session and follow the same rule: they are your own file, so keep them yours.
+Everything the agent does runs as your user, with your account's permissions, and the model decides what to run. A file it reads, a page it fetches or a command's own output can contain text that steers it, so treat tool results as untrusted input. The mitigations are the mode sandbox, the confirmation before a mode with more access, the per-turn diff with one-click undo, Chrome starting only in Full access, and the fact that you review and commit the turn yourself. **Commit the turn** adds and commits only the files the turn touched, never the files you had staged. Project instructions (`PROXIMA.md` or `AGENTS.md`) are given to the agent for the whole session and follow the same rule: they are your own file, so keep them yours.
 
 ## Other safeguards
 
 - The extension requires a trusted, local workspace. Restricted and virtual workspaces are not supported.
-- In Full access, the native agent asks before it starts Chrome. The extension shows the request with **Allow Chrome** (or **Allow** for other requests) and **Deny**, plus a **… for this session** choice that answers later requests of the same kind without asking again. The memory lasts only for the running model: stopping or restarting it asks again, and **Diagnostics** logs each automatic allowance. A request is denied if you dismiss it, wait 30 seconds or stop the turn.
+- The confirmation of Full access names Chrome, and the extension answers the native agent's request to start it without asking again. Every other mode refuses it, and so does Full access when the project overlaps the ds4 checkout. Any other kind of request is shown with **Allow** and **Deny**, plus a **… for this session** choice that answers later requests of the same kind without asking again. The memory lasts only for the running model: stopping or restarting it asks again, and **Diagnostics** logs each automatic allowance. A request is denied if you dismiss it, wait 30 seconds or stop the turn.
 - The webview uses a strict Content Security Policy. Model output is inserted as text, never as HTML. Blocks restored from the render cache are rebuilt from a list of allowed elements.
 - **Restore file** checks the file against the captured result. It refuses unsaved editor changes, symbolic links and the protected engine checkout.
 - **Rewind** restores the files of several turns at once, after one confirmation that lists the files. It uses the same checks as **Restore file** for every file, and the turn texts it keeps are held in memory only, up to a fixed budget (12 turns or 32 MiB), so a long chat cannot grow the extension host without limit.

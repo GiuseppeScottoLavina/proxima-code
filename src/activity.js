@@ -48,17 +48,44 @@ class StreamParser {
 // Text without panel events, as the user reads it.
 const visibleText = text => text.replace(EVENT, '');
 
-// Text worth carrying into a resumed chat: no reasoning, no events.
-const excerptText = text => visibleText(text.replace(/\x1b\]7770;think\x07[\s\S]*?(?:\x1b\]7770;\/think\x07|$)/g, ''));
+// Headers describe the *next* batch. Only run and its matching done delimit
+// the output, including in older Mistral transcripts with no headers at all.
+// Keep unfinished tool output out of an interrupted turn's resume prompt too.
+function excerptText(text) {
+    let thinking = false, running = '', cursor = 0, answer = '';
+    const events = text.includes(EVENT_PREFIX + 'events\x07') || text.includes(EVENT_PREFIX + 'run ');
+    const append = end => {
+        if (thinking || running || end === cursor) return;
+        const part = text.slice(cursor, end);
+        if (!events) {
+            answer += part.replace(/^🛠️ .*(?:\n[-+] .*)*\n?/gm, '');
+            return;
+        }
+        // A quoted marker in prose or in a fenced example is ordinary text.
+        let fence = '';
+        for (const line of part.split(/(?<=\n)/)) {
+            if (!fence && line.startsWith(TOOL_PREFIX)) break;
+            const mark = /^ {0,3}(\x60{3,}|~{3,})(.*)/.exec(line);
+            if (mark && !fence) fence = mark[1];
+            else if (mark && mark[1].startsWith(fence) && !mark[2].trim()) fence = '';
+            answer += line;
+        }
+    };
+    for (const match of text.matchAll(EVENT)) {
+        append(match.index);
+        cursor = match.index + match[0].length;
+        const [kind, id] = match[1].split(' ', 2);
+        if (kind === 'think') thinking = true;
+        else if (kind === '/think') thinking = false;
+        else if (kind === 'run' && /^\d+$/.test(id)) running = id;
+        else if (kind === 'done' && id === running) running = '';
+    }
+    append(text.length);
+    return answer;
+}
 
-// The answer alone, as copied from a reply: no reasoning, tool calls or tool output.
 function answerText(text) {
-    const events = text.includes('\x1b]7770;events\x07');
-    let answer = text.replace(/\x1b\]7770;think\x07[\s\S]*?(?:\x1b\]7770;\/think\x07|$)/g, '');
-    answer = events
-        ? answer.replace(/🛠️ [\s\S]*?(?:\x1b\]7770;done \d+\x07|$)/g, '')
-        : answer.replace(/^🛠️ .*(?:\n[-+] .*)*\n?/gm, '');
-    return visibleText(answer).replace(/\n{3,}/g, '\n\n').trim();
+    return excerptText(text).replace(/\n{3,}/g, '\n\n').trim();
 }
 
 function toolLabel(line) {
@@ -81,7 +108,8 @@ class TurnActivity {
         this.thinking = false;
         this.inTool = false;
         this.headers = [];
-        this.executing = false;
+        this.lastRun = 0;
+        this.running = 0;
         this.toolStarted = 0;
         this.stats = { started: 0, firstOutput: 0, tools: 0, rounds: new Map() };
     }
@@ -114,12 +142,17 @@ class TurnActivity {
             if (event === 'think') { this.thinking = true; this.set({ kind: 'thinking' }); }
             else if (event === '/think') { this.thinking = false; this.set({ kind: 'writing' }); }
             else if ((match = /^run (\d+) (\S+)/.exec(event))) {
-                this.executing = true;
+                const index = Number(match[1]);
+                if (index <= this.lastRun) this.headers = [];
+                this.running = this.lastRun = index;
+                this.line = '';
                 this.inTool = true;
                 this.stats.tools++;
                 this.toolStarted = this.now();
-                this.set({ kind: 'tool', label: this.headers[Number(match[1]) - 1] || match[2] });
-            } else if ((match = /^done (\d+)/.exec(event))) {
+                this.set({ kind: 'tool', label: this.headers[index - 1] || match[2] });
+            } else if ((match = /^done (\d+)(?: |$)/.exec(event)) && Number(match[1]) === this.running) {
+                this.running = 0;
+                this.inTool = false;
                 log.push('Tool ' + match[1] + ' (' + (this.current?.label || 'tool') + '): ' + Math.round(this.now() - this.toolStarted) + ' ms');
                 this.set({ kind: 'results' });
             }
@@ -129,12 +162,13 @@ class TurnActivity {
     }
 
     text(text) {
+        if (this.running) return;
         for (const char of text) {
             if (char !== '\n') { this.line += char; continue; }
             const line = this.line;
             this.line = '';
-            if (line.startsWith(TOOL_PREFIX)) {
-                if (this.executing) { this.headers = []; this.executing = false; }
+            if (!this.thinking && line.startsWith(TOOL_PREFIX)) {
+                if (this.lastRun) { this.headers = []; this.lastRun = 0; }
                 const label = toolLabel(line);
                 this.headers.push(label);
                 this.inTool = true;

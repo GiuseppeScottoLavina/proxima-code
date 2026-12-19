@@ -23,7 +23,8 @@ async function file(value, setting, mode) {
 }
 
 async function directProfile(config, model) {
-    const setting = model==='qwen' ? 'qwenModel' : 'deepseekModel';
+    const setting = {qwen:'qwenModel', deepseek:'deepseekModel', mistral:'mistralModel'}[model];
+    if (!setting) throw Error('Unknown profile.');
     const launcher = await file(absolute(config.get('agentPath'), 'agentPath'), 'agentPath', constants.X_OK);
     const selected = config.get(setting);
     if (!selected) throw Error('Select a GGUF file in proxima.'+setting);
@@ -45,6 +46,7 @@ async function directProfile(config, model) {
     }
     if (!Object.keys(env).length) throw Error('No .metal shaders found in '+shaders);
     const profile = model==='qwen' ? ['--ctx','8192','--prefill-chunk','1024','--temp','0','--mtp'] :
+        model==='mistral' ? ['--ctx','8192','--prefill-chunk','2048','--mtp'] :
         ['--ssd-streaming','--ssd-streaming-cache-experts','24GB','--ctx','16384','--prefill-chunk','512'];
     return {launcher,runtime,env,modelFile:weights,baseArgs:['--metal','--model',weights,...profile]};
 }
@@ -52,10 +54,10 @@ async function directProfile(config, model) {
  * The vision encoder for Qwen, resolved the way the model file is: an absolute
  * path, a `~/` path, or a name inside proxima.modelsDirectory. An empty setting
  * looks for the file the download script names, so a Mac that has the encoder
- * uses it without being asked. DeepSeek V4 Flash 0731 has no vision at all: the
- * engine refuses to start when it is given --vision, so it never gets one.
+ * uses it without being asked. Mistral 5 Nano embeds its vision tower in the
+ * language GGUF; DeepSeek V4 Flash 0731 has no vision encoder.
  * @param {{get:(key:string)=>any}} config
- * @param {'qwen'|'deepseek'} model
+ * @param {'qwen'|'deepseek'|'mistral'} model
  * @param {string} [fallbackDir] where to look when modelsDirectory is unset
  * @returns {Promise<{file?:string,error?:string}>}
  */
@@ -84,7 +86,7 @@ async function visionEncoder(config,model,fallbackDir) {
     }
 }
 
-/** The arguments that hand the encoder to the engine, for Qwen only. */
+/** Qwen needs a separate vision file; Mistral loads vision from its GGUF. */
 const visionArgs = (model,file)=>model==='qwen' && file ? ['--vision',file] : [];
 
 /**

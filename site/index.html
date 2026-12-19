@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Proxima: local AI coding agent for VS Code on Apple silicon</title>
-<meta name="description" content="Proxima is a free, open-source AI coding agent for VS Code that runs DeepSeek V4 Flash and Qwen3.8 offline on your Mac. Sandboxed, private, no account and no API key.">
+<meta name="description" content="Proxima is a free, open-source AI coding agent for VS Code that runs DeepSeek V4 Flash, Qwen3.8 and Mistral 5 Nano offline on your Mac. Sandboxed, private, no account and no API key.">
 <link rel="canonical" href="https://giuseppescottolavina.github.io/proxima-code/">
 <meta name="google-site-verification" content="Ym0cGLFXheOLANKAbesl2iaRKwlK3gi25eO067GT5GE">
 <meta name="theme-color" content="#0b0814">
@@ -15,7 +15,7 @@
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Proxima">
 <meta property="og:title" content="Proxima: local AI coding agent for VS Code on Apple silicon">
-<meta property="og:description" content="Run DeepSeek V4 Flash and Qwen3.8 as a sandboxed coding agent in VS Code, entirely on your Mac. No cloud, no API key.">
+<meta property="og:description" content="Run DeepSeek V4 Flash, Qwen3.8 and Mistral 5 Nano as a sandboxed coding agent in VS Code, entirely on your Mac. No cloud, no API key.">
 <meta property="og:url" content="https://giuseppescottolavina.github.io/proxima-code/">
 <meta property="og:image" content="https://giuseppescottolavina.github.io/proxima-code/og.png">
 <meta property="og:image:width" content="1280">
@@ -29,7 +29,7 @@
     {
       "@type": "SoftwareApplication",
       "name": "Proxima",
-      "description": "Local AI coding agent for VS Code on Apple silicon. Runs DeepSeek V4 Flash and Qwen3.8 offline through DwarfStar, in a sandbox, with reviewable changes.",
+      "description": "Local AI coding agent for VS Code on Apple silicon. Runs DeepSeek V4 Flash, Qwen3.8 and Mistral 5 Nano offline through DwarfStar, in a sandbox, with reviewable changes.",
       "applicationCategory": "DeveloperApplication",
       "applicationSubCategory": "Visual Studio Code extension",
       "operatingSystem": "macOS (Apple silicon)",
@@ -47,9 +47,9 @@
       "@type": "FAQPage",
       "mainEntity": [
         {"@type": "Question", "name": "Does Proxima send my code to the cloud?", "acceptedAnswer": {"@type": "Answer", "text": "No. The model runs on your Mac with Metal through DwarfStar. Proxima itself makes no network requests and has no telemetry. In the default Edit mode the agent has no network access either."}},
-        {"@type": "Question", "name": "Which Macs can run Proxima?", "acceptedAnswer": {"@type": "Answer", "text": "A Mac with Apple silicon and enough unified memory for your model. Qwen3.8 Flash Next runs fully in memory. DeepSeek V4 Flash streams its experts from the SSD, so it runs on a Mac with 64 GB."}},
-        {"@type": "Question", "name": "Which models does Proxima support?", "acceptedAnswer": {"@type": "Answer", "text": "Two profiles: DeepSeek V4 Flash, the larger model for harder tasks, and Qwen3.8 Flash Next, the faster one. Both run as GGUF files on a Metal build of DwarfStar."}},
-        {"@type": "Question", "name": "What can the agent do without asking?", "acceptedAnswer": {"@type": "Answer", "text": "It depends on the mode. Read and Plan use read-only tools. Edit, the default, writes only inside your project, temporary folders and ~/.ds4, with no network. Full access needs your confirmation, and Chrome starts only when you allow it."}},
+        {"@type": "Question", "name": "Which Macs can run Proxima?", "acceptedAnswer": {"@type": "Answer", "text": "A Mac with Apple silicon and enough unified memory for your model. The balanced Mistral 5 Nano GGUF starts at 8K context on a 64 GB Mac. DeepSeek V4 Flash streams its experts from the SSD."}},
+        {"@type": "Question", "name": "Which models does Proxima support?", "acceptedAnswer": {"@type": "Answer", "text": "Three profiles: DeepSeek V4 Flash, Qwen3.8 Flash Next and Mistral 5 Nano. They run as GGUF files on a Metal build of DwarfStar."}},
+        {"@type": "Question", "name": "What can the agent do without asking?", "acceptedAnswer": {"@type": "Answer", "text": "It depends on the mode. Read and Plan use read-only tools. Edit, the default, writes only inside your project, temporary folders and ~/.ds4, with no network. Full access needs your confirmation, which also covers Chrome."}},
         {"@type": "Question", "name": "Is Proxima free?", "acceptedAnswer": {"@type": "Answer", "text": "Yes. Proxima is open source under the MIT license. Model weights have their own licenses."}}
       ]
     }
@@ -190,7 +190,7 @@ footer a{color:var(--muted)}
   <div class="wrap">
     <p class="eyebrow"><b>v1.1.0</b> Open source · Apple silicon</p>
     <h1>The AI coding agent that runs on your Mac</h1>
-    <p class="lede">Proxima is a local AI coding agent for VS Code. It runs <strong>DeepSeek V4 Flash</strong> and <strong>Qwen3.8 Flash Next</strong> offline on Apple silicon through DwarfStar: sandboxed, with every change reviewable, and your code never leaves the machine.</p>
+    <p class="lede">Proxima is a local AI coding agent for VS Code. It runs <strong>DeepSeek V4 Flash</strong>, <strong>Qwen3.8 Flash Next</strong> and <strong>Mistral 5 Nano</strong> offline on Apple silicon through DwarfStar: sandboxed, with every change reviewable, and your code never leaves the machine.</p>
     <div class="ctas">
       <a class="btn primary" href="https://github.com/GiuseppeScottoLavina/proxima-code/releases/latest">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12m0 0-5-5m5 5 5-5M5 20h14"/></svg>Download for VS Code</a>
@@ -223,7 +223,7 @@ footer a{color:var(--muted)}
       <article class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 4v16M15 4v16M4 9h5M15 15h5"/></svg></div>
         <h3>Every change reviewable</h3><p>Each turn ends with the files it changed and the lines added and removed. Review them in one multi-diff editor, then keep, undo or restore a single file.</p></article>
       <article class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M13 3 5 14h6l-1 7 8-11h-6l1-7Z"/></svg></div>
-        <h3>Built for large local models</h3><p>DeepSeek V4 Flash streams its experts from the SSD. Proxima starts the agent at top disk priority and shows the signals that explain a slowdown.</p></article>
+        <h3>Built for large local models</h3><p>DeepSeek V4 Flash streams its experts from the SSD. Mistral 5 Nano adds embedded vision and multi-token prediction. Proxima starts the agent at top disk priority and shows the signals that explain a slowdown.</p></article>
       <article class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l5-5 4 4 8-8"/><path d="M15 8h5v5"/></svg></div>
         <h3>Live status at a glance</h3><p>One row of icons, numbers and sparklines shows the current step, prompt processing progress and generation speed. Engine health appears only when it matters.</p></article>
       <article class="card"><div class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 6h16M4 12h10M4 18h7"/><path d="m17 15 3 3-3 3"/></svg></div>
@@ -241,14 +241,14 @@ footer a{color:var(--muted)}
       <article class="mode"><span class="tag">Ask</span><h3>Read</h3><p>Ask about the code. Read-only tools, no network.</p><div class="meter" aria-hidden="true"><i class="on"></i><i></i><i></i><i></i></div></article>
       <article class="mode"><span class="tag">Review first</span><h3>Plan</h3><p>Get a plan to review. <b>Implement plan</b> then switches to Edit and carries it out.</p><div class="meter" aria-hidden="true"><i class="on"></i><i class="on"></i><i></i><i></i></div></article>
       <article class="mode default"><span class="tag">Default</span><h3>Edit</h3><p>All tools. Writes only inside the project, temporary folders and <code>~/.ds4</code>. No network.</p><div class="meter" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i></i></div></article>
-      <article class="mode"><span class="tag">After you confirm</span><h3>Full access</h3><p>Network, a browser and files elsewhere. Chrome starts only when you allow it.</p><div class="meter" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></div></article>
+      <article class="mode"><span class="tag">After you confirm</span><h3>Full access</h3><p>Network, Chrome and files elsewhere.</p><div class="meter" aria-hidden="true"><i class="on"></i><i class="on"></i><i class="on"></i><i class="on"></i></div></article>
     </div>
   </div>
 </section>
 
 <section id="models">
   <div class="wrap">
-    <p class="kicker">Two model profiles</p>
+    <p class="kicker">Three model profiles</p>
     <h2>Pick power or speed</h2>
     <p class="sub">Context, prefill, expert cache and the other settings are kept per project.</p>
     <div class="models">
@@ -256,6 +256,8 @@ footer a{color:var(--muted)}
         <dl><dt>Memory</dt><dd>Streams experts from the SSD with a 24 GiB cache</dd><dt>Context</dt><dd>16K by default</dd><dt>Runs on</dt><dd>A Mac with 64 GB</dd></dl></article>
       <article class="model qwen"><h3>Qwen3.8 Flash Next</h3><p class="role">The faster one</p>
         <dl><dt>Memory</dt><dd>Fully in memory</dd><dt>Decoding</dt><dd>Embedded multi-token prediction</dd><dt>Context</dt><dd>8K by default</dd></dl></article>
+      <article class="model mistral"><h3>Mistral 5 Nano</h3><p class="role">Vision and agentic coding</p>
+        <dl><dt>Memory</dt><dd>Balanced GGUF for 64 GB Macs</dd><dt>Decoding</dt><dd>Embedded multi-token prediction</dd><dt>Context</dt><dd>8K by default</dd></dl></article>
     </div>
   </div>
 </section>
@@ -284,8 +286,8 @@ footer a{color:var(--muted)}
     <h2>Questions</h2>
     <details><summary>Does Proxima send my code to the cloud?</summary><p>No. The model runs on your Mac with Metal through DwarfStar. Proxima itself makes no network requests and has no telemetry. In the default Edit mode the agent has no network access either.</p></details>
     <details><summary>Which Macs can run Proxima?</summary><p>A Mac with Apple silicon and enough unified memory for your model. Qwen3.8 Flash Next runs fully in memory. DeepSeek V4 Flash streams its experts from the SSD, so it runs on a Mac with 64 GB.</p></details>
-    <details><summary>Which models does Proxima support?</summary><p>Two profiles: DeepSeek V4 Flash, the larger model for harder tasks, and Qwen3.8 Flash Next, the faster one. Both run as GGUF files on a Metal build of DwarfStar.</p></details>
-    <details><summary>What can the agent do without asking?</summary><p>It depends on the mode. Read and Plan use read-only tools. Edit, the default, writes only inside your project, temporary folders and <code>~/.ds4</code>, with no network. Full access needs your confirmation, and Chrome starts only when you allow it. See the <a href="https://github.com/GiuseppeScottoLavina/proxima-code/blob/HEAD/SECURITY.md">security model</a>.</p></details>
+    <details><summary>Which models does Proxima support?</summary><p>Three profiles: DeepSeek V4 Flash, Qwen3.8 Flash Next and Mistral 5 Nano. They run as GGUF files on a Metal build of DwarfStar.</p></details>
+    <details><summary>What can the agent do without asking?</summary><p>It depends on the mode. Read and Plan use read-only tools. Edit, the default, writes only inside your project, temporary folders and <code>~/.ds4</code>, with no network. Full access needs your confirmation, which also covers Chrome. See the <a href="https://github.com/GiuseppeScottoLavina/proxima-code/blob/HEAD/SECURITY.md">security model</a>.</p></details>
     <details><summary>Is Proxima free?</summary><p>Yes. Proxima is open source under the MIT license. Model weights have their own licenses.</p></details>
   </div>
 </section>

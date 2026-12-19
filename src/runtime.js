@@ -9,6 +9,7 @@ const path = require('node:path');
 const PROFILES = Object.freeze({
   qwen: { label: 'Qwen3.8 Flash Next', filename: 'agent-qwen', args: ['--fast-code'] },
   deepseek: { label: 'DeepSeek V4 Flash', filename: 'agent-deepseek', args: [] },
+  mistral: { label: 'Mistral 5 Nano', filename: 'agent-mistral', args: [] },
 });
 
 function resolveLauncher(launcherDir, model) {
@@ -178,23 +179,34 @@ const TASKPOLICY = '/usr/sbin/taskpolicy';
  * @param {boolean} protectedRoot
  * @param {string} [instructions] project instructions appended after the brief
  * @param {boolean} [hidden] true when the rest of the home folder is hidden from file reads
- * @param {boolean} [vision] true when an encoder was given to the engine
+ * @param {boolean} [vision] true when the selected profile can open images
+ * @param {string} [model] active model profile
  */
-function sessionBrief(mode, protectedRoot, instructions, hidden, vision) {
+function sessionBrief(mode, protectedRoot, instructions, hidden, vision, model) {
   const intro = 'You are a helpful coding assistant running inside ds4-agent, driven by the Proxima panel in VS Code.' +
     ' Reply in the language the user writes in.' +
     ' When you finish a task, end with a short summary of what you did, what you verified and what is left.';
   // The agent has to hear this once: a hidden file reads as missing, and a
   // search outside the project would look like an empty result.
   const quiet = hidden ? ' Your file reads are limited to the project and the folders the user chose: files elsewhere in the home folder are not readable, so do not search outside the project.' : '';
-  const brief = sessionRules(mode, protectedRoot, intro, vision) + quiet;
+  // Mistral's native tool descriptions omit the read and search guidance
+  // given to the other profiles. Large batches can exhaust even a 128K chat.
+  const inspection = model === 'mistral'
+    ? ' Keep progress updates and the final reply in the user’s language.' +
+      ' Search for relevant symbols first (literal by default, POSIX extended for regex).' +
+      ' Read short ranges with start_line and max_lines. Use more for the next chunk.' +
+      ' Reserve whole=true for tasks that need the full file. Avoid dumping minified files.' +
+      ' Reuse verified findings after compaction. Recheck only missing or changed evidence.' +
+      ' Once you have enough evidence, answer the request.'
+    : '';
+  const brief = sessionRules(mode, protectedRoot, intro, vision) + quiet + inspection;
   return instructions ? brief + '\n\n' + instructions : brief;
 }
 
 /**
  * @param {string} mode @param {boolean} protectedRoot @param {string} intro
- * @param {boolean} [vision] true when the engine was started with an encoder,
- *   which lets view_image work in the read-only modes as well.
+ * @param {boolean} [vision] true when the selected model can open images, which
+ *   lets view_image work in the read-only modes as well.
  */
 function sessionRules(mode, protectedRoot, intro, vision) {
   const offline = ' The macOS sandbox blocks all outbound network access in this session: connections fail with errors such as "Operation not permitted" or "Could not resolve host", and web tools cannot work. This is the sandbox, not a network outage.';
@@ -268,18 +280,20 @@ class AgentSession extends EventEmitter {
   _requestApproval(record, kind, message) {
     if (record.approval || record.cancelRequested) return;
     const controller = new AbortController();
-    const clear = () => {
+    // The reason tells the panel a request nobody answered from one that ended
+    // with its turn.
+    const clear = reason => {
       clearTimeout(timer);
       record.approval = undefined;
-      controller.abort();
+      controller.abort(reason);
     };
-    const answer = allow => {
+    const answer = (allow, reason) => {
       if (record.approval !== clear || this.record !== record || record.stopping ||
           record.exited || record.cancelRequested) return;
-      clear();
+      clear(reason);
       if (record.child.stdin.writable) record.child.stdin.write(allow === true ? '\x1f' : '\x1e');
     };
-    const timer = setTimeout(() => answer(false), 30000);
+    const timer = setTimeout(() => answer(false, 'expired'), 30000);
     record.approval = clear;
     if (!record.approvalsAllowed || !this.emit('approval', {kind, message, answer, signal: controller.signal})) answer(false);
   }
@@ -303,7 +317,7 @@ class AgentSession extends EventEmitter {
       try {
         const args = [...(baseArgs || PROFILES[model].args), ...tuningArgs(model,tuning), '--non-interactive'];
         if (measureContext) args.push('--trace', '/dev/fd/3');
-        args.push('-sys', sessionBrief(mode, Boolean(protectedRoot), instructions, Boolean(readable?.length), Boolean(vision)));
+        args.push('-sys', sessionBrief(mode, Boolean(protectedRoot), instructions, Boolean(readable?.length), Boolean(vision), model));
         const cmd = launchCommand(executable, args, { protectedRoot, mode, cwd, readable });
         child = spawn(cmd.executable, cmd.args, {
           cwd, stdio: measureContext ? ['pipe','pipe','pipe','pipe'] : ['pipe','pipe','pipe'], detached: process.platform !== 'win32',
@@ -368,7 +382,13 @@ class AgentSession extends EventEmitter {
         if (token === SUBMIT_SUPPORTED) { record.canSubmit = true; return; }
         if (token === RESTORED) { record.contextRestored?.(true); this.emit('nativeRestore',true); return; }
         if (token === RESTORE_FAILED) { record.contextRestored?.(false); this.emit('nativeRestore',false); return; }
-        if (token === SAVE_FAILED) { this.emit('nativeSaveFailed'); return; }
+        if (token === SAVE_FAILED) {
+          // The engine gives its reason on the line before the marker. It is the
+          // only one that knows about a picture the agent opened on its own.
+          const reason = record.stderrTail.slice(record.stderrTail.lastIndexOf('session save failed:'));
+          this.emit('nativeSaveFailed', { images: /^session save failed: sessions containing images/.test(reason) });
+          return;
+        }
         if (token === CANCEL_SUPPORTED) { record.canCancel = true; return; }
         if (token === CANCEL_ACK) { record.awaitingCancelAck = false; record.awaitingQueue = false; return; }
         if (record.awaitingCancelAck) return;

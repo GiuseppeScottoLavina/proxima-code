@@ -16,7 +16,7 @@ const {RenderCache} = require('./render-cache');
 const {restoreFile} = require('./revert-file');
 const {readInstructions, instructionPrompt} = require('./instructions');
 const {push: pushTurn, mergeChanges, totals, dropNewest, forgetFile, forgetWindowFile, emptyStack} = require('./turn-stack');
-const {choices: approvalChoices, AllowedKinds} = require('./approvals');
+const {choices: approvalChoices, grantedByFullAccess, AllowedKinds} = require('./approvals');
 const {MAX_BYTES,limitToRoom,IMAGE_LIMITS,batchId,save:writeAttachment,thumbnail,cleanOrphans,splitBlock,batchesIn,sidecar,COPYABLE,safeName,recognise,needsConversion,dimensions,resample} = require('./attachments');
 
 const labels = { stopped:'Stopped', loading:'Loading', ready:'Ready', busy:'Working', stopping:'Stopping', error:'Error', terminal:'Native terminal open' };
@@ -60,18 +60,15 @@ function activate(context) {
     // The running turn's lines so far, measured against its starting snapshot after each tool.
     let liveLines, liveTask, liveAgain = false;
     let interruptDraft, sendingFollowUp=false, launchStarted;
-    // Whether each model would start with an encoder: it decides what the
-    // panel says about an image, and what the session rules allow. Resolved for
-    // both profiles, so a stopped model answers the same way a running one does.
-    const visionCache = { qwen: undefined, deepseek: undefined };
+    // Whether each profile accepts images: Qwen needs its separate encoder,
+    // while Mistral's vision tower is embedded in its GGUF.
+    const visionCache = { qwen: undefined, deepseek: undefined, mistral: true };
     // How the session that runs now was started. An encoder given half way
-    // through a session does not give eyes to a model that started without one,
-    // and a chat whose engine cannot save images is not told the same thing for
-    // a model that never had an encoder.
+    // through a session does not give eyes to a model that started without one.
     let runningVision = false;
     // A chat that carries an image cannot have its native session saved, which
     // is said once and not again every turn of that chat.
-    let chatHasImages=false, imageSaveNoticed=false;
+    let imageSaveNoticed=false;
     // Bumped every time the user asks to stop. A launch checks it after each
     // wait and before it starts the process: Stop always wins, even when the
     // agent takes its time to close and the launch is already past that wait.
@@ -183,7 +180,8 @@ function activate(context) {
         return {text,display,images:list(images),files:list(files)};
     };
     const liveTranscript = () => messages.map(message=>({id:message.id,role:message.role,...messageFields(message)}));
-    const resumeExcerpt = () => recentTranscript(messages,6000,message=>excerptText(readMessage(message)));
+    const resumeExcerpt = () => recentTranscript(messages,6000,message=>
+        message.role==='assistant' ? excerptText(readMessage(message)).trim() : readMessage(message));
     let checkpointTimer;
     function saveChat() {
         clearTimeout(checkpointTimer); checkpointTimer=undefined;
@@ -238,8 +236,7 @@ function activate(context) {
         clearDiffs();chatLines=savedLines(h.lines);
         // A reopened chat has already heard what it needs to hear, or has not
         // heard it at all: the images of its own messages decide which.
-        chatHasImages=messages.some(m=>m.role==='user' && splitBlock(readMessage(m)).images.length);
-        imageSaveNoticed=chatHasImages;
+        imageSaveNoticed=messages.some(m=>m.role==='user' && splitBlock(readMessage(m)).images.length>0);
         sync(true);showNotice(t('Chat reopened. Start the model to continue this conversation.'));
     }
     async function toggleVoice() {
@@ -272,10 +269,10 @@ function activate(context) {
         // Whether the model can see images decides what the panel says about an
         // attachment. While a model runs the answer is how it was started: an
         // encoder set half way through a session does not give eyes to a model
-        // that started without one. The map answers for the other profile as
+        // that started without one. The map answers for another profile as
         // well, so a stopped model follows the profile the selector is on.
         const running = ['ready','busy','loading','stopping'].includes(s.phase);
-        s.visionBy = { qwen: Boolean(visionCache.qwen), deepseek: Boolean(visionCache.deepseek) };
+        s.visionBy = { qwen: Boolean(visionCache.qwen), deepseek: Boolean(visionCache.deepseek), mistral: true };
         if (running && s.model) s.visionBy[s.model] = runningVision;
         s.vision = running ? runningVision : Boolean(visionCache[s.model || model]);
         return s;
@@ -540,17 +537,18 @@ function activate(context) {
             showNotice(t('Native session unavailable. Continuing with recent chat text.'));
         }
     });
-    session.on('nativeSaveFailed', ()=>{
+    session.on('nativeSaveFailed', ({images})=>{
         savingSince = 0;
         if (turn && activity.current?.kind==='waitingSave') activity.set({kind:'prefill'});
         publishActivity();
         // The engine cannot save a session that carries images, and it says so at
         // every save. That is not a fault to repeat each turn, so a chat with
-        // images hears it once; any other failure keeps its own notice.
-        if (chatHasImages && runningVision) {
+        // images hears it once, whether you attached them or the agent opened
+        // them; any other failure keeps its own notice.
+        if (images) {
             if (imageSaveNoticed) return;
             imageSaveNoticed = true;
-            showNotice(t('Chats with images start again from the recent text, because the engine cannot save their session yet.'));
+            showNotice(t('This chat contains an image, and the engine cannot save such a session yet. The chat is kept, but after a stop the model starts again from its recent text.'));
             return;
         }
         showNotice(t('Native session could not be saved. The chat transcript is still available.'));
@@ -596,24 +594,38 @@ function activate(context) {
         const cancellation = new vscode.CancellationTokenSource();
         const cancel = () => cancellation.cancel();
         signal.addEventListener('abort', cancel, {once:true});
-        let allow = false;
+        let allow = false, closeNotice = () => {};
         try {
-            const browser = kind === 'browser.start';
+            if (grantedByFullAccess(kind)) { allow = true; log.appendLine(t('Allowed by Full access: ') + kind); return; }
             if (approvals.remembered(kind)) { allow = true; log.appendLine(t('Allowed for this session: ') + kind); return; }
-            const question = browser
-                ? t('Allow ds4-agent to open Chrome for web research?')
-                : message.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,' ').trim();
+            const question = message.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,' ').trim();
             if (!question) return;
-            if (!vscode.window.state.focused) void vscode.window.showWarningMessage('Proxima · '+t('The agent is waiting for your permission.'));
-            const options = approvalChoices(kind, false).map(choice => ({ ...choice, label: t(choice.key) }));
+            // A progress notification closes with the request it announces. A plain
+            // message cannot be closed from here, and would go on saying that the
+            // agent is waiting after the request is over.
+            if (!vscode.window.state.focused) {
+                const closed = new Promise(resolve => { closeNotice = () => resolve(undefined); });
+                void vscode.window.withProgress({
+                    location:vscode.ProgressLocation.Notification,
+                    title:'Proxima · '+t('The agent is waiting for your permission.')
+                }, () => closed);
+            }
+            const options = approvalChoices(false).map(choice => ({ ...choice, label: t(choice.key) }));
             const selection = await vscode.window.showQuickPick(options,{
-                title:browser ? t('Proxima · Browser permission') : t('Proxima · Agent permission'),
+                title:t('Proxima · Agent permission'),
                 placeHolder:question,
                 ignoreFocusOut:true
             },cancellation.token);
+            if (signal.reason === 'expired') {
+                const expired = t('No answer within 30 seconds: the request was denied and the agent went on without it. ') + question;
+                log.appendLine(expired);
+                void vscode.window.showWarningMessage('Proxima · '+expired);
+                return;
+            }
             allow = selection?.allow === true;
             if (selection?.remember) approvals.remember(kind);
         } finally {
+            closeNotice();
             signal.removeEventListener('abort', cancel);
             cancellation.dispose();
             answer(allow);
@@ -678,7 +690,7 @@ function activate(context) {
     }
     async function launch(key, native=false, restart=false, keepChat=false, options={}) {
         if (!key) {
-            const choice=await vscode.window.showQuickPick(Object.entries(PROFILES).map(([id,p])=>({id,label:p.label,description:id==='qwen'?t('Fast Code · MTP · 8K context'):t('SSD · 24 GiB expert cache · 16K context')})),{placeHolder:t('Choose a local model')});
+            const choice=await vscode.window.showQuickPick(Object.entries(PROFILES).map(([id,p])=>({id,label:p.label,description:id==='qwen'?t('Fast Code · MTP · 8K context'):id==='mistral'?t('MTP · Vision · 8K context'):t('SSD · 24 GiB expert cache · 16K context')})),{placeHolder:t('Choose a local model')});
             key=choice?.id;
             if (!key) return;
         }
@@ -701,14 +713,14 @@ function activate(context) {
         const restoring=messages.length > 0 && key===model && opt.cwd===archivedCwd && !native && (!restart || keepChat);
         if(restoring) resumeText = resumeExcerpt();
         model=key; await context.workspaceState.update('model',key);
-        if(!restoring){nativeSession=undefined;chatId=require("node:crypto").randomUUID();resumeText="";messages=[];turnStack=emptyStack();lastUsage=undefined;chatHasImages=false;imageSaveNoticed=false;}
+        if(!restoring){nativeSession=undefined;chatId=require("node:crypto").randomUUID();resumeText="";messages=[];turnStack=emptyStack();lastUsage=undefined;imageSaveNoticed=false;}
         if (disposed) return;
         archivedCwd=opt.cwd;engineRoot=opt.protectedRoot;assistantId=undefined; clearDiffs(); if(!restoring) chatLines=savedLines(); sync();
         log.appendLine('\n'+PROFILES[key].label+' · '+opt.cwd);
         if (opt.instructions) log.appendLine('Project instructions: '+opt.instructions.name+
             ' · '+opt.instructions.bytes+' bytes'+(opt.instructions.truncated?' (truncated by proxima.instructionsBytes)':''));
         if (opt.readable) log.appendLine('Agent file reads limited to the project (proxima.hideHomeFromAgent).');
-        visionCache[key] = opt.vision;
+        visionCache[key] = key==='mistral' || Boolean(opt.vision);
         if (opt.vision) log.appendLine('Vision encoder: '+opt.vision);
         if (opt.protectedRoot) showNotice(t("Read-only ds4 checkout · outbound network disabled for this session."));
         const tuning=context.workspaceState.get('tuning.'+key,{});
@@ -718,19 +730,18 @@ function activate(context) {
         if (native) {
             const cmd=launchCommand(opt.launcher,[...opt.baseArgs,...tuningArgs(key,tuning)],{protectedRoot:opt.protectedRoot,mode,cwd:opt.cwd,readable:opt.readable});
             const nativeTerminal = vscode.window.createTerminal({name:'Proxima · '+PROFILES[key].label,cwd:opt.cwd,shellPath:cmd.executable,shellArgs:cmd.args,env:opt.env,isTransient:true});
-            runningVision = Boolean(opt.vision);
+            runningVision = key==='mistral' || Boolean(opt.vision);
             terminal=nativeTerminal; termState={phase:'terminal',model:key,cwd:opt.cwd,pid:null,detail:t('Interactive session in the integrated terminal')};
             nativeTerminal.show(); updateState();
             void nativeTerminal.processId.then(pid=>{if (nativeTerminal===terminal) {termState.pid=pid;updateState();}});
         } else {
             launchStarted=performance.now();
-            runningVision = Boolean(opt.vision);
-            await session.start({...opt, vision:Boolean(opt.vision), instructions:instructionPrompt(opt.instructions), tuning, nativeSession, mode, snapshotFrequency:config().get('nativeSnapshotFrequency'), measureContext:true, savedUsage:nativeSession?lastUsage:undefined});
+            runningVision = key==='mistral' || Boolean(opt.vision);
+            await session.start({...opt, vision:runningVision, instructions:instructionPrompt(opt.instructions), tuning, nativeSession, mode, snapshotFrequency:config().get('nativeSnapshotFrequency'), measureContext:true, savedUsage:nativeSession?lastUsage:undefined});
         }
     }
     let cancelCapture=false;
     async function recordPrompt(text) {
-        if (splitBlock(text).images.length) chatHasImages = true;
         append('user',text);
         rememberPrompt(text);
         post({type:'promptRecorded',text:promptHistory[0],length:promptHistory.length});
@@ -1085,7 +1096,7 @@ function activate(context) {
         if (running && !(await allowInterrupt())) return;
         if (running) await stop();
         messages=[]; chatLines=savedLines(); turnStack=emptyStack();
-        chatHasImages=false; imageSaveNoticed=false;
+        imageSaveNoticed=false;
         await restartSession(running && !closing, asked);
         sync();
     }
@@ -1144,7 +1155,7 @@ function activate(context) {
     // Pick a GGUF file for the selected profile, from the file picker instead
     // of typing a path. Relative paths are kept when the models folder fits.
     async function browseModel() {
-        const setting = model==='qwen' ? 'qwenModel' : 'deepseekModel';
+        const setting = {qwen:'qwenModel', deepseek:'deepseekModel', mistral:'mistralModel'}[model];
         const settings = config();
         const modelsDir = settings.get('modelsDirectory');
         const start = modelsDir ? path.dirname(absolute(modelsDir,'modelsDirectory')) : session.state.cwd || vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
@@ -1435,7 +1446,7 @@ function activate(context) {
     const actions={
         configure:()=>vscode.commands.executeCommand('workbench.action.openSettings','@ext:proxima.proxima-code'),
         open:()=>vscode.commands.executeCommand("proximaView.focus"),
-        selectModel:key=>queue(()=>launch(key)), qwen:()=>queue(()=>launch('qwen')), deepseek:()=>queue(()=>launch('deepseek')),
+        selectModel:key=>queue(()=>launch(key)), qwen:()=>queue(()=>launch('qwen')), deepseek:()=>queue(()=>launch('deepseek')), mistral:()=>queue(()=>launch('mistral')),
         restart:()=>queue(()=>launch(model,Boolean(terminal),true)),
         stop:async()=>{stopAsked++;await stop();await saveChat();resumeText=resumeExcerpt();},
         interrupt:interruptTurn,
@@ -1493,7 +1504,7 @@ function activate(context) {
                 case 'ready': viewReady=true;post({type:'promptHistory',items:promptHistory});sync();for(const text of inserts.splice(0)) insert(text);break;
                 case 'searchChat': await searchChat();break;
                 case 'history': await queue(()=>historyAction(m.id));break;
-                case 'fresh': await queue(async()=>{if(!(await allowInterrupt()))return; await stop();await saveChat();chatId=require('node:crypto').randomUUID();resumeText='';nativeSession=undefined;lastUsage=undefined;archivedCwd='';messages=[];assistantId=undefined;clearDiffs();chatLines=savedLines();turnStack=emptyStack();chatHasImages=false;imageSaveNoticed=false;sync();});break;
+                case 'fresh': await queue(async()=>{if(!(await allowInterrupt()))return; await stop();await saveChat();chatId=require('node:crypto').randomUUID();resumeText='';nativeSession=undefined;lastUsage=undefined;archivedCwd='';messages=[];assistantId=undefined;clearDiffs();chatLines=savedLines();turnStack=emptyStack();imageSaveNoticed=false;sync();});break;
                 case 'language':
                     await queue(async()=>{
                         if (!['auto','en','it'].includes(m.value)) return;

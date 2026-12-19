@@ -11,7 +11,7 @@
         if (className) node.className = className;
         return node;
     };
-    const names = {qwen: 'Qwen3.8 Flash Next', deepseek: 'DeepSeek V4 Flash'};
+    const names = {qwen: 'Qwen3.8 Flash Next', deepseek: 'DeepSeek V4 Flash', mistral: 'Mistral 5 Nano'};
     const phases = {
         stopped: t('Session stopped'), loading: t('Loading model'), ready: t('Ready'),
         busy: t('Working'), stopping: t('Stopping'), error: t('Error'), terminal: t('Native terminal open')
@@ -343,10 +343,15 @@
     function toolInfo(label) {
         const base = path => path.split('/').pop();
         let m;
+        // A saved run from an older agent may contain only the tool name.
+        if (label === 'read') return {icon:'read', kind:'read', text:t('Read')};
+        if (/^bash(_status|_stop)?$/.test(label)) return {icon:'term', kind:'term', text:label, mono:true};
+        if (/^(google_search|visit_page)$/.test(label)) return {icon:'web', kind:'web', text:label};
+        if (/^view_image\b/.test(label)) return {icon:'read', kind:'read', text:base(label.slice(11)) || label};
         if ((m = /^google\s+(?:query=)?(.*)$/i.exec(label))) return {icon:'web', kind:'web', text:m[1] || label, extra:''};
         if ((m = /^visit\s+(?:url=)?(\S+)/i.exec(label))) return {icon:'web', kind:'web', text:m[1].replace(/^https?:\/\//, '').replace(/\/$/, ''), extra:''};
         if (/^more\b/i.test(label)) return {icon:'read', kind:'read', text:t('Continue reading'), extra:'', more:true};
-        if ((m = /^Reading\s+(\S+)\s*(.*)$/i.exec(label))) return {icon:'read', kind:'read', text:base(m[1]), extra:/^\(whole file\)$/i.test(m[2]) ? '' : m[2]};
+        if ((m = /^Reading\s+(.+?)(?:\s+(\d+:(?:\d+|EOF)|\(whole file\)))?$/i.exec(label))) return {icon:'read', kind:'read', text:base(m[1]), extra:m[2] === '(whole file)' ? '' : m[2]};
         if ((m = /^(?:edit|write|create|patch|apply_patch|replace)\b\s*(\S+)?/i.exec(label))) return {icon:'edit', kind:'edit', text:m[1] ? base(m[1]) : label, extra:''};
         if ((m = /^\$\s*(.+)/.exec(label))) return {icon:'term', kind:'term', text:m[1], extra:'', mono:true};
         if ((m = /^(search|grep|find|glob|list|ls)\b\s*(.*)$/i.exec(label))) return {icon:'search', kind:'read', text:m[1], extra:m[2].replace(/\b(?:path|pattern|query)=/g, '')};
@@ -988,7 +993,7 @@
     }
     function finishLine(record, newline) {
         const line = (record.preview ? record.preview.textContent : '').replace(/\r$/, '');
-        if (record.assistant && line.startsWith(TOOL_PREFIX) && !record.code) {
+        if (record.assistant && !record.thinking && !record.running && line.startsWith(TOOL_PREFIX) && !record.code) {
             if (record.preview) record.preview.remove();
             record.preview = null; record.previewText = null;
             startTool(record, line.slice(TOOL_PREFIX.length).trim().replace(/\.\.\.$/, '').trim());
@@ -1096,13 +1101,13 @@
         }
         container.append(record.body);
     }
-    function startTool(record, label) {
+    function startTool(record, label, index) {
         if (!record.events) {
             const row = record.body.appendChild(el('p','tool-call'));
             row.textContent = label;
             return;
         }
-        if (record.executed) { record.tools = []; record.executed = false; }
+        if (!index && record.lastRun) { record.tools.clear(); record.lastRun = 0; }
         const details = el('details','tool');
         const info = toolInfo(label);
         details.dataset.kind = info.kind;
@@ -1120,8 +1125,7 @@
         const body = el('div','tool-body');
         details.append(summary, body);
         record.article.append(details);
-        record.tools.push({details, body, status, time, started: Date.now()});
-        record.mode = 'tool';
+        record.tools.set(index || record.tools.size + 1, {details, body, status, time, started: Date.now()});
         moveBody(record, body);
         record.mode = 'tool';
     }
@@ -1164,30 +1168,36 @@
         } else if (event === '/think') {
             closeThinking(record);
             moveBody(record, record.article);
-        } else if ((match = /^run (\d+)/.exec(event))) {
+        } else if ((match = /^run ([1-9]\d*) (\S+)$/.exec(event))) {
             endIgnoredCall(record);
-            const tool = record.tools[Number(match[1]) - 1];
-            if (!tool) return;
+            const index = Number(match[1]);
+            // Numbers restart each round. Mistral used to send only run/done.
+            // Never reuse a previous round's card or print output as Markdown.
+            record.events = true;
+            if (index <= record.lastRun) record.tools.clear();
+            if (!record.tools.has(index)) startTool(record, match[2], index);
+            const tool = record.tools.get(index);
+            record.lastRun = record.running = index;
             tool.details.classList.add('running');
             tool.started = Date.now();
             tool.status.setAttribute('aria-label', t('Running'));
             record.mode = 'tool';
             moveBody(record, tool.body);
             record.mode = 'tool';
-        } else if ((match = /^done (\d+)(.*)$/.exec(event))) {
-            const tool = record.tools[Number(match[1]) - 1];
-            if (tool) {
-                showResult(tool, match[2]);
-                tool.details.classList.remove('running');
-                tool.details.classList.add('done');
-                tool.status.innerHTML = glyph('check');
-                stamp(tool.time, Date.now() - tool.started);
-                markEmpty(tool.details);
-                tool.status.setAttribute('aria-label', t('Done'));
-            }
-            record.executed = true;
-            record.mode = 'text';
+        } else if ((match = /^done (\d+)( .*)?$/.exec(event)) && Number(match[1]) === record.running) {
+            const tool = record.tools.get(record.running);
+            // Flush even a final line without a newline in the tool's body.
             moveBody(record, record.article);
+            record.running = 0;
+            record.mode = 'text';
+            showResult(tool, match[2] || '');
+            const failed = !!tool.details.querySelector('.tool-result.err');
+            tool.details.classList.remove('running');
+            tool.details.classList.add('done');
+            tool.status.innerHTML = glyph(failed ? 'warn' : 'check');
+            stamp(tool.time, Date.now() - tool.started);
+            markEmpty(tool.details);
+            tool.status.setAttribute('aria-label', failed ? t('Error') : t('Done'));
         }
     }
     // Plain words for the tool errors people meet most.
@@ -1336,11 +1346,11 @@
         last.code = null;
         if (last.thinking) { closeThinking(last); }
         endIgnoredCall(last);
-        for (const tool of last.tools || []) tool.details.classList.remove('running');
+        for (const tool of last.tools.values()) tool.details.classList.remove('running');
         last.mode = 'text';
         sealBlock(last);
         if (last.assistant && last.events) {
-            for (const tool of last.tools || []) markEmpty(tool.details);
+            for (const tool of last.tools.values()) markEmpty(tool.details);
             groupSteps(last);
         }
         if (last.assistant && !last.actions && last.article.textContent.trim()) {
@@ -1407,7 +1417,7 @@
                 messages.append(group);
             }
             group.append(box);
-            record = {id:item.id, actions:null, lang:'', body, article:box, promptToggle, tools:[], mode:'text', events:false, executed:false, thinking:null, blocks:[], blockStart:0, offset:0, assistant:role==='assistant', displayed:0, limitNotice:null, code:null, fence:'', preview:null, previewText:null};
+            record = {id:item.id, actions:null, lang:'', body, article:box, promptToggle, tools:new Map(), mode:'text', events:false, lastRun:0, running:0, thinking:null, blocks:[], blockStart:0, offset:0, assistant:role==='assistant', displayed:0, limitNotice:null, code:null, fence:'', preview:null, previewText:null};
             if(role==='user' && !$('thread-title').dataset.named){
                 const heading = shown.split('\n')[0].slice(0,80) || baseName(item.images?.[0]?.path || item.files?.[0]?.path || '');
                 if (heading) { $('thread-title').dataset.full = heading; $('thread-title').dataset.named = '1'; }
@@ -1803,7 +1813,7 @@
             select.value=String(data.values[f.key]??f.initial);
             label.append(select); container.append(label);
         }
-        $('tuning-note').textContent=data.model==='qwen'?t('Automatic lets ds4 choose the cache budget. A size in GiB enables SSD streaming and sets the expert cache budget in RAM. Active context uses unified memory. Disk reads can slow generation.'):t('DeepSeek uses SSD streaming. A smaller expert cache leaves more RAM for context and can slow generation.');
+        $('tuning-note').textContent=data.model==='qwen'?t('Automatic lets ds4 choose the cache budget. A size in GiB enables SSD streaming and sets the expert cache budget in RAM. Active context uses unified memory. Disk reads can slow generation.'):data.model==='mistral'?t('Mistral 5 Nano includes vision and MTP. SSD streaming is optional; lower the context or enable streaming if memory pressure is high.'):t('DeepSeek uses SSD streaming. A smaller expert cache leaves more RAM for context and can slow generation.');
         $('tuning-form').querySelector('[type=submit]').disabled=false;
     }
     button('start', () => requestStart($('model').value));

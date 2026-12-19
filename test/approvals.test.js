@@ -2,22 +2,23 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { choices, AllowedKinds, BROWSER } = require('../src/approvals');
+const { choices, grantedByFullAccess, AllowedKinds, BROWSER } = require('../src/approvals');
 
 test('the choices put the safe answer first and offer the session once', () => {
-    const browser = choices(BROWSER, false);
-    assert.deepEqual(browser.map(choice => choice.key),
-        ['Deny', 'Allow Chrome', 'Allow Chrome for this session']);
-    assert.deepEqual(browser.map(choice => choice.allow), [false, true, true]);
-    assert.deepEqual(browser.map(choice => choice.remember), [false, false, true]);
-
-    const other = choices('command.run', false);
-    assert.deepEqual(other.map(choice => choice.key), ['Deny', 'Allow', 'Allow for this session']);
+    const first = choices(false);
+    assert.deepEqual(first.map(choice => choice.key), ['Deny', 'Allow', 'Allow for this session']);
+    assert.deepEqual(first.map(choice => choice.allow), [false, true, true]);
+    assert.deepEqual(first.map(choice => choice.remember), [false, false, true]);
 
     // Once the kind is allowed for the session the list stays short.
-    assert.deepEqual(choices(BROWSER, true).map(choice => choice.key), ['Deny', 'Allow Chrome']);
-    assert.deepEqual(choices('command.run', true).map(choice => choice.key), ['Deny', 'Allow']);
-    assert.ok(choices('command.run', true).every(choice => !choice.remember));
+    assert.deepEqual(choices(true).map(choice => choice.key), ['Deny', 'Allow']);
+    assert.ok(choices(true).every(choice => !choice.remember));
+});
+
+test('Full access covers Chrome and nothing it does not name', () => {
+    assert.equal(grantedByFullAccess(BROWSER), true);
+    assert.equal(grantedByFullAccess('command.run'), false);
+    assert.equal(grantedByFullAccess(''), false);
 });
 
 test('the session remembers a kind until the model stops', () => {

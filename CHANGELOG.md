@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- Mistral tool calls now produce collapsible cards with their results and errors. Existing conversations are rendered correctly from run/done events, and copying, exporting and resuming exclude tool output. Initial reads use 120 lines by default, with explicit ranges and whole-file reads still available. Compaction preserves verified findings with their file references.
+
+- Proxima now offers **Mistral 5 Nano** alongside Qwen3.8 and DeepSeek V4 Flash. Its 8K preset enables MTP, recognizes the model's embedded vision encoder and defaults to the balanced 64 GB GGUF.
+- **Full access** now includes Chrome, as its confirmation already said. The agent used to ask again at the first web search, and with nobody at the Mac every search and page was denied after 30 seconds. **Diagnostics** logs each start it allowed.
+- The notification that the agent is waiting for your permission closes when the request ends. It used to stay on screen after the request had timed out, asking for an answer nothing was waiting for. When the 30 seconds run out, a message now says that the request was denied and that the agent went on without it.
+- When the agent itself opened an image, the panel said after every turn that the native session could not be saved, without the reason. It now says once that the engine cannot save a chat with images yet, as it already did for the images you attach.
+
 ## 1.1.0
 
 - Qwen calls its tools reliably: the companion agent now gives it the markers of a tool call as the single tokens it was trained on, where they used to arrive in pieces and many calls were refused. A marker that Qwen only quotes, while it reasons or in the middle of a sentence, is text and no longer cuts the turn short. When Qwen ends its message while it is still reasoning, the agent closes the reasoning and lets it go on, instead of ending the turn with nothing done.

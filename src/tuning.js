@@ -1,19 +1,21 @@
 'use strict';
 
 function fieldsFor(model) {
-    if (!['qwen','deepseek'].includes(model)) throw Error('Unknown profile.');
+    if (!['qwen','deepseek','mistral'].includes(model)) throw Error('Unknown profile.');
     const qwen = model === 'qwen';
+    const mistral = model === 'mistral';
     const fields = [
-        {key:'context', title:'Context window · tokens', flag:'--ctx', initial:qwen?8192:16384, choices:[8192,12288,16384,24576,32768,65536,131072,...(qwen?[196608,262144]:[])]},
-        {key:'prefill', title:'Prefill chunk · tokens', flag:'--prefill-chunk', initial:qwen?1024:512, choices:[256,512,1024,2048]},
+        {key:'context', title:'Context window · tokens', flag:'--ctx', initial:qwen||mistral?8192:16384, choices:[8192,12288,16384,24576,32768,65536,131072,...(qwen?[196608,262144]:[])]},
+        {key:'prefill', title:'Prefill chunk · tokens', flag:'--prefill-chunk', initial:qwen?1024:mistral?2048:512, choices:[256,512,1024,2048]},
         {key:'power', title:'GPU power · %', flag:'--power', initial:100, choices:qwen?[100]:[50,75,90,100]}
     ];
     const budgets = [12,16,20,24,28,32];
     const labels = Object.fromEntries(budgets.map(gib => [gib, gib+' GiB']));
+    const streaming = qwen || mistral;
     fields.splice(1,0,{
-        key:qwen?'streaming':'cache', title:'SSD streaming · expert cache in RAM',
-        flag:'--ssd-streaming-cache-experts', initial:qwen?0:24,
-        choices:qwen?[0,1,...budgets]:budgets,
+        key:streaming?'streaming':'cache', title:'SSD streaming · expert cache in RAM',
+        flag:'--ssd-streaming-cache-experts', initial:qwen||mistral?0:24,
+        choices:streaming?[0,1,...budgets]:budgets,
         labels:{0:'Disabled',1:'Automatic',...labels}
     });
     return fields;

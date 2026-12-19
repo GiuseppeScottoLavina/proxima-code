@@ -8,7 +8,7 @@ The stock agent already provides the first two stderr markers and the stdin fram
 python3 scripts/build_interrupt.py /absolute/path/to/ds4 --patch docs/proxima-protocol.patch
 ```
 
-`docs/proxima-protocol.patch` is that diff for upstream revision `f9d70f7b2b962523c4d93624d1ff1651153031df`. A weekly CI job applies the patch to the latest upstream revision and compiles it (`build_interrupt.py --check`).
+`docs/proxima-protocol.patch` is that diff for upstream revision `e87db232f5a69b99e62ae00e659d3d18ff6b69d3`. A weekly CI job applies the patch to the latest upstream revision and compiles it (`build_interrupt.py --check`).
 
 ## Channels
 
@@ -54,7 +54,7 @@ A marker is a complete line that matches exactly. The reader passes partial line
 | `+PROXIMA_APPROVAL <kind> <hex>` | panel | Permission request. `kind` matches `[a-z][a-z0-9.-]{0,47}`, the message is up to 255 UTF-8 bytes, hex-encoded |
 | `+PROXIMA_WEB_APPROVAL` | panel | Legacy browser request without a message |
 
-A request that gets no answer within 30 seconds is denied. Interrupting or stopping the turn also denies it. The only `kind` in use today is `browser.start`.
+A request that gets no answer within 30 seconds is denied. Interrupting or stopping the turn also denies it. The only `kind` in use today is `browser.start`, which the panel allows at once in Full access, because the confirmation of that mode covers it.
 
 ### Environment
 
@@ -83,6 +83,8 @@ The panel-enabled agent writes events inline on stdout as `ESC ] 7770 ; <event> 
 | `events` | Added by the extension at the start of a reply from an event-capable agent |
 
 Tool calls are announced on stdout by lines starting with `🛠️ `, followed by their arguments, for example `edit` diffs as `- ` and `+ ` lines. The stock agent prints these lines too: the panel shows them as tool rows, but without events it cannot tell where a tool's output ends.
+
+Mistral 5 Nano announces validated tool batches before execution. The panel also creates tool cards from run events alone, including older saved conversations. Copy, export and resumed excerpts exclude tool output. Image calls emit the same lifecycle events.
 
 ### Trace lines
 

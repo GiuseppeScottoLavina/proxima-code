@@ -68,6 +68,11 @@ process.stdin.on('data', text => {
     stderr.write(WAITING+'\n');
     return;
   }
+  if (text.startsWith('unsaved ')) {
+    const why = text.startsWith('unsaved image') ? 'sessions containing images cannot be saved yet' : 'failed to create cache';
+    stderr.write('ds4-agent: session save failed: ' + why + '\n+PROXIMA_SAVE_FAILED\n' + WAITING + '\n');
+    return;
+  }
   if (text.startsWith('hold')) { stderr.write('holding\n'); return; }
   if (text.startsWith('escape')) {
     // A background command that outlives the agent and keeps its output pipes.
@@ -322,6 +327,48 @@ test('browser approval is explicit, scoped to the turn, and kept out of prompts'
   allowed.answer(true);
   await ready();
   await printed('browser denied\nbrowser allowed\n');
+});
+
+test('a failed save says whether an image is the reason', {timeout:10000}, async t => {
+  const {dir, cwd, session} = await setup(t);
+  const {once} = require('node:events');
+  await session.start({model:'deepseek',launcherDir:dir,cwd});
+  const ready = () => stateWhen(session, state => state.phase === 'ready');
+  await ready();
+  // The other reason comes last: an older line must not answer for it.
+  for (const [prompt, images] of [['unsaved image',true],['unsaved other',false]]) {
+    const failed = once(session,'nativeSaveFailed');
+    session.send(String(prompt));
+    assert.deepEqual((await failed)[0],{images});
+    await ready();
+  }
+});
+
+test('a request nobody answers is denied and says it expired', {timeout:10000}, async t => {
+  const {dir, cwd, session} = await setup(t);
+  const {once} = require('node:events');
+  await session.start({model:'deepseek',launcherDir:dir,cwd,mode:'full'});
+  const ready = () => stateWhen(session, state => state.phase === 'ready');
+  await ready();
+  // Only the 30 second timer of the request is shortened.
+  const real = global.setTimeout;
+  t.after(() => { global.setTimeout = real; });
+  global.setTimeout = /** @type {any} */ ((fn, ms, ...args) => real(fn, ms === 30000 ? 50 : ms, ...args));
+  const request = once(session,'approval');
+  session.send('other permission');
+  const [expired] = await request;
+  global.setTimeout = real;
+  await ready();
+  assert.equal(expired.signal.aborted,true);
+  assert.equal(expired.signal.reason,'expired');
+
+  const next = once(session,'approval');
+  session.send('other permission');
+  const [interrupted] = await next;
+  session.interrupt();
+  assert.equal(interrupted.signal.aborted,true);
+  assert.notEqual(interrupted.signal.reason,'expired','a stopped turn is not an unanswered request');
+  await ready();
 });
 
 test('session modes map to Seatbelt write and network policies', {skip: process.platform !== 'darwin'}, async t => {

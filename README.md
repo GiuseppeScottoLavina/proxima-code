@@ -3,7 +3,7 @@
 <p align="center"><img src="media/hero.png" alt="Proxima in VS Code: the multi-diff editor shows the three files changed in one turn, and the Proxima panel shows the reply, the list of changes and the engine status" width="880"></p>
 
 <p align="center"><strong>Run a coding agent entirely on your Mac.</strong><br>
-Proxima is a local AI coding agent for VS Code. It runs DeepSeek V4 Flash and Qwen3.8 Flash Next offline on Apple silicon through DwarfStar. You get a sandboxed agent, changes you can review and live engine metrics. You need no account and no API key, and your code never leaves the machine.</p>
+Proxima is a local AI coding agent for VS Code. It runs DeepSeek V4 Flash, Qwen3.8 Flash Next and Mistral 5 Nano offline on Apple silicon through DwarfStar. You get a sandboxed agent, changes you can review and live engine metrics. You need no account and no API key, and your code never leaves the machine.</p>
 
 <p align="center">
 <a href="https://github.com/GiuseppeScottoLavina/proxima-code/actions/workflows/check.yml"><img alt="Check" src="https://github.com/GiuseppeScottoLavina/proxima-code/actions/workflows/check.yml/badge.svg"></a>
@@ -20,7 +20,7 @@ Proxima is a local AI coding agent for VS Code. It runs DeepSeek V4 Flash and Qw
 - **Fully local.** The model runs on your Mac with Metal. Nothing goes to the cloud: not your prompts, not your code.
 - **Sandboxed by default.** In Edit mode the agent writes only inside your project and has no network access. Wider access is a deliberate choice you confirm.
 - **Every change reviewable.** Each turn ends with the files it changed and the lines it added and removed. Review them in one multi-diff editor, then keep them, undo the whole turn or restore a single file.
-- **Built for large local models.** DeepSeek V4 Flash streams its experts from the SSD, and Qwen3.8 Flash Next uses multi-token prediction. Proxima starts the agent at top disk priority and shows the memory, SSD and speed signals that explain a slowdown.
+- **Built for large local models.** DeepSeek V4 Flash streams its experts from the SSD, while Qwen3.8 Flash Next and Mistral 5 Nano use multi-token prediction. Nano also accepts images with its embedded vision encoder. Proxima starts the agent at top disk priority and shows the memory, SSD and speed signals that explain a slowdown.
 
 ## Four modes, one sandbox
 
@@ -29,16 +29,17 @@ Proxima is a local AI coding agent for VS Code. It runs DeepSeek V4 Flash and Qw
 | **Read** | Ask about the code | Read-only tools, no network |
 | **Plan** | Get a plan to review first | Same as Read. **Implement plan** then switches to Edit and carries it out |
 | **Edit** (default) | Let the agent change the project | All tools. Writes only inside the project, temporary folders and `~/.ds4`, no network |
-| **Full access** | Use the network, a browser or files elsewhere | Everything your account can do, after you confirm. Chrome starts only when you allow it |
+| **Full access** | Use the network, a browser or files elsewhere | Everything your account can do, Chrome included, after you confirm |
 
 The [security model](SECURITY.md) lists every limit. Read and Plan need the [companion agent](docs/manual.md#enable-cancellation-of-a-single-turn).
 
-## Two model profiles
+## Three model profiles
 
 | Profile | Strength | Default setup |
 | --- | --- | --- |
 | **DeepSeek V4 Flash** | The larger model, for harder tasks | Streams experts from the SSD with a 24 GiB cache in memory. 16K context |
 | **Qwen3.8 Flash Next** | The faster one | Embedded multi-token prediction, fully in memory. 8K context |
+| **Mistral 5 Nano** | Vision and agentic coding | Embedded vision and multi-token prediction. 8K context; balanced 64 GB GGUF |
 
 Context, prefill, expert cache and the other settings are kept per project in **Model settings**.
 
@@ -79,11 +80,12 @@ Context, prefill, expert cache and the other settings are kept per project in **
      "proxima.agentPath": "~/src/ds4/ds4-agent",
      "proxima.modelsDirectory": "~/Models",
      "proxima.qwenModel": "qwen/my-qwen.gguf",
-     "proxima.deepseekModel": "deepseek/my-deepseek.gguf"
+     "proxima.deepseekModel": "deepseek/my-deepseek.gguf",
+     "proxima.mistralModel": "NemoChonk-Nano-95B-A7B-Preview-Q8_0-MXFP4-Q2_K.gguf"
    }
    ```
 
-   Only the profile you start needs a model file. If the executable lives outside the engine checkout, set `proxima.engineDirectory` to the folder containing `metal/`.
+   Only the profile you start needs a model file. Mistral 5 Nano's default is the balanced 64 GB GGUF. If the executable lives outside the engine checkout, set `proxima.engineDirectory` to the folder containing `metal/`.
 
 3. Run **Proxima: Check Setup**. It verifies the executable, shaders, models and free disk space, and opens the setting to fix.
 4. Run **Proxima: Open Chat**, choose the profile, press ▶ and wait for **Ready**.

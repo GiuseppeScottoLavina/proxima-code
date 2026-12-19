@@ -116,7 +116,7 @@ test('every English string the extension can translate has an Italian entry', ()
 });
 
 test('a permission request offers the session choice and forgets it on stop', () => {
-    assert.match(extension, /approvalChoices\(kind, false\)/, 'the options must come from the shared choices module');
+    assert.match(extension, /approvalChoices\(false\)/, 'the options must come from the shared choices module');
     assert.match(extension, /approvals\.remembered\(kind\)/, 'an allowed kind must answer without asking again');
     assert.match(extension, /if \(selection\?\.remember\) approvals\.remember\(kind\);/, 'the session choice must be remembered');
     assert.match(extension, /\['stopped','error','stopping'\]\.includes\(s\.phase\)\)[^\n]*approvals\.clear\(\)/,

@@ -7,7 +7,8 @@ Open **User** settings and set these values. Paths may start with `~/`.
   "proxima.agentPath": "~/src/ds4/ds4-agent",
   "proxima.modelsDirectory": "~/Models",
   "proxima.qwenModel": "qwen/my-qwen.gguf",
-  "proxima.deepseekModel": "deepseek/my-deepseek.gguf"
+  "proxima.deepseekModel": "deepseek/my-deepseek.gguf",
+  "proxima.mistralModel": "NemoChonk-Nano-95B-A7B-Preview-Q8_0-MXFP4-Q2_K.gguf"
 }
 ```
 

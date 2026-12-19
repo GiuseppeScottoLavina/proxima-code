@@ -54,3 +54,14 @@ test('the stock agent still reports tools and new rounds without events', () => 
   activity.usage({ stage: 'generation', round: 1, generated: 1 });
   assert.equal(activity.current.kind, 'writing');
 });
+
+test('Mistral transcripts without headers keep tool output out of copied and resumed replies', () => {
+  const { answerText } = require('../src/activity');
+  const reply = E('events') + 'Checking.\n' +
+    E('run 1 bash') + 'minified CSS\n' + E('done 1 b=13') +
+    E('run 2 read') + E('done 2 b=120 read=1-4') +
+    E('think') + 'Internal reasoning' + E('/think') +
+    E('run 1 bash') + 'unfinished output';
+  assert.equal(answerText(reply), 'Checking.');
+  assert.equal(excerptText(reply).trim(), 'Checking.');
+});

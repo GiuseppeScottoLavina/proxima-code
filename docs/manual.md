@@ -11,9 +11,9 @@ Open the Command Palette and run **Proxima: Configure Paths**. Set runtime paths
 | `agentPath` | Absolute path to the executable, usually `ds4-agent`. The panel-enabled binary also works here. |
 | `engineDirectory` | Directory containing `metal/*.metal`. Defaults to the executable’s directory. |
 | `modelsDirectory` | Base directory for relative model filenames. Required only when a selected profile uses a relative GGUF path. |
-| `qwenModel`, `deepseekModel` | Exact GGUF file for each profile. Nested directories and absolute paths are supported. |
-| `qwenVisionModel` | Optional GGUF file with the vision encoder that lets Qwen open an image. Left empty, Proxima looks for `mmproj-Qwen3.8-Flash-Next-Q8_0.gguf` in the models folder and beside the model file, and starts without vision when it finds nothing. DeepSeek V4 Flash has no vision. |
-| `launcherDirectory` | Advanced alternative when `agentPath` is empty. Supply executable scripts named `agent-qwen` and `agent-deepseek`. Scripts own model paths, shaders and baseline flags. |
+| `qwenModel`, `deepseekModel`, `mistralModel` | Exact GGUF file for each profile. Nested directories and absolute paths are supported. Mistral defaults to `NemoChonk-Nano-95B-A7B-Preview-Q8_0-MXFP4-Q2_K.gguf`. |
+| `qwenVisionModel` | Optional GGUF file with the vision encoder that lets Qwen open an image. Left empty, Proxima looks for `mmproj-Qwen3.8-Flash-Next-Q8_0.gguf` in the models folder and beside the model file, and starts without vision when it finds nothing. Mistral 5 Nano includes its vision encoder in the model GGUF; DeepSeek V4 Flash has no vision. |
+| `launcherDirectory` | Advanced alternative when `agentPath` is empty. Supply executable scripts named `agent-qwen`, `agent-deepseek` and `agent-mistral`. Scripts own model paths, shaders and baseline flags. |
 | `language` | Panel language. **Auto** follows the VS Code display language for English and Italian and falls back to English. Use **Session options (…) → Language** to change the panel immediately between turns. Reload the window after editing the setting directly. |
 | `dynamicRendering` | On by default. Unloads completed reply blocks away from the viewport and restores them from a temporary disk cache when you scroll. |
 | `maxResponseCharacters` | Maximum characters shown per assistant response. Defaults to `0` (unlimited). Changes apply to the open chat and to saved chats when viewed. |
@@ -22,7 +22,7 @@ Open the Command Palette and run **Proxima: Configure Paths**. Set runtime paths
 | `autoOpenDiff` | Open the diff automatically when the turn changes exactly one text file. |
 | `notifyWhenDone` | On by default. Notify when a turn longer than 15 seconds ends, or the agent asks for permission, while VS Code is in the background. |
 
-Both the chat and the native terminal use the selected project as their working directory. In a multi-root workspace, the extension uses the active editor’s folder when there is one and otherwise asks you to choose. The Qwen custom launcher receives `--fast-code`; both custom launchers must forward appended arguments. Direct mode passes arguments to the executable without shell interpolation.
+Both the chat and the native terminal use the selected project as their working directory. In a multi-root workspace, the extension uses the active editor’s folder when there is one and otherwise asks you to choose. The Qwen custom launcher receives `--fast-code`; all custom launchers must forward appended arguments. Direct mode passes arguments to the executable without shell interpolation.
 
 ## Model profiles and memory
 
@@ -30,10 +30,11 @@ Both the chat and the native terminal use the selected project as their working 
 | --- | --- |
 | Qwen3.8 Flash Next | Metal, 8,192 tokens, prefill 1,024, temperature 0, embedded MTP, SSD streaming disabled |
 | DeepSeek V4 Flash | Metal, 16,384 tokens, prefill 512, SSD streaming, 24 GiB expert cache |
+| Mistral 5 Nano | Metal, 8,192 tokens, prefill 2,048, embedded MTP and vision, SSD streaming disabled |
 
 Open **Model settings** and choose **Profile to configure**, the profile you want to edit. The selector in the chat composer chooses which profile starts. To apply saved settings in the open chat, stop the profile and start it again. **Restart** starts a fresh chat. **Restore defaults** brings back the profile’s initial values; save to keep them.
 
-Qwen supports automatic or explicit expert-cache budgets while streaming. Streaming reads expert weights from disk and keeps an expert cache in RAM. The active context still needs unified memory. Available RAM, quantization, model support and other running apps decide which context sizes fit.
+Qwen and Mistral support optional SSD streaming with automatic or explicit expert-cache budgets. Streaming reads expert weights from disk and keeps an expert cache in RAM. The active context still needs unified memory. Available RAM, quantization, model support and other running apps decide which context sizes fit.
 
 ## Session modes
 
@@ -44,7 +45,7 @@ Choose **Session options (…) → Session mode**, or run **Proxima: Set Session
 | **Read** | Ask questions about the code | Read-only tools. No writes outside temporary folders and `~/.ds4`, no network |
 | **Plan** | Get an implementation plan to review | Same limits as Read; the prompt asks for a plan and waits for approval |
 | **Edit** (default) | Let the agent change the project | All tools. Writes only inside the project, temporary folders and `~/.ds4`, no network |
-| **Full access** | Tasks that need the network, the browser or files outside the project | Everything your account can do. Chrome starts only after you approve the request |
+| **Full access** | Tasks that need the network, the browser or files outside the project | Everything your account can do, Chrome included, once you confirm the mode |
 
 After a reply in Plan mode, **Implement plan** switches to Edit (with the usual confirmation), restores the session and asks the agent to carry out the plan.
 
@@ -56,7 +57,7 @@ Tools you installed inside your home folder are hidden with the rest of it: a No
 
 ### Permission requests
 
-In Full access, the panel shows native permission requests from the panel-enabled agent. Today the agent asks before it starts its Chrome research browser: choose **Allow Chrome** or **Deny**. Other request types show the native question with **Allow** or **Deny**. Choose the **… for this session** option and the same kind of request is answered for you until the model stops — the log shows what was allowed automatically, and a new model run asks again. Dismissing the request, waiting 30 seconds or stopping the turn denies it. The agent keeps Chrome open after the session ends; close its window when you are done. With a stock agent, use **New native terminal** for interactive approval.
+Confirming Full access also lets the agent start its Chrome research browser, so a web search does not stop to ask, even while you are away; **Diagnostics** logs each start it allowed. Chrome is the only thing the agent asks about today. Any other request type shows the native question with **Allow** or **Deny**. Choose the **… for this session** option and the same kind of request is answered for you until the model stops — the log shows what was allowed automatically, and a new model run asks again. Dismissing the request, waiting 30 seconds or stopping the turn denies it; when the 30 seconds run out, a message says that the request was denied and that the agent went on without it. The agent keeps Chrome open after the session ends; close its window when you are done. With a stock agent, use **New native terminal** for interactive approval.
 
 ### Project instructions
 
@@ -146,7 +147,7 @@ Each attachment is a chip above the composer: a thumbnail when it is an image, a
 
 The prompt gets the paths, with the images apart from the files to read from disk, because the model opens an image with `view_image` and reads a file with its own tools; a copy is marked as a copy, since the original is elsewhere. The message you sent shows the thumbnails instead of the paths, the size of a chip in the composer. The row of them keeps its place inside the message, under the button that opens a long prompt, and what the bubble cannot hold is one scroll away; open the prompt and the row is shown whole. The paths stay out of the chat title and out of the exported Markdown.
 
-Only Qwen can see images, and only with its vision encoder: see `proxima.qwenVisionModel` and **Proxima: Check Setup**, which warns while the encoder is missing and prints the command that fetches it. A model that cannot see images still takes the attachment, and the chip says the model cannot see it; switching models says it again. The engine cannot save the native session of a chat that uses images, so such a chat starts again from the recent text, and the panel says so once.
+Qwen can see images with its separate vision encoder; **Mistral 5 Nano** includes its vision encoder in the model GGUF. See `proxima.qwenVisionModel` and **Proxima: Check Setup** for Qwen: the check warns while its encoder is missing and prints the command that fetches it. DeepSeek V4 Flash has no vision. A model that cannot see images still takes the attachment, and the chip says the model cannot see it; switching models says it again. The engine cannot save the native session of a chat that uses images, whether you attached them or the agent opened one with `view_image`, so such a chat starts again from the recent text, and the panel says so once.
 
 ### Dictation
 
@@ -173,7 +174,7 @@ Restoring asks for confirmation. It checks the file against the captured result 
 
 ## Enable cancellation of a single turn
 
-A stock engine can run the chat. For in-process cancellation, queued follow-ups, session modes, snapshots and permission requests, build the companion binary locally. The patch was developed against DwarfStar revision `f9d70f7b2b962523c4d93624d1ff1651153031df`. Start with a fully built Metal checkout of that revision and its object files. From the extension sources run:
+A stock engine can run the chat. For in-process cancellation, queued follow-ups, session modes, snapshots and permission requests, build the companion binary locally. The Mistral-compatible patch targets DwarfStar revision `e87db232f5a69b99e62ae00e659d3d18ff6b69d3`. Start with a fully built Metal checkout of that revision and its object files. From the extension sources run:
 
 ```sh
 python3 scripts/build_interrupt.py /absolute/path/to/ds4

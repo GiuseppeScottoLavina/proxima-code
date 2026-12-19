@@ -11,7 +11,7 @@
   "extensionKind": [
     "ui"
   ],
-  "keywords": ["ai", "coding agent", "local llm", "offline", "deepseek", "qwen", "apple silicon", "metal", "macos", "privacy", "sandbox", "copilot alternative", "on-device", "gguf", "dwarfstar"],
+  "keywords": ["ai", "coding agent", "local llm", "offline", "deepseek", "qwen", "mistral", "apple silicon", "metal", "macos", "privacy", "sandbox", "copilot alternative", "on-device", "gguf", "dwarfstar"],
   "categories": [
     "AI",
     "Machine Learning",
@@ -68,6 +68,11 @@
       {
         "command": "proxima.deepseek",
         "title": "%deepseek.title%",
+        "category": "%category%"
+      },
+      {
+        "command": "proxima.mistral",
+        "title": "%mistral.title%",
         "category": "%category%"
       },
       {
@@ -264,6 +269,12 @@
           "scope": "machine",
           "default": "",
           "description": "%deepseekModel.description%"
+        },
+        "proxima.mistralModel": {
+          "type": "string",
+          "scope": "machine",
+          "default": "NemoChonk-Nano-95B-A7B-Preview-Q8_0-MXFP4-Q2_K.gguf",
+          "description": "%mistralModel.description%"
         },
         "proxima.maxResponseCharacters": {
           "type": "integer",

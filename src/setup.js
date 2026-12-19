@@ -77,7 +77,11 @@ async function checkSetup(config, host = {}) {
     }
 
     let anyModel = false, qwenDir;
-    const profiles = [{setting:'qwenModel', label:'Qwen3.8 Flash Next model', streaming:false}, {setting:'deepseekModel', label:'DeepSeek V4 Flash model', streaming:true}];
+    const profiles = [
+        {setting:'qwenModel', label:'Qwen3.8 Flash Next model', streaming:false},
+        {setting:'deepseekModel', label:'DeepSeek V4 Flash model', streaming:true},
+        {setting:'mistralModel', label:'Mistral 5 Nano model', streaming:false}
+    ];
     for (const {setting, label, streaming} of profiles) {
         const selected = config.get(setting);
         if (!selected) { add('warn', label, 'Not set. Only needed to start this profile.', setting); continue; }

@@ -1,7 +1,8 @@
 """Build the panel's native agent using the local Metal build, without editing ds4.
 
-Usage: build_interrupt.py /path/to/ds4 [--patch OUT.patch | --check]
+Usage: build_interrupt.py /path/to/ds4 [--patch OUT.patch | --check | --test]
 With --patch, write the changes as a unified diff and skip the build.
+With --test, link the local objects and run protocol tests without a model.
 With --check, apply the patch and compile the patched source without
 linking. CI uses this against the latest upstream revision; it needs no
 prebuilt engine objects."""
@@ -223,11 +224,18 @@ static void agent_panel_result(char *event, size_t size, int index, const char *
     if (used < 0 || (size_t)used >= size) return;
     char *end = event + used;
     size_t left = size - (size_t)used;
-    if (!strncmp(text, "Tool error", 10)) {
+    int exit_code;
+    const char *line = strchr(text, '\\n');
+    if (!strncmp(text, "bash job=", 9) && line &&
+        sscanf(line + 1, "exit_status=%d", &exit_code) == 1 && exit_code != 0) {
+        snprintf(end, left, " err why=exit %d", exit_code);
+        return;
+    }
+    if (!strncmp(text, "Tool error", 10) || !strncmp(text, "Tool unavailable", 16)) {
         /* The reason, so the panel can say why: the text after "failed: ",
          * else after "Tool error:", first line, at most 48 bytes. */
         const char *why = strstr(text, "failed: ");
-        why = why ? why + 8 : text + 10;
+        why = why ? why + 8 : !strncmp(text, "Tool error", 10) ? text + 10 : text;
         while (*why == ':' || *why == ' ') why++;
         size_t len = strcspn(why, "\\n");
         if (len > 48) {
@@ -291,15 +299,112 @@ replace('            sr->in_think = false;\n            sr->renderer->in_think =
         '            sr->in_think = false;\n            sr->renderer->in_think = false;\n            agent_panel_think_close(sr->renderer->worker);\n')
 replace('            .in_think = in_think,\n        };\n        agent_edit_upto_forcer upto_forcer = {0};',
         '            .in_think = in_think,\n        };\n        if (in_think) agent_panel_think_open(w);\n        agent_edit_upto_forcer upto_forcer = {0};')
-replace('        char *res = agent_execute_tool_call(w, &calls->v[i]);\n',
-        """        char panel_event[96];
-        snprintf(panel_event, sizeof(panel_event), "run %d %s", i + 1,
-                 calls->v[i].name ? calls->v[i].name : "tool");
+# The names go in an OSC record. An unknown tool can have a model-supplied
+# name, so keep it from changing the record or exceeding the event buffer.
+dispatch = 'static char *agent_execute_tool_call(agent_worker *w, const agent_tool_call *call) {'
+replace(dispatch, r'''static const char *agent_panel_name(const agent_tool_call *call) {
+    const char *name = call->name;
+    if (!name || !*name || strlen(name) > 48 || name[strspn(name,
+            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-")])
+        return "tool";
+    return name;
+}
+
+''' + dispatch)
+replace('        agent_tool_observation_puts(&obs, hdr);\n',
+        """        agent_tool_observation_puts(&obs, hdr);
+        char panel_event[96];
+        snprintf(panel_event, sizeof(panel_event), "run %d %s", i + 1, agent_panel_name(&calls->v[i]));
         agent_panel_event(w, panel_event);
-        char *res = agent_execute_tool_call(w, &calls->v[i]);
+""")
+replace('            agent_tool_view_image(w, &calls->v[i], &obs);\n',
+        """            size_t offset = obs.parts[obs.part_count - 1].len;
+            agent_tool_view_image(w, &calls->v[i], &obs);
+            /* A successful image starts a new text part. Errors append to the old one. */
+            const char *result = obs.parts[obs.part_count - 1].text + (obs.image_count > before ? 0 : offset);
+            agent_panel_result(panel_event, sizeof(panel_event), i + 1, "view_image", result);
+            agent_panel_event(w, panel_event);
+""")
+replace('        char *res = agent_execute_tool_call(w, &calls->v[i]);\n',
+        """        char *res = agent_execute_tool_call(w, &calls->v[i]);
         agent_panel_result(panel_event, sizeof(panel_event), i + 1, calls->v[i].name, res);
         agent_panel_event(w, panel_event);
 """)
+replace('snprintf(header, sizeof(header), "\\n[tool:%s] unknown tool\\n", call->name);',
+        'snprintf(header, sizeof(header), "\\n[tool:%s] unknown tool\\n", agent_panel_name(call));')
+replace('    agent_publish(w, shown, strlen(shown));\n    agent_tool_observation_add_image',
+        '''    char *safe = agent_terminal_safe_text(shown, strlen(shown));
+    agent_publish(w, safe, strlen(safe));
+    free(safe);
+    agent_tool_observation_add_image''')
+
+# Older DwarfStar versions do not have Mistral. Keep their existing tool
+# renderer intact. In Tekken mode validation happens only at end of turn,
+# after the streaming visualizer's last chance to see a function name.
+if 'AGENT_TOOL_SYNTAX_MISTRAL5' in original:
+    observation = 'static agent_tool_observation agent_execute_tool_observation('
+    replace(observation, r'''/* Announce the complete, validated batch in execution order. Only display
+ * the target or a short command preview. Never print edit/write payloads. */
+static void agent_panel_mistral_header(agent_worker *w, const agent_tool_call *call) {
+    const char *name = agent_panel_name(call);
+    const char *path = agent_tool_arg_value(call, "path");
+    const char *arg = path;
+    const char *prefix = name;
+    if (!strcmp(name, "read") && path) prefix = "Reading";
+    else if (!strcmp(name, "bash")) {
+        prefix = "$";
+        arg = agent_tool_arg_value(call, "command");
+    } else if (!strcmp(name, "google_search") || !strcmp(name, "search")) {
+        if (!strcmp(name, "google_search")) prefix = "google";
+        arg = agent_tool_arg_value(call, "query");
+    } else if (!strcmp(name, "visit_page")) {
+        prefix = "visit";
+        arg = agent_tool_arg_value(call, "url");
+    } else if (!strcmp(name, "bash_status") || !strcmp(name, "bash_stop")) {
+        arg = agent_tool_arg_value(call, "job");
+    }
+    if (!arg) arg = "";
+    char label[320];
+    int n = snprintf(label, sizeof(label), "%s%s%s%s%s", prefix, *arg ? " " : "", arg,
+                     path && !strcmp(name, "search") ? " path=" : "",
+                     path && !strcmp(name, "search") ? path : "");
+    if (n < 0) return;
+    size_t len = strcspn(label, "\r\n");
+    if (len > 300) {
+        len = 300;
+        while (len && ((unsigned char)label[len] & 0xc0) == 0x80) len--;
+    }
+    for (size_t j = 0; j < len; j++)
+        if ((unsigned char)label[j] < 32 || label[j] == 127) label[j] = ' ';
+    label[len] = 0;
+    agent_publishf(w, "🛠️ %s%s\n", label, len < (size_t)n ? "…" : "");
+}
+
+''' + observation)
+    replace('    agent_tool_observation_init(&obs);\n    for (int i = 0; i < calls->len; i++) {',
+            '''    agent_tool_observation_init(&obs);
+    if (getenv("PROXIMA_SESSIONS") && ds4_engine_is_mistral5(w->engine))
+        for (int i = 0; i < calls->len; i++) agent_panel_mistral_header(w, &calls->v[i]);
+    for (int i = 0; i < calls->len; i++) {''')
+    # Keep explicit ranges, whole files and "more" intact. A first read on a
+    # large context otherwise returns 500 lines per file, often in one batch.
+    replace('    int count = agent_parse_int_default(agent_tool_arg_value(call, "max_lines"),\n'
+            '                                        agent_read_default_lines(w), 1, INT_MAX);',
+            '''    int initial = agent_read_default_lines(w);
+    if (getenv("PROXIMA_SESSIONS") && ds4_engine_is_mistral5(w->engine))
+        initial = AGENT_READ_DEFAULT_LINES_SMALL;
+    int count = agent_parse_int_default(agent_tool_arg_value(call, "max_lines"),
+                                        initial, 1, INT_MAX);''')
+    replace('    char *prompt_text = agent_compact_make_prompt(reason);',
+            r'''    char *prompt_text = agent_compact_make_prompt(reason);
+    if (getenv("PROXIMA_SESSIONS") && ds4_engine_is_mistral5(w->engine)) {
+        static const char evidence[] =
+            "\nFor each verified conclusion, preserve the finding and its file and line range. "
+            "Separate finished checks from unresolved questions so completed work can be reused.\n";
+        size_t used = strlen(prompt_text);
+        prompt_text = xrealloc(prompt_text, used + sizeof(evidence));
+        memcpy(prompt_text + used, evidence, sizeof(evidence));
+    }''')
 replace('    if (r->log_only) return;\n    if (!r->format_markdown || r->in_think) {',
         '    if (r->log_only) return;\n    if (r->in_think) agent_panel_think_char(c);\n    if (!r->format_markdown || r->in_think) {')
 # A tool call written inside the reasoning is hidden and not run: say so.
@@ -480,6 +585,9 @@ with TemporaryDirectory(dir=target.parent) as folder:
     src.write_text(source)
     compile_cmd, = [shlex.split(line) for line in commands if line.endswith(' -o ds4_agent.o ds4_agent.c')]
     link_cmd, = [shlex.split(line) for line in commands if ' -o ds4-agent ds4_agent.o ' in line]
+    if '--test' in sys.argv:
+        src = Path(__file__).resolve().parents[1] / 'test' / 'companion.c'
+        compile_cmd[-3:-3] = ['-Wno-unused-function','-I',folder]
     subprocess.run(compile_cmd[:-2]+[str(obj),str(src),'-I',str(root)],cwd=root,check=True)
     if '--check' in sys.argv:
         print('Panel patch applies and compiles against', root)
@@ -488,4 +596,7 @@ with TemporaryDirectory(dir=target.parent) as folder:
     link_cmd[link_cmd.index('ds4-agent')] = str(binary)
     link_cmd[link_cmd.index('ds4_agent.o')] = str(obj)
     subprocess.run(link_cmd,cwd=root,check=True)
+    if '--test' in sys.argv:
+        subprocess.run([str(binary)], cwd=folder, check=True)
+        sys.exit(0)
     binary.replace(target)
