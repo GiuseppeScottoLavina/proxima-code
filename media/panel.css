@@ -72,7 +72,7 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground); }
 #context-meter[data-available="false"] .track{stroke-dasharray:2 2}
 #hover-tip{position:fixed;z-index:99;pointer-events:none;white-space:pre-line;width:max-content;max-width:calc(100% - 8px);padding:5px 9px;border:1px solid var(--vscode-editorHoverWidget-border);border-radius:6px;background:var(--vscode-editorHoverWidget-background);color:var(--vscode-editorHoverWidget-foreground);box-shadow:0 2px 8px var(--vscode-widget-shadow);font-size:12px}
 
-body {--muted:var(--vscode-descriptionForeground);--line:color-mix(in srgb,currentColor 15%,transparent);--hover:var(--vscode-toolbar-hoverBackground);overflow:hidden}
+body {--muted:var(--vscode-descriptionForeground);--line:color-mix(in srgb,currentColor 15%,transparent);--hover:var(--vscode-toolbar-hoverBackground);--px-rail:var(--vscode-panel-border);--px-mark-run:var(--vscode-progressBar-background);--px-mark-pending:var(--vscode-descriptionForeground);--px-mark-ok:var(--vscode-testing-iconPassed,var(--vscode-charts-green));--px-mark-warn:var(--vscode-editorWarning-foreground);--px-mark-err:var(--vscode-errorForeground);--px-mark-rest:var(--vscode-disabledForeground);--px-meta:var(--vscode-descriptionForeground);--px-secondary:var(--muted);--px-hairline:var(--line);--px-motion:.8s;overflow:hidden}
 header{position:relative;padding:4px 8px;border:0;z-index:3}
 .toolbar,.compose-actions,.profile-row{display:flex;align-items:center;min-width:0;gap:2px}
 .toolbar strong{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-left:4px;font-size:13px;font-weight:550}
