@@ -891,7 +891,15 @@
 
     function sealBlock(record) {
         const blockElement = record.body;
-        if (!dynamicRendering || cacheFailed || !record.assistant || !blockElement.hasChildNodes()) return;
+        const active = blockElement.matches?.('details.tool.running, details.thinking.live') ||
+            blockElement.closest?.('details.tool.running, details.thinking.live') ||
+            blockElement.querySelector?.('details.tool.running, details.thinking.live');
+        // Details and step marks live outside the text allowlist. Leave their
+        // blocks untouched instead of restoring a mark without its state.
+        const flow = blockElement.matches?.('details, .step-mark, .ignored-call') ||
+            blockElement.closest?.('details, .step-mark, .ignored-call') ||
+            blockElement.querySelector?.('details, .step-mark, .ignored-call');
+        if (active || flow || !dynamicRendering || cacheFailed || !record.assistant || !blockElement.hasChildNodes()) return;
         const block = {element:blockElement,start:record.blockStart,end:record.offset,id:'render-'+blockNamespace+'-'+(++nextBlockId),near:true};
         cachedBlocks.set(block.id,block);
         blockByElement.set(blockElement,block);
@@ -1101,10 +1109,44 @@
         }
         container.append(record.body);
     }
+    const STEP_STATE_TEXT = {
+        running: 'Running', pending: 'Waiting', done: 'Done', error: 'Completed with errors',
+        interrupted: 'interrupted', ignored: 'Ignored', neutral: 'State unavailable'
+    };
+    function stepStateText(state) { return t(STEP_STATE_TEXT[state] || STEP_STATE_TEXT.neutral); }
+    function makeStepMark(state = 'neutral') {
+        const mark = el('span','step-mark');
+        mark.dataset.state = state;
+        mark.dataset.label = stepStateText(state);
+        mark.setAttribute('role','img');
+        mark.setAttribute('aria-label',stepStateText(state));
+        return mark;
+    }
+    function setStepState(node, state) {
+        const next = STEP_STATE_TEXT[state] ? state : 'neutral';
+        node.dataset.state = next;
+        const mark = node.querySelector('.step-mark');
+        if (mark) {
+            mark.dataset.state = next;
+            mark.dataset.label = stepStateText(next);
+            mark.setAttribute('aria-label',stepStateText(next));
+        }
+        const summary = node.querySelector(':scope > summary');
+        if (summary) {
+            const result = summary.querySelector('.tool-result')?.textContent;
+            const label = summary.dataset.stepLabel || summary.dataset.tip || '';
+            summary.setAttribute('aria-label',[label,result,stepStateText(next)].filter(Boolean).join(', '));
+        }
+    }
+    function flowTurn(record) { record.article.closest('.chat-turn')?.classList.add('flow'); }
     function startTool(record, label, index) {
+        flowTurn(record);
         if (!record.events) {
             const row = record.body.appendChild(el('p','tool-call'));
             row.textContent = label;
+            row.prepend(makeStepMark('neutral'));
+            setStepState(row,'neutral');
+            row.setAttribute('aria-label',label + ', ' + stepStateText('neutral'));
             return;
         }
         if (!index && record.lastRun) { record.tools.clear(); record.lastRun = 0; }
@@ -1114,18 +1156,20 @@
         if (info.more) details.dataset.more = '1';
         const summary = el('summary');
         summary.dataset.tip = label;
+        summary.dataset.stepLabel = label;
         summary.innerHTML = glyph(info.icon, info.kind);
         const name = el('span','tool-label' + (info.mono ? ' mono' : ''));
         name.textContent = info.text;
         if (info.extra) { const extra = el('span','tool-extra'); extra.textContent = info.extra; name.append(' ', extra); }
         const time = el('span','tool-time');
         const status = el('span','tool-state');
-        summary.append(name, time, status);
-        summary.setAttribute('aria-label', label);
+        summary.append(makeStepMark('pending'),name,time,status);
+        summary.setAttribute('aria-label',label);
         const body = el('div','tool-body');
         details.append(summary, body);
         record.article.append(details);
         record.tools.set(index || record.tools.size + 1, {details, body, status, time, started: Date.now()});
+        setStepState(details,'pending');
         moveBody(record, body);
         record.mode = 'tool';
     }
@@ -1140,9 +1184,11 @@
             const name = el('span','tool-label');
             name.textContent = t('Tool call written in the reasoning, ignored');
             const time = el('span','tool-time');
-            row.append(name, time);
+            row.append(makeStepMark('ignored'),name,time);
             row.dataset.tip = t('The model wrote a tool call inside its reasoning. The agent does not run calls written there, so the model has to repeat it after the reasoning.');
             row.tabIndex = 0;
+            setStepState(row,'ignored');
+            flowTurn(record);
             if (record.thinking) record.thinking.after(row);
             else { record.article.append(row); moveBody(record, record.article); }
             record.ignoredCall = {row, time, started: Date.now()};
@@ -1158,11 +1204,14 @@
             const name = el('span','tool-label');
             name.textContent = t('Reasoning');
             const time = el('span','tool-time');
-            summary.append(name, time);
+            summary.dataset.stepLabel = t('Reasoning');
+            summary.append(makeStepMark('running'),name,time);
             details.append(summary);
             details.dataset.started = String(Date.now());
             record.article.append(details);
             record.thinking = details;
+            setStepState(details,'running');
+            flowTurn(record);
             record.mode = 'text';
             moveBody(record, details);
         } else if (event === '/think') {
@@ -1179,6 +1228,7 @@
             const tool = record.tools.get(index);
             record.lastRun = record.running = index;
             tool.details.classList.add('running');
+            setStepState(tool.details,'running');
             tool.started = Date.now();
             tool.status.setAttribute('aria-label', t('Running'));
             record.mode = 'tool';
@@ -1187,17 +1237,19 @@
         } else if ((match = /^done (\d+)( .*)?$/.exec(event)) && Number(match[1]) === record.running) {
             const tool = record.tools.get(record.running);
             // Flush even a final line without a newline in the tool's body.
-            moveBody(record, record.article);
             record.running = 0;
             record.mode = 'text';
-            showResult(tool, match[2] || '');
-            const failed = !!tool.details.querySelector('.tool-result.err');
             tool.details.classList.remove('running');
+            moveBody(record, record.article);
+            const result = showResult(tool, match[2] || '');
+            const failed = !!tool.details.querySelector('.tool-result.err');
+            const interrupted = result?.why === 'interrupted' || tool.details.dataset.state === 'interrupted';
             tool.details.classList.add('done');
             tool.status.innerHTML = glyph(failed ? 'warn' : 'check');
             stamp(tool.time, Date.now() - tool.started);
             markEmpty(tool.details);
-            tool.status.setAttribute('aria-label', failed ? t('Error') : t('Done'));
+            tool.status.setAttribute('aria-label', interrupted ? t('interrupted') : failed ? t('Error') : t('Done'));
+            setStepState(tool.details,interrupted ? 'interrupted' : failed ? 'error' : 'done');
         }
     }
     // Plain words for the tool errors people meet most.
@@ -1230,18 +1282,21 @@
         } else if (f.entries !== undefined) text = plural(Number(f.entries), 'entry', 'entries') + (f.more ? '+' : '');
         else if (f.matches !== undefined) text = Number(f.matches) ? plural(Number(f.matches), 'match', 'matches') : t('no matches');
         const summary = tool.details.querySelector(':scope > summary');
+        if (f.why === 'interrupted') setStepState(tool.details,'interrupted');
+        else if (f.err) setStepState(tool.details,'error');
         const bytes = Number(f.b);
         if (f.why && summary) summary.dataset.tip = (summary.dataset.tip || '') + '\n' + t('Error') + ': ' + f.why;
         if (bytes > 0 && summary) {
             const size = bytes < 1024 ? bytes + ' B' : decimal(bytes / 1024) + ' KB';
             summary.dataset.tip = (summary.dataset.tip || '') + '\n' + t('Sent to the model') + ': ' + size;
         }
-        if (!text || !summary) return;
+        if (!text || !summary) return f;
         const result = el('span', 'tool-result' + (f.err ? ' err' : ''));
         result.textContent = text;
         if (typeof f.read === 'string') summary.querySelector('.tool-extra')?.remove();
         summary.querySelector('.tool-time').before(result);
-        summary.setAttribute('aria-label', summary.getAttribute('aria-label') + ', ' + text);
+        setStepState(tool.details,tool.details.dataset.state || 'running');
+        return f;
     }
     // A tool or reasoning block with no visible text: reads and lists show
     // their result only to the model, and a round can skip reasoning.
@@ -1270,7 +1325,7 @@
     }
     // After a turn, fold each run of two or more steps into one row of counters.
     function groupSteps(record) {
-        const isStep = node => node.matches?.('details.tool') && !node.classList.contains('live');
+        const isStep = node => node.matches?.('details.tool, details.thinking, div.ignored-call') && !node.classList.contains('live');
         let run = [];
         const flush = () => {
             if (run.length < 2) { run = []; return; }
@@ -1282,7 +1337,7 @@
                 const ms = Number(step.querySelector('.tool-time')?.dataset.ms) || 0;
                 total += ms;
                 if (step.classList.contains('thinking')) thinkMs += ms || 1;
-                else counts[step.dataset.kind in counts ? step.dataset.kind : 'other']++;
+                else if (!step.classList.contains('ignored-call')) counts[step.dataset.kind in counts ? step.dataset.kind : 'other']++;
             }
             const parts = [], tips = [];
             const add = (icon, cls, text, tip) => {
@@ -1297,16 +1352,22 @@
             if (counts.term) add('term', 'term', String(counts.term), counts.term + ' ' + t('commands'));
             if (counts.web) add('web', 'web', String(counts.web), counts.web + ' ' + t('web requests'));
             // Failures stay visible in the folded row.
-            const failed = run.filter(step => step.querySelector('.tool-result.err')).length;
+            const failed = run.filter(step => step.dataset.state === 'error' || (!step.dataset.state && step.querySelector('.tool-result.err'))).length;
             if (failed) add('warn', 'err', String(failed), failed + ' ' + (failed === 1 ? t('error') : t('errors')));
             if (counts.other) add('tools', 'other', String(counts.other), counts.other + ' ' + t('other tools'));
             const time = el('span','tool-time');
             stamp(time, total);
             summary.append(...parts, time);
             summary.dataset.tip = tips.join(' · ');
-            summary.setAttribute('aria-label', t('Steps') + ': ' + tips.join(', '));
+            const states = run.map(step => step.dataset.state || 'neutral');
+            const state = states.includes('running') ? 'running' : states.includes('interrupted') ? 'interrupted' :
+                states.includes('error') ? 'error' : states.includes('pending') ? 'pending' : states.every(item => item === 'ignored') ? 'ignored' :
+                states.every(item => item === 'done' || item === 'ignored') ? 'done' : 'neutral';
+            summary.prepend(makeStepMark(state));
+            summary.dataset.stepLabel = t('Steps') + ': ' + tips.join(', ');
             run[0].before(group);
             group.append(summary, ...run);
+            setStepState(group,state);
             run = [];
         };
         for (const node of [...record.article.children]) {
@@ -1323,6 +1384,7 @@
         if (!record.thinking) return;
         stamp(record.thinking.querySelector('.tool-time'), Date.now() - Number(record.thinking.dataset.started));
         record.thinking.classList.remove('live');
+        setStepState(record.thinking,'done');
         markEmpty(record.thinking);
         endIgnoredCall(record);
         record.thinking = null;
@@ -1346,7 +1408,11 @@
         last.code = null;
         if (last.thinking) { closeThinking(last); }
         endIgnoredCall(last);
-        for (const tool of last.tools.values()) tool.details.classList.remove('running');
+        last.running = 0;
+        for (const tool of last.tools.values()) {
+            tool.details.classList.remove('running');
+            if (tool.details.dataset.state === 'running' || tool.details.dataset.state === 'pending') setStepState(tool.details,'neutral');
+        }
         last.mode = 'text';
         sealBlock(last);
         if (last.assistant && last.events) {

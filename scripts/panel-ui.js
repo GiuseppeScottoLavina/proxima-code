@@ -63,6 +63,16 @@ const themes = {
         'list-hoverBackground': '#e8e8e8', 'widget-shadow': '#00000026'
     }
 };
+const highContrast = (base, light = false) => ({
+    ...base,
+    foreground: light ? '#000000' : '#ffffff', 'sideBar-background': light ? '#ffffff' : '#000000',
+    'sideBar-foreground': light ? '#000000' : '#ffffff', 'panel-border': light ? '#000000' : '#ffffff',
+    contrastBorder: light ? '#000000' : '#ffffff', descriptionForeground: light ? '#000000' : '#ffffff',
+    'editorWarning-foreground': light ? '#000000' : '#ffffff', errorForeground: light ? '#000000' : '#ffffff',
+    'testing-iconPassed': light ? '#000000' : '#ffffff', 'charts-green': light ? '#000000' : '#ffffff'
+});
+themes['vscode-high-contrast'] = highContrast(themes.dark);
+themes['vscode-high-contrast-light'] = highContrast(themes.light, true);
 
 const minute = 60_000, hour = 60 * minute, day = 24 * hour;
 const chats = () => [
@@ -75,8 +85,16 @@ const chats = () => [
 ];
 
 const now = Date.now();
-const syncFor = count => ({
-    type: 'sync', scrollToEnd: true, dynamicRendering: false, maxResponseCharacters: 0,
+const flowReply = () => [
+    '\x1b]7770;events\x07', 'Before\n',
+    '\x1b]7770;think\x07', 'Reasoning\n', '\x1b]7770;think-tool\x07', '\x1b]7770;/think\x07',
+    '🛠️ Reading src/a.js 1:200...\n', '\x1b]7770;run 1 read\x07', 'one\ntwo\n', '\x1b]7770;done 1 b=6\x07',
+    '\x1b]7770;run 2 bash\x07', 'ok\n', '\x1b]7770;done 2 b=2 err why=exit 7\x07',
+    '\x1b]7770;run 3 read\x07', '\x1b]7770;done 3 b=0 err why=interrupted\x07',
+    'After\n'
+].join('') + Array.from({ length: 240 }, (_, i) => 'Line ' + (i + 1)).join('\n') + '\n';
+const syncFor = (count, flow = false) => ({
+    type: 'sync', scrollToEnd: true, dynamicRendering: flow, maxResponseCharacters: 0,
     configured: true, model: 'deepseek', partial: false,
     state: {
         phase: 'ready', model: 'deepseek', mode: 'edit', selectedMode: 'edit', cwd: '/Users/you/projects/exporter',
@@ -88,7 +106,8 @@ const syncFor = count => ({
     system: { pressure: 'normal', ram: 64 * 2 ** 30, footprint: 41.3 * 2 ** 30, read: 0, firstRead: 0, swap: 0, swapStart: 0, readRate: 0, thermal: 'nominal' },
     messages: [
         { id: 1, role: 'user', text: 'Add a --json flag to the export command and document it.' },
-        { id: 2, role: 'assistant', text: 'I added a `--json` flag to the export command.\n\n- `src/commands/export.js:18` parses the flag\n- `src/format/json.js` is a new formatter\n\nAll **42 tests** pass.' }
+        { id: 2, role: 'assistant', text: 'I added a `--json` flag to the export command.\n\n- `src/commands/export.js:18` parses the flag\n- `src/format/json.js` is a new formatter\n\nAll **42 tests** pass.' },
+        ...(flow ? [{ id: 3, role: 'assistant', text: flowReply() }] : [])
     ],
     changes: Array.from({ length: count }, (_, i) => i % 3 === 0
         ? { relativePath: 'docs/cli.md', kind: 'modified', added: 9, removed: 1 }
@@ -104,8 +123,8 @@ function narrow(width) {
         '#history-pop{width:min(330px,calc(100% - 16px))}#tuning-dialog{width:min(340px,calc(100% - 16px))}</style>';
 }
 
-function page({ language, theme, width = 0, changes = 3, driver = true }) {
-    const sync = syncFor(changes);
+function page({ language, theme, width = 0, changes = 3, driver = true, flow = false }) {
+    const sync = syncFor(changes, flow);
     const vscode = { Uri: { joinPath: (base, name) => base + '/' + name } };
     const webview = { cspSource: 'file:', asWebviewUri: uri => ({ toString: () => String(uri) }) };
     const media = pathToFileURL(path.join(root, 'media')).href;
@@ -137,6 +156,9 @@ window.acquireVsCodeApi = () => {
     const picture = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
     window.__picture = picture;
     window.__gone = [];
+    const renderCache = new Map();
+    window.__cacheStores = 0;
+    window.__cacheReads = 0;
     // A second sync, for a test that wants to see what the panel asks then.
     window.__sync = () => send(${JSON.stringify(sync)});
     return { getState: () => state.current, setState(value) { state.current = value; sessionStorage.setItem('proxima-ui', JSON.stringify(value)); }, postMessage(m) {
@@ -170,6 +192,16 @@ window.acquireVsCodeApi = () => {
         if (m.type === 'history' && !m.id) setTimeout(() => send(listMessage()), 0);
         if (m.type === 'renameChat') { const chat = chats.find(item => item.id === m.id); if (chat) { chat.title = m.title; chat.named = true; } setTimeout(() => send(listMessage()), 0); }
         if (m.type === 'deleteChat') { const at = chats.findIndex(item => item.id === m.id); if (at >= 0) chats.splice(at, 1); setTimeout(() => send(listMessage()), 0); }
+        if (m.type === 'renderCacheStore') {
+            renderCache.set(m.id, m.html); window.__cacheStores++;
+            setTimeout(() => send({ type: 'renderCacheResult', id: m.id, storing: true }), 0);
+        }
+        if (m.type === 'renderCacheRead') {
+            window.__cacheReads++;
+            const html = renderCache.get(m.id);
+            setTimeout(() => send({ type: 'renderCacheResult', id: m.id, html: html || '', storing: false, failed: !html }), 0);
+        }
+        if (m.type === 'renderCacheReset') renderCache.clear();
     } };
 };</script>`;
     const driverScript = `<script>(function () {
@@ -236,12 +268,76 @@ const style = (el, prop) => getComputedStyle(el)[prop];
 const posted = type => window.__posted.filter(m => m.type === type);
 const key = (el, k) => el.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true }));
 const report = {};
+async function flowMain() {
+    await until('the flow transcript', () => {
+        const article = document.querySelector('article[data-message="3"]');
+        return !!article?.querySelector('details.steps') && article.querySelectorAll('.step-mark').length >= 6;
+    }, 3000);
+    await wait(30);
+    const article = document.querySelector('article[data-message="3"]');
+    const group = article.querySelector('details.steps');
+    article.scrollIntoView({ block: 'start' }); await wait(30);
+    const visible = el => el.getClientRects().length > 0 && el.getBoundingClientRect().width > 0;
+    const measure = () => {
+        const articleBox = box(article);
+        const rail = getComputedStyle(article, '::before');
+        const marks = [...article.querySelectorAll('.step-mark')].filter(visible);
+        const labels = [...article.querySelectorAll('.tool-label, .step-count')].filter(visible);
+        const firstMark = marks[0], firstLabel = labels[0];
+        const markBox = firstMark ? box(firstMark) : null, labelBox = firstLabel ? box(firstLabel) : null;
+        const lineHeight = firstLabel ? parseFloat(getComputedStyle(firstLabel).lineHeight) || 18 : 18;
+        const outside = [...article.querySelectorAll('summary, .tool-label, .step-count, .tool-result, .ignored-call, .step-mark')]
+            .filter(visible).filter(el => {
+                const r = el.getBoundingClientRect();
+                return r.right > articleBox.right + 1 || r.left < articleBox.left - 1;
+            }).map(el => el.className || el.tagName);
+        const overlaps = marks.filter(mark => labels.some(label => {
+            const a = mark.getBoundingClientRect(), b = label.getBoundingClientRect();
+            return a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+        })).length;
+        return {
+            article: articleBox, rail: { left: rail.left, width: rail.width, color: rail.backgroundColor },
+            paddingLeft: getComputedStyle(article).paddingLeft,
+            mark: markBox, label: labelBox,
+            summary: firstMark ? box(firstMark.parentElement) : null,
+            markStyle: firstMark ? { background: getComputedStyle(firstMark).backgroundColor, border: getComputedStyle(firstMark).border } : null,
+            alignment: markBox && labelBox ? Math.round(((markBox.y + markBox.h / 2) - (labelBox.y + Math.min(labelBox.h, lineHeight) / 2)) * 100) / 100 : null,
+            outside, overlaps, marks: marks.length, labels: labels.length
+        };
+    };
+    const folded = measure();
+    group.open = true; await wait(30);
+    const expanded = measure();
+    group.open = false;
+    const conversation = $('conversation');
+    conversation.scrollTop = conversation.scrollHeight; await wait(120);
+    conversation.scrollTop = 0; await wait(120);
+    article.scrollIntoView({ block: 'start' }); await wait(120);
+    const afterScroll = measure();
+    const steps = [...article.querySelectorAll('details.tool, details.thinking, div.ignored-call')];
+    report.flow = {
+        bodyClass: document.body.className, turnFlow: article.closest('.chat-turn').classList.contains('flow'),
+        folded, expanded, afterScroll, group: { state: group.dataset.state, open: group.open,
+            mark: group.querySelector(':scope > summary .step-mark')?.dataset.label,
+            aria: group.querySelector(':scope > summary')?.getAttribute('aria-label') },
+        steps: steps.map(step => ({ kind: step.className, state: step.dataset.state,
+            mark: step.querySelector('.step-mark')?.dataset.label,
+            aria: step.querySelector('.step-mark')?.getAttribute('aria-label') })),
+        marks: [...article.querySelectorAll('.step-mark')].map(mark => ({ state: mark.dataset.state, label: mark.dataset.label, aria: mark.getAttribute('aria-label') })),
+        cache: { stores: window.__cacheStores, reads: window.__cacheReads,
+            blocks: article.querySelectorAll('.render-block').length,
+            empty: article.querySelectorAll('.render-block:empty').length,
+            scrollTop: conversation.scrollTop, scrollHeight: conversation.scrollHeight, clientHeight: conversation.clientHeight }
+    };
+    return finish();
+}
 function finish() {
     report.waits = window.__waits || [];
     const pre = document.createElement('pre'); pre.id = 'report';
     document.body.append(pre); pre.textContent = JSON.stringify(report);
 }
 async function main() {
+    if (window.__flowMode) return flowMain();
     const stopAt = window.__stopAt || 'end';
     // The page draws itself from the first state the host sends, and the host
     // answers when the panel says it is ready: wait for the bar the measures
@@ -838,12 +934,14 @@ async function main() {
 }
 main().catch(e => { report.error = String((e && e.stack) || e); finish(); });
 })()</script>`;
+    const bodyClass = theme.startsWith('vscode-') ? ' class="' + theme + '"' : '';
     return panelHtml(vscode, webview, media, language, 'auto')
         .replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, '')
+        .replace('<body data-look="flow"', '<body' + bodyClass + ' data-look="flow"')
         .replace(/<script type="module" src="([^"]+)"><\/script>/, () => '<script>' + fs.readFileSync(path.join(root, 'media/panel.js'), 'utf8') + '</script>')
         .replace(/<link rel="stylesheet" href="([^"]+)">/, () => '<style>' + fs.readFileSync(path.join(root, 'media/panel.css'), 'utf8') + '</style>')
         .replace('</head>', tokens + (width && width < 500 ? narrow(width) : '') + mock + '</head>')
-        .replace('</body>', driver ? '<script>window.__stopAt = ' + JSON.stringify(process.env.STOP_AT || 'end') + ';</script>' + driverScript + '</body>' : '</body>');
+        .replace('</body>', driver ? '<script>window.__stopAt = ' + JSON.stringify(process.env.STOP_AT || 'end') + ';window.__flowMode = ' + JSON.stringify(flow) + ';</script>' + driverScript + '</body>' : '</body>');
 }
 
 // The bars are hidden by default, which is also how the harness hides a row of

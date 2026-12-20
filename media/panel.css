@@ -404,6 +404,24 @@ footer { position: relative; }
 @media (prefers-reduced-motion: reduce) { .message details.tool.running .tool-state { animation: none; } }
 .message details.tool > summary::-webkit-details-marker { display: none; }
 
+/* A compact rail derived from the steps already present in the transcript. */
+.chat-turn.flow .message[data-role=assistant]{position:relative;padding-left:20px}
+.chat-turn.flow .message[data-role=assistant]::before{content:"";position:absolute;left:8px;top:0;bottom:0;width:1px;background:var(--px-rail);pointer-events:none}
+.message details>summary,.message .ignored-call,.message .tool-call{position:relative}
+.message .step-mark{position:absolute;left:-16px;top:50%;width:9px;height:9px;margin-top:-4.5px;border-radius:50%;box-sizing:border-box;background:var(--px-step-color,var(--px-mark-rest));box-shadow:0 0 0 2px var(--vscode-editor-background);z-index:1}
+.message .step-mark::after{content:attr(data-label);position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+.message .step-mark[data-state=running]{--px-step-color:var(--px-mark-run)}
+.message .step-mark[data-state=pending]{--px-step-color:var(--px-mark-pending)}
+.message .step-mark[data-state=done]{--px-step-color:var(--px-mark-ok)}
+.message .step-mark[data-state=error]{--px-step-color:var(--px-mark-err)}
+.message .step-mark[data-state=interrupted]{--px-step-color:var(--px-mark-warn)}
+.message .step-mark[data-state=ignored]{--px-step-color:var(--px-mark-rest)}
+.message .step-mark[data-state=neutral]{--px-step-color:var(--px-mark-rest)}
+body.vscode-high-contrast,body.vscode-high-contrast-light{--px-rail:var(--vscode-contrastBorder,var(--vscode-foreground,CanvasText));--px-mark-run:var(--vscode-foreground,CanvasText);--px-mark-pending:var(--vscode-descriptionForeground,CanvasText);--px-mark-ok:var(--vscode-foreground,CanvasText);--px-mark-warn:var(--vscode-editorWarning-foreground,CanvasText);--px-mark-err:var(--vscode-errorForeground,CanvasText);--px-mark-rest:var(--vscode-descriptionForeground,CanvasText)}
+body.vscode-high-contrast .chat-turn.flow .message[data-role=assistant]::before,body.vscode-high-contrast-light .chat-turn.flow .message[data-role=assistant]::before{background:var(--vscode-contrastBorder,var(--vscode-foreground,CanvasText))}
+body.vscode-high-contrast .message .step-mark,body.vscode-high-contrast-light .message .step-mark{background:var(--vscode-foreground,CanvasText);border:1px solid var(--vscode-contrastBorder,CanvasText);box-shadow:0 0 0 2px var(--vscode-editor-background,Canvas)}
+@media(forced-colors:active){.chat-turn.flow .message[data-role=assistant]::before,.message .step-mark{background:CanvasText;border-color:CanvasText}}
+
 /* Syntax highlighting with theme debug-token colours, which every theme defines. */
 .codeblock .tok-k { color: var(--vscode-debugTokenExpression-boolean, #569cd6); }
 .codeblock .tok-s { color: var(--vscode-debugTokenExpression-string, #ce9178); }

@@ -43,7 +43,11 @@ const reports = skip ? {} : {
     // is the first thing around that could give them room.
     bars340: at('folds', { language: 'en', theme: 'dark', width: 340, height: 640, scrollbars: true }),
     bars520: at('folds', { language: 'en', theme: 'dark', width: 520, height: 1000, scrollbars: true }),
-    bars850: at('folds', { language: 'en', theme: 'dark', width: 850, height: 300, scrollbars: true })
+    bars850: at('folds', { language: 'en', theme: 'dark', width: 850, height: 300, scrollbars: true }),
+    flow: [240, 280, 320].flatMap(width => [
+        ['it', 'dark'], ['en', 'light'], ['it', 'vscode-high-contrast'], ['en', 'vscode-high-contrast-light']
+    ].map(([language, theme]) => Object.assign({ width, language, theme },
+        run({ language, theme, width, flow: true }))))
 };
 
 test('the chat list reads as a session list, in Italian', { skip }, () => {
@@ -688,6 +692,84 @@ test('a file the limit throws away is not lost in silence', { skip }, () => {
     assert.equal(limit.full.room, 0, 'a full message asks with no place left');
     assert.equal(limit.full.chips, 10, 'the drop lands on nothing');
     assert.match(limit.full.notice, /10/, 'and that is said too');
+});
+
+// The flow rail is measured with real events, not with a mock DOM. The same
+// fixture covers a folded group, an expanded group and a scroll through the
+// render cache in both languages and in the high-contrast themes.
+test('the flow rail keeps its marks, labels and geometry', { skip }, () => {
+    const checkGeometry = (measure, name, width) => {
+        assert.deepEqual(measure.outside, [], name + ': a mark or label left the message');
+        assert.equal(measure.overlaps, 0, name + ': marks or labels overlap');
+        assert.equal(measure.rail.left, '8px', name + ': the rail moved');
+        assert.equal(measure.rail.width, '1px', name + ': the rail is not one pixel wide');
+        assert.equal(measure.paddingLeft, '20px', name + ': the message does not reserve the rail');
+        assert.equal(measure.mark.w, 9, name + ': the mark is not nine pixels wide');
+        assert.equal(measure.mark.h, 9, name + ': the mark is not nine pixels high');
+        assert.ok(Math.abs(measure.alignment) <= 1.1, name + ': the mark is not on the first line: ' + measure.alignment);
+        assert.ok(Math.abs((measure.mark.x + measure.mark.w / 2) - (measure.article.x + 8.5)) <= 1,
+            name + ': the mark is not centred on the rail');
+        assert.ok(measure.article.left >= 0 && measure.article.right <= width,
+            name + ': the message leaves the panel');
+    };
+    for (const report of reports.flow) {
+        const name = report.language + ' ' + report.theme + ' ' + report.width + 'px';
+        assert.equal(report.error, undefined, String(report.error));
+        assert.ok(report.flow, name + ': the flow report is missing');
+        const flow = report.flow;
+        assert.equal(flow.turnFlow, true, name + ': the turn was not marked as flow');
+        assert.equal(flow.bodyClass, report.theme.startsWith('vscode-high-contrast') ? report.theme : '', name + ': theme class');
+        assert.equal(flow.group.state, 'interrupted', name + ': the group did not inherit the interruption');
+        assert.equal(flow.group.mark, report.language === 'it' ? 'interrotto' : 'interrupted', name + ': group label');
+        assert.deepEqual(flow.steps.map(step => step.state), ['done', 'ignored', 'done', 'error', 'interrupted'], name + ': step states');
+        assert.deepEqual(flow.steps.map(step => step.mark), report.language === 'it'
+            ? ['Completato', 'Ignorato', 'Completato', 'Completato con errori', 'interrotto']
+            : ['Done', 'Ignored', 'Done', 'Completed with errors', 'interrupted'], name + ': localized step labels');
+        assert.equal(flow.marks.length, 6, name + ': missing step or group marks');
+        for (const mark of flow.marks) {
+            assert.ok(mark.label && mark.aria === mark.label, name + ': a mark has no localized accessible label');
+        }
+        assert.match(flow.group.aria, report.language === 'it' ? /Passi:/ : /Steps:/, name + ': group aria-label');
+        assert.match(flow.group.aria, report.language === 'it' ? /1 errore/ : /1 error/, name + ': interrupted counted as an error');
+        checkGeometry(flow.folded, name + ' folded', report.width);
+        checkGeometry(flow.expanded, name + ' expanded', report.width);
+        checkGeometry(flow.afterScroll, name + ' after scroll', report.width);
+        assert.ok(flow.cache.stores > 0 && flow.cache.empty > 0, name + ': the scroll did not unload cached blocks: ' + JSON.stringify(flow.cache));
+        if (report.theme.startsWith('vscode-high-contrast')) {
+            assert.notEqual(flow.folded.markStyle.background, 'rgba(0, 0, 0, 0)', name + ': invisible high-contrast mark');
+            assert.match(flow.folded.markStyle.border, /solid/, name + ': high-contrast mark has no border');
+        }
+    }
+});
+
+test('the flow rail survives cached blocks being restored', { skip }, async () => {
+    const seen = await withPage({ language: 'it', theme: 'dark', width: 240, height: 860, flow: true }, async page => {
+        await page.waitFor('the flow transcript', `!!document.querySelector('article[data-message="3"] details.steps')`, 10000);
+        await page.waitFor('cached blocks', 'window.__cacheStores > 0', 5000);
+        await page.evaluate(`(() => { const conversation = document.getElementById('conversation'); conversation.scrollTop = conversation.scrollHeight; })()`);
+        await page.sleep(300);
+        await page.evaluate(`(() => { const conversation = document.getElementById('conversation'); conversation.scrollTop = 0; })()`);
+        await page.waitFor('cached blocks restored', 'window.__cacheReads > 0', 5000);
+        return page.evaluate(`(() => {
+            const article = document.querySelector('article[data-message="3"]');
+            const rail = getComputedStyle(article, '::before');
+            return {
+                reads: window.__cacheReads, stores: window.__cacheStores,
+                marks: article.querySelectorAll('.step-mark').length,
+                railLeft: rail.left, railWidth: rail.width,
+                padding: getComputedStyle(article).paddingLeft,
+                group: article.querySelector('details.steps').dataset.state,
+                right: article.getBoundingClientRect().right
+            };
+        })()`);
+    });
+    assert.ok(seen.reads > 0 && seen.stores > 0, 'the live scroll did not restore a cached block');
+    assert.equal(seen.marks, 6, 'restoring a block removed a flow mark');
+    assert.equal(seen.railLeft, '8px');
+    assert.equal(seen.railWidth, '1px');
+    assert.equal(seen.padding, '20px');
+    assert.equal(seen.group, 'interrupted');
+    assert.ok(seen.right <= 240, 'the restored transcript leaves the narrow panel');
 });
 
 // A measure taken too early is a measure of nothing at all: the chip the host
