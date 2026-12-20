@@ -1813,7 +1813,7 @@
             select.value=String(data.values[f.key]??f.initial);
             label.append(select); container.append(label);
         }
-        $('tuning-note').textContent=data.model==='qwen'?t('Automatic lets ds4 choose the cache budget. A size in GiB enables SSD streaming and sets the expert cache budget in RAM. Active context uses unified memory. Disk reads can slow generation.'):data.model==='mistral'?t('Mistral 5 Nano includes vision and MTP. SSD streaming is optional; lower the context or enable streaming if memory pressure is high.'):t('DeepSeek uses SSD streaming. A smaller expert cache leaves more RAM for context and can slow generation.');
+        $('tuning-note').textContent=data.model==='qwen'?t('Automatic lets ds4 choose the cache budget. A size in GiB enables SSD streaming and sets the expert cache budget in RAM. Active context uses unified memory. Disk reads can slow generation.'):data.model==='mistral'?t('Mistral 5 Nano includes vision and MTP. SSD streaming is optional; lower the context or enable streaming if memory pressure is high.'):t('DeepSeek V4 Flash 0731 requires resident weights for DSpark. Disable SSD streaming only if the model and support GGUF fit in RAM. V4.1 supports DSpark with SSD streaming.');
         $('tuning-form').querySelector('[type=submit]').disabled=false;
     }
     button('start', () => requestStart($('model').value));

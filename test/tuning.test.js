@@ -51,3 +51,11 @@ test('embedded MTP is configurable per profile in direct and custom launchers',(
  assert.throws(()=>overrides('deepseek',{mtp:1}));
  assert.deepEqual(modelArgs('deepseek',['--ssd-streaming'],{}),['--ssd-streaming']);
 });
+
+test('DeepSeek DSpark defaults off and resident mode removes the SSD flags',()=>{
+ assert.equal(fieldsFor('deepseek').find(f=>f.key==='dspark').initial,0);
+ const base=['--model','target.gguf','--ssd-streaming','--ssd-streaming-cache-experts','24GB','--dspark','--mtp-model','support.gguf'];
+ assert.deepEqual(modelArgs('deepseek',base,{dspark:1,cache:0}),['--model','target.gguf','--dspark','--mtp-model','support.gguf']);
+ assert.deepEqual(modelArgs('deepseek',base,{dspark:1}),base);
+ assert.deepEqual(modelArgs('deepseek',[],{cache:0}),['--no-ssd-streaming']);
+});

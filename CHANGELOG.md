@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- DeepSeek Model settings now offer optional DSpark speculation and resident execution. Configure the matching support GGUF with `proxima.deepseekDsparkModel`. DSpark is disabled by default, and Proxima checks resident memory requirements before launch. The 0731 checkpoint requires resident weights, while V4.1 can use SSD streaming with its own support file.
+
 - Update the companion for DwarfStar `dd23541a` and its revised reasoning renderer. Model settings now offer an embedded MTP switch (off by default) for Qwen and Mistral, applied to both launch paths.
 
 - Mistral tool calls now produce collapsible cards with their results and errors. Existing conversations are rendered correctly from run/done events, and copying, exporting and resuming exclude tool output. Initial reads use 120 lines by default, with explicit ranges and whole-file reads still available. Compaction preserves verified findings with their file references.

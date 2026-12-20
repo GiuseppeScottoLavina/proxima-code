@@ -24,6 +24,7 @@
   "qwenModel.description": "Qwen3.8 Flash Next GGUF file, absolute or relative to modelsDirectory.",
   "qwenVisionModel.description": "Vision encoder for Qwen3.8 Flash Next, absolute or relative to modelsDirectory. Left empty, it is looked for in modelsDirectory; without it Qwen answers in text only and cannot open images.",
   "deepseekModel.description": "DeepSeek V4 Flash GGUF file, absolute or relative to modelsDirectory.",
+  "deepseekDsparkModel.description": "Optional matching DeepSeek DSpark support GGUF, absolute or relative to modelsDirectory. Used only when DSpark is enabled in Model settings.",
   "mistralModel.description": "Mistral 5 Nano GGUF file, absolute or relative to modelsDirectory. The default is the 64 GB balanced model with embedded vision.",
   "maxResponseCharacters.markdownDescription": "Maximum characters displayed per assistant response. Use `0` for unlimited. Saved chats always keep the complete response received from the agent.",
   "language.description": "Language of the Proxima panel. Auto follows the VS Code display language when supported. Reload the window after changing this setting.",

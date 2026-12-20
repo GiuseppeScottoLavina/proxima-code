@@ -2,7 +2,7 @@
 const vscode = require('vscode');
 const {loadHistory,checkpoint,recentTranscript,messageText,removeCheckpoint,placeChat,renameCheckpoint,savedContext}=require('./history');
 const path = require('node:path');
-const {directProfile,absolute,visionEncoder,visionArgs,readableFolders} = require('./installation');
+const {directProfile,absolute,dsparkOptions,visionEncoder,visionArgs,readableFolders} = require('./installation');
 const fs = require('node:fs/promises');
 const { stripVTControlCharacters } = require('node:util');
 const {StreamParser,TurnActivity,visibleText,excerptText,answerText}=require('./activity');
@@ -413,6 +413,8 @@ function activate(context) {
         // has no vision and the engine refuses to start when it gets one.
         const encoder = await visionEncoder(config(),key,profile.modelFile && path.dirname(profile.modelFile));
         if (encoder.error) throw Error(t('Vision encoder: ')+encoder.error);
+        const tuning = readSaved(key,context.workspaceState.get("tuning."+key,{}));
+        const dspark = key === "deepseek" ? await dsparkOptions(config(),profile.modelFile,tuning) : {};
         // The encoder sits with the models and the pasted files sit under the
         // home, so both are hidden by this setting unless named with the rest.
         const readable = config().get('hideHomeFromAgent',false) ? readableFolders({
@@ -420,6 +422,7 @@ function activate(context) {
             launcher: launcherFile && path.dirname(launcherFile),
             model: profile.modelFile && path.dirname(profile.modelFile),
             encoder: encoder.file && path.dirname(encoder.file),
+            support: dspark.file && path.dirname(dspark.file),
             attachments: attachmentsDir
         }) : undefined;
         const instructions = await readInstructions(cwd,{
@@ -427,8 +430,8 @@ function activate(context) {
             maxBytes: config().get('instructionsBytes',8192)
         }).catch(error=>{ throw Error(t('Project instructions: ')+error.message); });
         return { model:key, launcherDir:dir, ...profile,
-            baseArgs:[...profile.baseArgs, ...visionArgs(key,encoder.file)],
-            cwd, protectedRoot, readable, instructions, vision:encoder.file };
+            baseArgs:[...profile.baseArgs, ...visionArgs(key,encoder.file), ...(dspark.args || [])],
+            cwd, protectedRoot, readable, instructions, vision:encoder.file, dspark:dspark.file, tuning };
     }
     function diffUris(index) {
         const { relativePath, before, after } = changes[index];
@@ -722,8 +725,9 @@ function activate(context) {
         if (opt.readable) log.appendLine('Agent file reads limited to the project (proxima.hideHomeFromAgent).');
         visionCache[key] = key==='mistral' || Boolean(opt.vision);
         if (opt.vision) log.appendLine('Vision encoder: '+opt.vision);
+        if (opt.dspark) log.appendLine('DSpark support: '+opt.dspark);
         if (opt.protectedRoot) showNotice(t("Read-only ds4 checkout · outbound network disabled for this session."));
-        const tuning=context.workspaceState.get('tuning.'+key,{});
+        const tuning=opt.tuning;
         // The last check before a process appears: a Stop that arrived while the
         // old agent was closing must not be answered with a new agent starting.
         if (asked !== stopAsked) return;

@@ -43,7 +43,9 @@ The [security model](SECURITY.md) lists every limit. Read and Plan need the [com
 
 Context, prefill, expert cache and the other settings are kept per project in **Model settings**.
 
-**Multi-token prediction (MTP)** in Model settings enables or disables embedded speculation for Qwen3.8 Flash Next and Mistral 5 Nano. It defaults to disabled and applies at the next launch, including the native terminal. DeepSeek V4 Flash requires a matching external DSpark support GGUF and compatible memory configuration, so its SSD profile does not expose this embedded MTP switch. Custom launchers must forward the arguments and use the updated companion for `--no-mtp`.
+**Multi-token prediction (MTP)** in Model settings enables embedded speculation for Qwen3.8 Flash Next and Mistral 5 Nano. The **DSpark speculative decoding** switch for DeepSeek uses a separate, matching support GGUF configured by `proxima.deepseekDsparkModel` (absolute path or relative to Models Directory). Both switches default to disabled and apply at the next launch, including the native terminal. Custom launchers must forward the arguments and use the updated companion for `--no-mtp` and `--no-ssd-streaming`.
+
+For DeepSeek V4 Flash 0731, run `./download_model.sh ds4f-dspark` in the DwarfStar checkout. The default support filename is `DeepSeek-V4-Flash-DSpark-support-0731.gguf`. This model requires fully resident target weights when DSpark is enabled. Choose Disabled for the expert cache only on a Mac with enough RAM for both GGUF files and runtime state. DeepSeek V4.1 Flash supports DSpark with SSD streaming and requires its own compatible support GGUF. See [DwarfStar speculative decoding](https://github.com/antirez/ds4/blob/dd23541a2df726dae82fbba1cbb4fb233a6e5f02/docs/SPECULATIVE_DECODING.md).
 
 
 ## Features

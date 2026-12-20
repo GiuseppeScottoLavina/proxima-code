@@ -194,6 +194,11 @@ replace('        } else if (!strcmp(arg, "--mtp")) {',
         '            c.engine.glm_mtp = false;\n'
         '            c.engine.glm_mtp_timing = false;\n'
         '        } else if (!strcmp(arg, "--mtp")) {')
+# A custom DeepSeek launcher can set the streaming flag before the panel.
+replace('        } else if (!strcmp(arg, "--ssd-streaming")) {',
+        '        } else if (!strcmp(arg, "--no-ssd-streaming")) {\n'
+        '            c.engine.ssd_streaming = false;\n'
+        '        } else if (!strcmp(arg, "--ssd-streaming")) {')
 # Live activity events for the panel, written inline on stdout so they stay
 # ordered with the text: ESC ] 7770 ; <event> BEL. Enabled by PROXIMA_SESSIONS.
 replace('static void renderer_reset_color(agent_token_renderer *r) {',

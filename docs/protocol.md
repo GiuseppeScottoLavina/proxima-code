@@ -86,6 +86,8 @@ Tool calls are announced on stdout by lines starting with `🛠️ `, followed b
 
 Mistral 5 Nano announces validated tool batches before execution. The panel also creates tool cards from run events alone, including older saved conversations. Copy, export and resumed excerpts exclude tool output. Image calls emit the same lifecycle events.
 
+The companion accepts `--no-mtp` and `--no-ssd-streaming` to override flags supplied by custom launchers. DSpark uses the native `--dspark --mtp-model FILE` arguments.
+
 ### Trace lines
 
 `src/context-usage.js` reads only the first 160 characters of each trace line. It matches the timestamp plus these events: `agent worker start ctx=`, `tokens label=initial_system_prompt|compacted_transcript`, `prefill tool_round=`, `prefill sync done`, `token index=`, `generation finished` and `compaction summary prefix=`. The trace is a debug format. If upstream changes it, the context ring and speed display stop updating. Chat is not affected.

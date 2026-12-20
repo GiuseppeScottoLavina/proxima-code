@@ -50,6 +50,59 @@ async function directProfile(config, model) {
         ['--ssd-streaming','--ssd-streaming-cache-experts','24GB','--ctx','16384','--prefill-chunk','512'];
     return {launcher,runtime,env,modelFile:weights,baseArgs:['--metal','--model',weights,...profile]};
 }
+// Architecture is near the start of the GGUFs distributed by DwarfStar.
+// Check the length-prefixed metadata entry; ds4 still validates the full file.
+async function ggufArchitecture(filename) {
+    const fd = await fs.open(filename, 'r');
+    try {
+        const bytes = Buffer.alloc(65536);
+        const {bytesRead} = await fd.read(bytes, 0, bytes.length, 0);
+        const header = bytes.subarray(0,bytesRead);
+        if (header.length < 24 || header.toString('ascii',0,4) !== 'GGUF')
+            throw Error('Expected a GGUF file: '+filename);
+        const key = Buffer.from('general.architecture');
+        const prefix = Buffer.alloc(8);
+        prefix.writeBigUInt64LE(BigInt(key.length));
+        const start = header.indexOf(Buffer.concat([prefix,key]),24);
+        if (start < 0) return undefined;
+        const offset = start + prefix.length + key.length;
+        if (offset+12 > header.length || header.readUInt32LE(offset) !== 8) return undefined;
+        const length = header.readBigUInt64LE(offset+4);
+        if (length > BigInt(header.length-offset-12)) return undefined;
+        return header.toString('utf8',offset+12,offset+12+Number(length));
+    } finally { await fd.close(); }
+}
+
+/**
+ * Resolve the optional matching support model only when DSpark is enabled.
+ * ds4 checks the checkpoint and tensor layout on startup.
+ */
+async function dsparkOptions(config, modelFile, tuning = {}, memory = os.totalmem()) {
+    if (tuning.dspark !== 1) return {};
+    const setting = 'deepseekDsparkModel';
+    const selected = config.get(setting) || 'DeepSeek-V4-Flash-DSpark-support-0731.gguf';
+    const candidate = path.isAbsolute(selected) || selected.startsWith('~/')
+        ? absolute(selected, setting)
+        : path.join(absolute(config.get('modelsDirectory') || '', 'modelsDirectory'), selected);
+    const support = await file(candidate, setting, constants.R_OK);
+    const supportArch = await ggufArchitecture(support);
+    const targetArch = modelFile && await ggufArchitecture(modelFile);
+    if (supportArch && !['deepseek4-dspark','deepseek41-dspark'].includes(supportArch))
+        throw Error('Select a DeepSeek DSpark support GGUF in proxima.deepseekDsparkModel.');
+    if (targetArch && supportArch && supportArch !== targetArch+'-dspark')
+        throw Error('DeepSeek and DSpark checkpoint families differ. Select the matching support GGUF.');
+    const requiresResident = supportArch === 'deepseek4-dspark' || targetArch === 'deepseek4' ||
+        path.basename(support) === 'DeepSeek-V4-Flash-DSpark-support-0731.gguf';
+    if (modelFile && (requiresResident || tuning.cache === 0)) {
+        const [target, draft] = await Promise.all([fs.stat(modelFile), fs.stat(support)]);
+        if (target.size + draft.size >= memory)
+            throw Error('DeepSeek and its DSpark support weights exceed installed RAM for resident execution. Use a smaller compatible model or leave DSpark disabled.');
+    }
+    if (requiresResident && tuning.cache !== 0)
+        throw Error('DeepSeek V4 Flash 0731 DSpark requires resident weights. Disable SSD streaming in Model settings.');
+    return {file:support, args:['--dspark','--mtp-model',support]};
+}
+
 /**
  * The vision encoder for Qwen, resolved the way the model file is: an absolute
  * path, a `~/` path, or a name inside proxima.modelsDirectory. An empty setting
@@ -97,14 +150,14 @@ const visionArgs = (model,file)=>model==='qwen' && file ? ['--vision',file] : []
  * keeps of pasted files, the session snapshots of ~/.ds4 the engine reads back,
  * and the two git files without which a commit fails or the project's ignore
  * rules quietly stop applying. A folder that is not there is left out.
- * @param {{home:string, runtime?:string, launcher?:string, model?:string, encoder?:string, attachments?:string}} folders
+ * @param {{home:string, runtime?:string, launcher?:string, model?:string, encoder?:string, support?:string, attachments?:string}} folders
  * @returns {string[]}
  */
-function readableFolders({home, runtime, launcher, model, encoder, attachments}) {
-    return [runtime, launcher, model, encoder, attachments,
+function readableFolders({home, runtime, launcher, model, encoder, support, attachments}) {
+    return [runtime, launcher, model, encoder, support, attachments,
         path.join(home, '.ds4'),
         path.join(home, '.gitconfig'),
         path.join(home, '.gitignore_global')].filter(Boolean);
 }
 
-module.exports = {absolute,directProfile,visionEncoder,visionArgs,readableFolders,ENCODER};
+module.exports = {absolute,directProfile,dsparkOptions,visionEncoder,visionArgs,readableFolders,ENCODER};
