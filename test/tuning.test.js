@@ -1,5 +1,5 @@
 const test=require('node:test'),assert=require('node:assert/strict');
-const {fieldsFor,overrides,tuningArgs}=require('../src/tuning');
+const {fieldsFor,overrides,tuningArgs,modelArgs}=require('../src/tuning');
 test('the original launchers own all defaults',()=>{
  for(const key of ['qwen','deepseek']){
   const defaults=Object.fromEntries(fieldsFor(key).map(f=>[f.key,f.initial]));
@@ -37,4 +37,16 @@ test('explicit SSD budgets use GiB flags and preserve existing DeepSeek override
  }
  assert.deepEqual(tuningArgs('qwen',{streaming:0}),[]);
  assert.throws(()=>overrides('qwen',{streaming:7}));
+});
+
+test('embedded MTP is configurable per profile in direct and custom launchers',()=>{
+ for(const model of ['qwen','mistral']){
+  assert.equal(fieldsFor(model).find(f=>f.key==='mtp').initial,1);
+  assert.deepEqual(modelArgs(model,['--model','weights','--mtp'],{}),['--model','weights','--mtp']);
+  assert.deepEqual(modelArgs(model,['--model','weights','--mtp'],{mtp:0}),['--model','weights']);
+  assert.deepEqual(modelArgs(model,[],{mtp:1}),['--mtp']);
+  assert.deepEqual(modelArgs(model,[],{mtp:0}),['--no-mtp']);
+ }
+ assert.throws(()=>overrides('deepseek',{mtp:1}));
+ assert.deepEqual(modelArgs('deepseek',['--ssd-streaming'],{}),['--ssd-streaming']);
 });

@@ -9,6 +9,7 @@ function fieldsFor(model) {
         {key:'prefill', title:'Prefill chunk · tokens', flag:'--prefill-chunk', initial:qwen?1024:mistral?2048:512, choices:[256,512,1024,2048]},
         {key:'power', title:'GPU power · %', flag:'--power', initial:100, choices:qwen?[100]:[50,75,90,100]}
     ];
+    if (qwen || mistral) fields.push({key:"mtp", title:"Multi-token prediction (MTP)", flag:"--mtp", initial:1, choices:[0,1], labels:{0:"Disabled",1:"Enabled"}});
     const budgets = [12,16,20,24,28,32];
     const labels = Object.fromEntries(budgets.map(gib => [gib, gib+' GiB']));
     const streaming = qwen || mistral;
@@ -53,6 +54,7 @@ function tuningArgs(model,values) {
     for (const field of fieldsFor(model)) {
         if (!Object.hasOwn(saved,field.key)) continue;
         const value = saved[field.key];
+        if (field.key === 'mtp') continue;
         if (field.key === 'streaming') {
             args.push('--ssd-streaming');
             if (value === 1) continue; // Existing Qwen "on" means automatic sizing.
@@ -62,4 +64,20 @@ function tuningArgs(model,values) {
     }
     return args;
 }
-module.exports={fieldsFor,overrides,readSaved,tuningArgs};
+// Both the sidebar and the integrated terminal use the same launch arguments.
+function modelArgs(model, baseArgs, values) {
+    const saved = readSaved(model, values);
+    const args = [...baseArgs];
+    if (model === 'qwen' || model === 'mistral') {
+        // Keep existing preset ordering and remove duplicate flags.
+        const enabled = saved.mtp !== 0;
+        const index = args.indexOf('--mtp');
+        if (index >= 0) {
+            for (let i = args.length - 1; i >= 0; i--)
+                if (args[i] === '--mtp' && (!enabled || i !== index)) args.splice(i, 1);
+        } else if (enabled) args.push('--mtp');
+        if (!enabled && !args.includes('--model')) args.push('--no-mtp');
+    }
+    return [...args, ...tuningArgs(model, saved)];
+}
+module.exports={fieldsFor,overrides,readSaved,tuningArgs,modelArgs};

@@ -1,6 +1,6 @@
 'use strict';
 
-const {tuningArgs}=require('./tuning');
+const {modelArgs}=require('./tuning');
 const { spawn, execFile } = require('node:child_process');
 const { EventEmitter } = require('node:events');
 const os = require('node:os');
@@ -315,7 +315,7 @@ class AgentSession extends EventEmitter {
       const nativeMode = mode === 'full' ? 'edit' : mode;
       let child;
       try {
-        const args = [...(baseArgs || PROFILES[model].args), ...tuningArgs(model,tuning), '--non-interactive'];
+        const args = [...modelArgs(model,baseArgs || PROFILES[model].args,tuning), '--non-interactive'];
         if (measureContext) args.push('--trace', '/dev/fd/3');
         args.push('-sys', sessionBrief(mode, Boolean(protectedRoot), instructions, Boolean(readable?.length), Boolean(vision), model));
         const cmd = launchCommand(executable, args, { protectedRoot, mode, cwd, readable });

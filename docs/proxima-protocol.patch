@@ -1,6 +1,16 @@
 --- a/ds4_agent.c
 +++ b/ds4_agent.c
-@@ -1624,6 +1624,28 @@
+@@ -844,6 +844,9 @@
+             c.engine.model_path = need_arg(&i, argc, argv, arg);
+         } else if (!strcmp(arg, "--vision")) {
+             c.engine.vision_path = need_arg(&i, argc, argv, arg);
++        } else if (!strcmp(arg, "--no-mtp")) {
++            c.engine.glm_mtp = false;
++            c.engine.glm_mtp_timing = false;
+         } else if (!strcmp(arg, "--mtp")) {
+             c.engine.glm_mtp = true;
+         } else if (!strcmp(arg, "--mtp-model")) {
+@@ -1630,6 +1633,28 @@
      return out;
  }
  
@@ -29,7 +39,7 @@
  static void agent_append_system_prompt(ds4_engine *engine, ds4_tokens *tokens,
                                         const char *extra, bool edit_upto) {
      /* The built-in tool prompt is trusted DS4 control text.  Tokenize it like a
-@@ -1644,7 +1666,9 @@
+@@ -1650,7 +1675,9 @@
          free(tools_prompt);
          return;
      }
@@ -40,7 +50,7 @@
          ds4_chat_append_message(engine, tokens, "system", tools_prompt);
      else {
          if (ds4_engine_is_deepseek41(engine))
-@@ -1703,7 +1727,10 @@
+@@ -1709,7 +1736,10 @@
                  w->transcript.len);
      if (ds4_engine_is_mistral5(w->engine) ||
          agent_syntax_is_xml_tool_call(agent_tool_syntax_for_engine(w->engine))) {
@@ -52,7 +62,7 @@
      } else {
          ds4_tokenize_rendered_chat(w->engine, reminder, &w->transcript);
      }
-@@ -2672,6 +2699,107 @@
+@@ -2678,6 +2708,107 @@
      if (r->log_only) return;
      if (r->capture) agent_tail_capture_append(r->capture, s, n);
      else agent_publish(r->worker, s, n);
@@ -159,16 +169,16 @@
 +    }
  }
  
- static void renderer_set_grey(agent_token_renderer *r) {
-@@ -3708,6 +3836,7 @@
+ static void renderer_reset_color(agent_token_renderer *r) {
+@@ -3721,6 +3852,7 @@
  static void renderer_write_char(agent_token_renderer *r, char c) {
      if (r->chatlog && !r->in_think) chatlog_byte(r->chatlog, "agent", (unsigned char)c);
      if (r->log_only) return;
 +    if (r->in_think) agent_panel_think_char(c);
-     if (!r->format_markdown || r->in_think) {
+     if (!r->format_markdown || (r->in_think && !r->use_color)) {
          renderer_markdown_emit_pending_literals(r);
          renderer_hint_end(r);
-@@ -4391,6 +4520,7 @@
+@@ -4534,6 +4666,7 @@
      sr->dsml_active = true;
      sr->dsml_ignored = ignored;
      if (ignored) sr->dsml_in_think = true;
@@ -176,7 +186,7 @@
      sr->dsml_start_len = 0;
      sr->post_think_gap = false;
      agent_trace(sr->renderer->worker, "%s tool start detected%s",
-@@ -4510,6 +4640,19 @@
+@@ -4653,6 +4786,19 @@
      }
  }
  
@@ -196,7 +206,7 @@
  /* Route ordinary assistant bytes either to normal markdown rendering or into
   * the DSML detector.  The detector must hold short prefixes because the model
   * can split "<｜DSML｜tool_calls>" across arbitrary tokens. */
-@@ -4536,7 +4679,18 @@
+@@ -4679,7 +4825,18 @@
          if (sr->dsml_start_len < sizeof(sr->dsml_start_tail))
              sr->dsml_start_tail[sr->dsml_start_len++] = c;
          bool complete = false, implicit_invoke = false;
@@ -216,23 +226,23 @@
                                            sr->dsml_start_tail, sr->dsml_start_len,
                                            &complete, &implicit_invoke))
          {
-@@ -4615,6 +4769,7 @@
+@@ -4757,6 +4914,7 @@
+             renderer_begin_thinking(sr->renderer);
              sr->post_think_gap = false;
              sr->in_think = true;
-             sr->renderer->in_think = true;
 +            agent_panel_think_open(sr->renderer->worker);
              i += strlen(think_open);
              continue;
          }
-@@ -4623,6 +4778,7 @@
-             renderer_hint_end(sr->renderer);
+@@ -4764,6 +4922,7 @@
+             agent_stream_flush_start_tail(sr);
              sr->in_think = false;
-             sr->renderer->in_think = false;
+             renderer_end_thinking(sr->renderer);
 +            agent_panel_think_close(sr->renderer->worker);
-             renderer_reset_color(sr->renderer);
-             if (!sr->renderer->last_output_newline)
-                 renderer_write(sr->renderer, "\n", 1);
-@@ -4695,6 +4851,8 @@
+             sr->post_think_gap = true;
+             i += strlen(think_close);
+             continue;
+@@ -4831,6 +4990,8 @@
   * ============================================================================
   */
  
@@ -241,7 +251,7 @@
  static void worker_progress_cb(void *ud, const char *event, int current, int total) {
      agent_worker *w = ud;
      if (!w || !event) return;
-@@ -4727,8 +4885,18 @@
+@@ -4863,8 +5024,18 @@
      double elapsed = now_sec() - w->progress_started_at;
      w->status.prefill_tps =
          done > 0 && elapsed > 0.0 ? (double)done / elapsed : 0.0;
@@ -260,7 +270,7 @@
  }
  
  static bool worker_should_interrupt(agent_worker *w) {
-@@ -5464,7 +5632,9 @@
+@@ -5600,7 +5771,9 @@
  static int agent_web_confirm(void *privdata, const char *message,
                               char *err, size_t err_len) {
      agent_worker *w = privdata;
@@ -271,7 +281,7 @@
          snprintf(err, err_len,
                   "visible Chrome browser startup requires interactive approval");
          return 0;
-@@ -7284,8 +7454,11 @@
+@@ -7420,8 +7593,11 @@
      bool whole = agent_parse_bool_default(agent_tool_arg_value(call, "whole"), false);
      int start = agent_parse_int_default(agent_tool_arg_value(call, "start_line"),
                                          1, 1, INT_MAX);
@@ -284,7 +294,7 @@
      bool raw = agent_parse_bool_default(agent_tool_arg_value(call, "raw"), false);
      return agent_read_range(w, path, start, count, whole, raw, true);
  }
-@@ -9789,7 +9962,9 @@
+@@ -9925,7 +10101,9 @@
  
      char shown[PATH_MAX + 80];
      snprintf(shown, sizeof(shown), "\n[tool:view_image] %s\n", path);
@@ -295,7 +305,7 @@
      agent_tool_observation_add_image(obs, &embedding);
      char meta[192];
      snprintf(meta, sizeof(meta),
-@@ -9803,9 +9978,23 @@
+@@ -9939,9 +10117,23 @@
  /* Execute one parsed DSML tool call and return the text that will be appended as
   * the tool-role result.  UI visualization already happened while streaming; this
   * function is only about side effects and the model-visible observation. */
@@ -319,7 +329,7 @@
  
      if (!strcmp(call->name, "read")) return agent_tool_read(w, call);
      if (!strcmp(call->name, "more")) return agent_tool_more(w, call);
-@@ -9855,7 +10044,7 @@
+@@ -9991,7 +10183,7 @@
  
      {
          char header[256];
@@ -328,7 +338,7 @@
          agent_publish(w, header, strlen(header));
          agent_buf_puts(&result, "Tool error: unknown tool: ");
          agent_buf_puts(&result, call->name);
-@@ -9891,22 +10080,71 @@
+@@ -10027,22 +10219,71 @@
      free(msg.ptr);
  }
  
@@ -400,7 +410,7 @@
          chatlog_tool(&w->chatlog, &calls->v[i], res);
          agent_tool_observation_puts(&obs, res);
          if (res[0] && res[strlen(res) - 1] != '\n')
-@@ -10284,6 +10522,14 @@
+@@ -10420,6 +10661,14 @@
          reason && reason[0] ? reason : "context");
  
      char *prompt_text = agent_compact_make_prompt(reason);
@@ -415,7 +425,7 @@
      ds4_tokens summary_suffix = {0};
      ds4_chat_append_message(w->engine, &summary_suffix, "user", prompt_text);
      free(prompt_text);
-@@ -10705,6 +10951,25 @@
+@@ -10841,6 +11090,25 @@
      return 0;
  }
  
@@ -441,7 +451,7 @@
  /* ============================================================================
   * Model Worker Thread
   * ============================================================================
-@@ -10774,7 +11039,6 @@
+@@ -10910,7 +11178,6 @@
      const bool sample_tool_syntax = ds4_engine_is_qwen4_35b(w->engine) ||
                                      ds4_engine_is_mistral5(w->engine);
      pthread_mutex_lock(&w->mu);
@@ -449,7 +459,7 @@
      w->status.error[0] = '\0';
      agent_wake_locked(w);
      pthread_mutex_unlock(&w->mu);
-@@ -10947,7 +11211,9 @@
+@@ -11083,7 +11350,9 @@
              .syntax = tool_syntax,
              .in_think = in_think,
          };
@@ -459,7 +469,7 @@
          bool got_tool = false;
          bool malformed_tool = false;
          bool early_tool_error = false;
-@@ -10972,6 +11238,13 @@
+@@ -11108,6 +11377,13 @@
              }
              int token = worker_sample_with_mode(w, cfg, greedy_sampling, &rng);
              if (ds4_token_is_stop_for_think_mode(w->engine, token, think_mode)) {
@@ -473,7 +483,7 @@
                  model_stopped = true;
                  if (tool_syntax == AGENT_TOOL_SYNTAX_GLM &&
                      token != ds4_token_eos(w->engine)) {
-@@ -11021,6 +11294,17 @@
+@@ -11157,6 +11433,17 @@
                  if (ds4_token_is_stop_for_think_mode(w->engine,
                                                       token,
                                                       think_mode)) {
@@ -491,7 +501,7 @@
                      model_stopped = true;
                      ds4_session_rewind(w->session, block_start + ti);
                      stop_block = true;
-@@ -11775,6 +12059,7 @@
+@@ -11911,6 +12198,7 @@
      bool ok = w->initialized && w->status.state == AGENT_WORKER_IDLE &&
                !w->cmd_text && !w->think_requested;
      if (ok) {
@@ -499,7 +509,7 @@
          w->cmd_text = xstrdup(text);
          /* A submitted turn is no longer idle, even if the worker thread has
           * not yet reached its real prefill accounting.  Non-interactive mode
-@@ -13384,6 +13669,22 @@
+@@ -13520,6 +13808,22 @@
      write_all(STDERR_FILENO, "\n", 1);
  }
  
@@ -522,7 +532,7 @@
  static int agent_read_stdin_available(agent_input_buf *in, bool *eof) {
      char buf[4096];
      for (;;) {
-@@ -13408,11 +13709,40 @@
+@@ -13544,11 +13848,40 @@
   * stdin protocol: announce readiness on stderr, collect bytes until stdin has
   * been quiet for 200 ms, submit that buffer as one prompt, and keep reading so
   * later input can be queued while the model is still working. */
@@ -563,7 +573,7 @@
      bool one_shot_submitted = false;
      bool stdin_eof = false;
      bool waiting_announced = false;
-@@ -13436,6 +13766,20 @@
+@@ -13572,6 +13905,20 @@
          bool initialized = worker_is_initialized(&worker, NULL);
          bool idle = worker_is_idle(&worker);
  
@@ -584,7 +594,7 @@
          if (one_shot && !one_shot_submitted && initialized) {
              if (worker_submit(&worker, cfg->gen.prompt))
                  one_shot_submitted = true;
-@@ -13457,6 +13801,17 @@
+@@ -13593,6 +13940,17 @@
              input.len == 0 && !stdin_eof && !waiting_announced)
          {
              agent_noninteractive_marker("+DWARFSTAR_WAITING");
@@ -602,7 +612,7 @@
              waiting_announced = true;
          }
  
-@@ -13490,10 +13845,41 @@
+@@ -13626,10 +13984,41 @@
                  rc = 1;
                  break;
              }
@@ -644,7 +654,7 @@
          }
  
          char *out = NULL;
-@@ -13506,6 +13892,23 @@
+@@ -13642,6 +14031,23 @@
          }
          free(out);
  
@@ -668,7 +678,7 @@
          if (worker_take_queued_user_drain_request(&worker)) {
              char *queued = agent_prompt_queue_take_all(&queue);
              worker_answer_queued_user_drain(&worker, queued);
-@@ -13523,7 +13926,9 @@
+@@ -13659,7 +14065,9 @@
          {
              char *prompt = agent_input_buf_take(&input);
              if (worker_is_idle(&worker) && queue.len == 0) {
@@ -679,7 +689,7 @@
                      agent_prompt_queue_push(&queue, prompt);
                      agent_noninteractive_marker("+DWARFSTAR_QUEUED");
                  }
-@@ -13537,8 +13942,11 @@
+@@ -13673,8 +14081,11 @@
  
          if (one_shot && one_shot_submitted && worker_is_idle(&worker)) break;
          if (!one_shot && stdin_eof && input.len == 0 &&

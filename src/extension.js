@@ -8,7 +8,7 @@ const { stripVTControlCharacters } = require('node:util');
 const {StreamParser,TurnActivity,visibleText,excerptText,answerText}=require('./activity');
 const {checkSetup,isConfigured}=require('./setup');
 const {watchProcess}=require('./monitor');
-const {fieldsFor,overrides,readSaved,tuningArgs}=require('./tuning');
+const {fieldsFor,overrides,readSaved,modelArgs}=require('./tuning');
 const { launchCommand, AgentSession, MODES, PROFILES, resolveLauncher } = require('./runtime');
 const { captureWorkspace, compareWorkspace, lineStats } = require('./diffs');
 const { panelHtml } = require('./panel');
@@ -728,7 +728,7 @@ function activate(context) {
         // old agent was closing must not be answered with a new agent starting.
         if (asked !== stopAsked) return;
         if (native) {
-            const cmd=launchCommand(opt.launcher,[...opt.baseArgs,...tuningArgs(key,tuning)],{protectedRoot:opt.protectedRoot,mode,cwd:opt.cwd,readable:opt.readable});
+            const cmd=launchCommand(opt.launcher,modelArgs(key,opt.baseArgs,tuning),{protectedRoot:opt.protectedRoot,mode,cwd:opt.cwd,readable:opt.readable});
             const nativeTerminal = vscode.window.createTerminal({name:'Proxima · '+PROFILES[key].label,cwd:opt.cwd,shellPath:cmd.executable,shellArgs:cmd.args,env:opt.env,isTransient:true});
             runningVision = key==='mistral' || Boolean(opt.vision);
             terminal=nativeTerminal; termState={phase:'terminal',model:key,cwd:opt.cwd,pid:null,detail:t('Interactive session in the integrated terminal')};

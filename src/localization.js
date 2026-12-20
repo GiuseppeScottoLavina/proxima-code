@@ -229,6 +229,8 @@ const italian = {
     "Dictate a message or speak a command": "Dettatura o comando vocale",
     "Dictation": "Dettatura",
     "Dictation interrupted.": "Dettatura interrotta.",
+    "Multi-token prediction (MTP)": "Predizione multi-token (MTP)",
+    "Enabled": "Attivata",
     "Disabled": "Disattivato",
     "Dismiss alert": "Chiudi avviso",
     "Display limit reached. Set Max Response Characters to 0 to show the full response.": "Limite di visualizzazione raggiunto. Imposta Max Response Characters su 0 per leggere la risposta completa.",

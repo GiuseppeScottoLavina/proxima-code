@@ -43,6 +43,9 @@ The [security model](SECURITY.md) lists every limit. Read and Plan need the [com
 
 Context, prefill, expert cache and the other settings are kept per project in **Model settings**.
 
+**Multi-token prediction (MTP)** in Model settings enables or disables embedded speculation for Qwen3.8 Flash Next and Mistral 5 Nano. It defaults to enabled and applies at the next launch, including the native terminal. DeepSeek V4 Flash requires a matching external DSpark support GGUF and compatible memory configuration, so its SSD profile does not expose this embedded MTP switch. Custom launchers must forward the arguments and use the updated companion for `--no-mtp`.
+
+
 ## Features
 
 **Conversation.** Replies stream with the prompt pinned above them and syntax-highlighted code. File references such as `src/app.js:42` open in the editor. Type `@` to reference project files. Prompt recall, chat search and history are kept per project. Copy a reply without its tool output, or send the last prompt again. Paste a screenshot or drag files in: they ride along with the message, and Qwen opens the images it is given.

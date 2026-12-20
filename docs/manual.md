@@ -34,6 +34,9 @@ Both the chat and the native terminal use the selected project as their working 
 
 Open **Model settings** and choose **Profile to configure**, the profile you want to edit. The selector in the chat composer chooses which profile starts. To apply saved settings in the open chat, stop the profile and start it again. **Restart** starts a fresh chat. **Restore defaults** brings back the profile’s initial values; save to keep them.
 
+
+**Multi-token prediction (MTP)** in Model settings enables or disables embedded speculation for Qwen3.8 Flash Next and Mistral 5 Nano. It defaults to enabled and applies at the next launch, including the native terminal. DeepSeek V4 Flash requires a matching external DSpark support GGUF and compatible memory configuration, so its SSD profile does not expose this embedded MTP switch. Custom launchers must forward the arguments and use the updated companion for `--no-mtp`.
+
 Qwen and Mistral support optional SSD streaming with automatic or explicit expert-cache budgets. Streaming reads expert weights from disk and keeps an expert cache in RAM. The active context still needs unified memory. Available RAM, quantization, model support and other running apps decide which context sizes fit.
 
 ## Session modes
@@ -174,7 +177,7 @@ Restoring asks for confirmation. It checks the file against the captured result 
 
 ## Enable cancellation of a single turn
 
-A stock engine can run the chat. For in-process cancellation, queued follow-ups, session modes, snapshots and permission requests, build the companion binary locally. The Mistral-compatible patch targets DwarfStar revision `e87db232f5a69b99e62ae00e659d3d18ff6b69d3`. Start with a fully built Metal checkout of that revision and its object files. From the extension sources run:
+A stock engine can run the chat. For in-process cancellation, queued follow-ups, session modes, snapshots and permission requests, build the companion binary locally. The Mistral-compatible patch targets DwarfStar revision `dd23541a2df726dae82fbba1cbb4fb233a6e5f02`. Start with a fully built Metal checkout of that revision and its object files. From the extension sources run:
 
 ```sh
 python3 scripts/build_interrupt.py /absolute/path/to/ds4
