@@ -41,10 +41,11 @@ test('explicit SSD budgets use GiB flags and preserve existing DeepSeek override
 
 test('embedded MTP is configurable per profile in direct and custom launchers',()=>{
  for(const model of ['qwen','mistral']){
-  assert.equal(fieldsFor(model).find(f=>f.key==='mtp').initial,1);
-  assert.deepEqual(modelArgs(model,['--model','weights','--mtp'],{}),['--model','weights','--mtp']);
+  assert.equal(fieldsFor(model).find(f=>f.key==='mtp').initial,0);
+  assert.deepEqual(modelArgs(model,['--model','weights','--mtp'],{}),['--model','weights']);
   assert.deepEqual(modelArgs(model,['--model','weights','--mtp'],{mtp:0}),['--model','weights']);
   assert.deepEqual(modelArgs(model,[],{mtp:1}),['--mtp']);
+  assert.deepEqual(modelArgs(model,[],{}),['--no-mtp']);
   assert.deepEqual(modelArgs(model,[],{mtp:0}),['--no-mtp']);
  }
  assert.throws(()=>overrides('deepseek',{mtp:1}));

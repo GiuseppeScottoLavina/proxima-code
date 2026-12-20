@@ -690,7 +690,7 @@ function activate(context) {
     }
     async function launch(key, native=false, restart=false, keepChat=false, options={}) {
         if (!key) {
-            const choice=await vscode.window.showQuickPick(Object.entries(PROFILES).map(([id,p])=>({id,label:p.label,description:id==='qwen'?t('Fast Code · MTP · 8K context'):id==='mistral'?t('MTP · Vision · 8K context'):t('SSD · 24 GiB expert cache · 16K context')})),{placeHolder:t('Choose a local model')});
+            const choice=await vscode.window.showQuickPick(Object.entries(PROFILES).map(([id,p])=>({id,label:p.label,description:id==='qwen'?t('Fast Code · 8K context'):id==='mistral'?t('Vision · 8K context'):t('SSD · 24 GiB expert cache · 16K context')})),{placeHolder:t('Choose a local model')});
             key=choice?.id;
             if (!key) return;
         }

@@ -9,7 +9,7 @@ function fieldsFor(model) {
         {key:'prefill', title:'Prefill chunk · tokens', flag:'--prefill-chunk', initial:qwen?1024:mistral?2048:512, choices:[256,512,1024,2048]},
         {key:'power', title:'GPU power · %', flag:'--power', initial:100, choices:qwen?[100]:[50,75,90,100]}
     ];
-    if (qwen || mistral) fields.push({key:"mtp", title:"Multi-token prediction (MTP)", flag:"--mtp", initial:1, choices:[0,1], labels:{0:"Disabled",1:"Enabled"}});
+    if (qwen || mistral) fields.push({key:"mtp", title:"Multi-token prediction (MTP)", flag:"--mtp", initial:0, choices:[0,1], labels:{0:"Disabled",1:"Enabled"}});
     const budgets = [12,16,20,24,28,32];
     const labels = Object.fromEntries(budgets.map(gib => [gib, gib+' GiB']));
     const streaming = qwen || mistral;
@@ -70,7 +70,7 @@ function modelArgs(model, baseArgs, values) {
     const args = [...baseArgs];
     if (model === 'qwen' || model === 'mistral') {
         // Keep existing preset ordering and remove duplicate flags.
-        const enabled = saved.mtp !== 0;
+        const enabled = saved.mtp === 1;
         const index = args.indexOf('--mtp');
         if (index >= 0) {
             for (let i = args.length - 1; i >= 0; i--)

@@ -31,8 +31,8 @@ test('a configured binary receives the selected GGUF and shader paths in the pro
     await ready;
     await session.stop();
     const args=output.trim().split('\n');
-    assert.deepEqual(args.slice(0,14),[dir,shader,'--metal','--model',weights,'--ctx','8192','--prefill-chunk','1024','--temp','0','--mtp','--non-interactive','-sys']);
-    assert.match(args[14],/Session mode: Edit/);
+    assert.deepEqual(args.slice(0,13),[dir,shader,'--metal','--model',weights,'--ctx','8192','--prefill-chunk','1024','--temp','0','--non-interactive','-sys']);
+    assert.match(args[13],/Session mode: Edit/);
     settings.qwenModel='missing.gguf';
     await assert.rejects(directProfile(config,'qwen'),/qwenModel/);
 });

@@ -28,14 +28,14 @@ Both the chat and the native terminal use the selected project as their working 
 
 | Profile | Configured executable defaults |
 | --- | --- |
-| Qwen3.8 Flash Next | Metal, 8,192 tokens, prefill 1,024, temperature 0, embedded MTP, SSD streaming disabled |
+| Qwen3.8 Flash Next | Metal, 8,192 tokens, prefill 1,024, temperature 0, MTP disabled, SSD streaming disabled |
 | DeepSeek V4 Flash | Metal, 16,384 tokens, prefill 512, SSD streaming, 24 GiB expert cache |
-| Mistral 5 Nano | Metal, 8,192 tokens, prefill 2,048, embedded MTP and vision, SSD streaming disabled |
+| Mistral 5 Nano | Metal, 8,192 tokens, prefill 2,048, embedded vision, MTP disabled, SSD streaming disabled |
 
 Open **Model settings** and choose **Profile to configure**, the profile you want to edit. The selector in the chat composer chooses which profile starts. To apply saved settings in the open chat, stop the profile and start it again. **Restart** starts a fresh chat. **Restore defaults** brings back the profile’s initial values; save to keep them.
 
 
-**Multi-token prediction (MTP)** in Model settings enables or disables embedded speculation for Qwen3.8 Flash Next and Mistral 5 Nano. It defaults to enabled and applies at the next launch, including the native terminal. DeepSeek V4 Flash requires a matching external DSpark support GGUF and compatible memory configuration, so its SSD profile does not expose this embedded MTP switch. Custom launchers must forward the arguments and use the updated companion for `--no-mtp`.
+**Multi-token prediction (MTP)** in Model settings enables or disables embedded speculation for Qwen3.8 Flash Next and Mistral 5 Nano. It defaults to disabled and applies at the next launch, including the native terminal. DeepSeek V4 Flash requires a matching external DSpark support GGUF and compatible memory configuration, so its SSD profile does not expose this embedded MTP switch. Custom launchers must forward the arguments and use the updated companion for `--no-mtp`.
 
 Qwen and Mistral support optional SSD streaming with automatic or explicit expert-cache budgets. Streaming reads expert weights from disk and keeps an expert cache in RAM. The active context still needs unified memory. Available RAM, quantization, model support and other running apps decide which context sizes fit.
 

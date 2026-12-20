@@ -20,7 +20,7 @@ Proxima is a local AI coding agent for VS Code. It runs DeepSeek V4 Flash, Qwen3
 - **Fully local.** The model runs on your Mac with Metal. Nothing goes to the cloud: not your prompts, not your code.
 - **Sandboxed by default.** In Edit mode the agent writes only inside your project and has no network access. Wider access is a deliberate choice you confirm.
 - **Every change reviewable.** Each turn ends with the files it changed and the lines it added and removed. Review them in one multi-diff editor, then keep them, undo the whole turn or restore a single file.
-- **Built for large local models.** DeepSeek V4 Flash streams its experts from the SSD, while Qwen3.8 Flash Next and Mistral 5 Nano use multi-token prediction. Nano also accepts images with its embedded vision encoder. Proxima starts the agent at top disk priority and shows the memory, SSD and speed signals that explain a slowdown.
+- **Built for large local models.** DeepSeek V4 Flash streams its experts from the SSD, while Qwen3.8 Flash Next and Mistral 5 Nano support optional multi-token prediction. Nano also accepts images with its embedded vision encoder. Proxima starts the agent at top disk priority and shows the memory, SSD and speed signals that explain a slowdown.
 
 ## Four modes, one sandbox
 
@@ -43,7 +43,7 @@ The [security model](SECURITY.md) lists every limit. Read and Plan need the [com
 
 Context, prefill, expert cache and the other settings are kept per project in **Model settings**.
 
-**Multi-token prediction (MTP)** in Model settings enables or disables embedded speculation for Qwen3.8 Flash Next and Mistral 5 Nano. It defaults to enabled and applies at the next launch, including the native terminal. DeepSeek V4 Flash requires a matching external DSpark support GGUF and compatible memory configuration, so its SSD profile does not expose this embedded MTP switch. Custom launchers must forward the arguments and use the updated companion for `--no-mtp`.
+**Multi-token prediction (MTP)** in Model settings enables or disables embedded speculation for Qwen3.8 Flash Next and Mistral 5 Nano. It defaults to disabled and applies at the next launch, including the native terminal. DeepSeek V4 Flash requires a matching external DSpark support GGUF and compatible memory configuration, so its SSD profile does not expose this embedded MTP switch. Custom launchers must forward the arguments and use the updated companion for `--no-mtp`.
 
 
 ## Features
