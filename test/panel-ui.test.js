@@ -822,6 +822,35 @@ test('an opened tool row shows its whole output, from the render cache too', { s
     for (let i = 1; i <= 6; i++) assert.ok(seen.includes('line ' + i), 'line ' + i + ' is missing from the opened row');
 });
 
+// Reasoning reads as text, not as an aside: no italics. A reasoning with
+// nothing to open is a static row: no chevron, no pointer, out of the Tab order.
+test('reasoning is upright, and an empty reasoning is a static row', { skip }, async () => {
+    const reply = '\x1b]7770;events\x07\x1b]7770;think\x07## Plan\n- read `src/a.js:12`\n\x1b]7770;/think\x07' +
+        'Between\n\x1b]7770;think\x07\x1b]7770;/think\x07Done\n';
+    const seen = await withPage({ language: 'it', theme: 'light', width: 280, height: 860, reply }, async page => {
+        await page.waitFor('the reply', `!!document.querySelector('article[data-message="3"] .message-actions')`, 10000);
+        return page.evaluate(`[...document.querySelectorAll('article[data-message="3"] details.thinking')].map(d => {
+            const summary = d.querySelector(':scope > summary'), block = d.querySelector('.render-block');
+            return { empty: d.classList.contains('empty'), open: d.open, fontStyle: block ? getComputedStyle(block).fontStyle : '',
+                heading: !!d.querySelector('p.heading'), link: !!d.querySelector('a.file-ref'), tabIndex: summary.tabIndex,
+                disabled: summary.getAttribute('aria-disabled'), cursor: getComputedStyle(summary).cursor,
+                chevron: getComputedStyle(summary, '::after').display };
+        })`);
+    });
+    assert.equal(seen.length, 2);
+    const [full, empty] = seen;
+    assert.equal(full.empty, false);
+    assert.equal(full.fontStyle, 'normal', 'reasoning is still in italics');
+    assert.ok(full.heading && full.link, 'reasoning lost its Markdown');
+    assert.equal(full.tabIndex, 0);
+    assert.equal(empty.empty, true);
+    assert.equal(empty.open, false);
+    assert.equal(empty.tabIndex, -1, 'an empty reasoning stays in the Tab order');
+    assert.equal(empty.disabled, 'true');
+    assert.equal(empty.cursor, 'default');
+    assert.equal(empty.chevron, 'none');
+});
+
 test('tool rows keep long paths and clamp the raw output', { skip }, () => {
     const richPath = '/Users/you/projects/exporter/src/a very long directory with a file name that will wrap.js';
     const output = Array.from({ length: 6 }, (_, i) => 'line ' + (i + 1)).join('\n');

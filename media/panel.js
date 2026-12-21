@@ -1401,7 +1401,11 @@
         const empty = blockEmpty(details);
         details.classList.toggle('empty', empty);
         if (empty) details.open = false;
-        details.querySelector(':scope > summary')?.setAttribute('aria-disabled', String(empty));
+        const summary = details.querySelector(':scope > summary');
+        summary?.setAttribute('aria-disabled', String(empty));
+        // With nothing to open, the row is a static line of the flow: it leaves
+        // the Tab order, and the arrow keys of the transcript still reach it.
+        if (empty) summary?.setAttribute('tabindex','-1'); else summary?.removeAttribute('tabindex');
     }
     $('messages').addEventListener('click', event => {
         const summary = event.target instanceof Element && event.target.closest('summary');

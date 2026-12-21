@@ -391,7 +391,7 @@ footer { position: relative; }
 #launch-progress small { flex-basis: 100%; padding-left: 20px; color: var(--vscode-descriptionForeground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .message details.thinking, .message details.tool { margin: 1px 0; }
 .message details.thinking > summary, .message details.tool > summary { cursor: pointer; color: var(--vscode-descriptionForeground); list-style-position: inside; }
-.message details.thinking .render-block { color: var(--vscode-descriptionForeground); font-style: italic; }
+.message details.thinking .render-block { color: var(--vscode-descriptionForeground); }
 .message details.tool > summary, .message details.thinking > summary, .message details.steps > summary { display: flex; align-items: center; gap: 7px; list-style: none; min-height: 22px; }
 .message details.tool .tool-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; color: var(--vscode-foreground); }
 .message details.tool .tool-state { flex: none; color: var(--vscode-testing-iconPassed, var(--vscode-charts-green)); }
