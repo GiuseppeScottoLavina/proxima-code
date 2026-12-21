@@ -122,7 +122,13 @@ function panelHtml(vscode, webview, mediaUri, language = 'en', preference = 'aut
     <div id="reference-suggestions" role="listbox" aria-label="${attribute(t('Project file and folder suggestions'))}" data-commands="${attribute(JSON.stringify(SLASH_COMMANDS.map(([name, text]) => [name, t(text)])))}" hidden></div>
     <textarea id="draft" rows="1" placeholder="${attribute(t("Ask Proxima…"))}" maxlength="250000" spellcheck="false" aria-describedby="keys" aria-controls="reference-suggestions" aria-autocomplete="list"></textarea>
     <div class="compose-actions"><button id="files" title="${attribute(t("Attach files from your Mac"))}" aria-label="${attribute(t("Attach files"))}">${icon('M12 5v14 M5 12h14')}</button>
-    <div class="profile-row"><span id="engine-pill"><span id="engine-dot" role="img"></span><span id="engine-state" aria-hidden="true"></span></span><select id="model" aria-label="${attribute(t("Model"))}">
+    <label id="mode-pill" title="${attribute(t('Session mode'))}"><span class="mode-icon" aria-hidden="true"></span><select id="mode-pill-select" aria-label="${attribute(t('Session mode'))}">
+        <option value="read">${attribute(t('Read'))}</option>
+        <option value="plan">${attribute(t('Plan'))}</option>
+        <option value="edit" selected>${attribute(t('Edit'))}</option>
+        <option value="full">${attribute(t('Full access'))}</option>
+    </select></label>
+    <div class="profile-row"><span id="engine-dot" role="img"></span><select id="model" aria-label="${attribute(t("Model"))}">
         <option value="qwen">Qwen3.8 Flash Next</option>
         <option value="deepseek">DeepSeek V4 Flash</option>
         <option value="mistral">Mistral 5 Nano</option>

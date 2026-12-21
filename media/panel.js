@@ -304,6 +304,7 @@
         file: 'M14 3H6v18h12V7z M14 3v4h4',
         web: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M3.5 9h17 M3.5 15h17 M12 3c2.4 2.6 3.6 5.6 3.6 9s-1.2 6.4-3.6 9c-2.4-2.6-3.6-5.6-3.6-9S9.6 5.6 12 3z',
         trash: 'M4.5 7.5h15 M9 7.5V4.5h6v3 M6.5 7.5l1 12h9l1-12',
+        plan: 'M9 6h11 M9 12h11 M9 18h11 M4.5 6h.01 M4.5 12h.01 M4.5 18h.01',
         stop: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M9.5 9.5h5v5h-5z',
         shield: 'M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z',
         fold: 'M4 12h16 M12 3v5.5 M9.5 6l2.5 2.5L14.5 6 M12 21v-5.5 M9.5 18l2.5-2.5 2.5 2.5'
@@ -479,9 +480,6 @@
         $('engine-dot').dataset.state = state.phase==='loading' || requestedModel ? 'loading' : active() ? (chips.some(c => c.classList.contains('warn')) ? 'warn' : busy ? 'busy' : 'ready') : 'off';
         const dotText = (names[state.model] || names[preferred || configured] || '') + ' · ' + (phases[state.phase] || t('Waiting'));
         $('engine-dot').dataset.tip = dotText; $('engine-dot').setAttribute('aria-label', dotText);
-        // The pill says the state in a word where the composer has room for it
-        // (panel.css hides the word in a narrow panel); the dot keeps the rest.
-        $('engine-state').textContent = phases[state.phase] || t('Waiting');
         if (hovered && stats.contains(hovered)) showTip(hovered);
     }
     let historyItems=[], currentChatId, activeId, historyWanted;
@@ -663,6 +661,24 @@
         $('tools').open=false;
         post('sessionMode',{value});
     });
+    // The composer shows the session mode as a pill, the same choice as the
+    // menu's: it goes back to the mode in force until the host has switched,
+    // since Full access asks first and a new mode restarts the model.
+    const modePill = $('mode-pill-select');
+    const MODE_ICONS = {read:'read', plan:'plan', edit:'edit', full:'zap'};
+    function drawModePill() {
+        const mode = state.selectedMode || 'edit';
+        modePill.value = mode;
+        modePill.disabled = modeSelector.disabled;
+        $('mode-pill').dataset.mode = mode;
+        $('mode-pill').querySelector('.mode-icon').innerHTML = glyph(MODE_ICONS[mode] || 'edit');
+        $('mode-pill').title = t('Session mode') + ': ' + modePill.selectedOptions[0]?.textContent;
+    }
+    modePill.addEventListener('change',()=>{
+        const value=modePill.value;
+        drawModePill();
+        post('sessionMode',{value});
+    });
     const languageSelector = $('panel-language');
     const languagePreference = languageSelector.value;
     languageSelector.addEventListener('change', () => {
@@ -713,6 +729,7 @@
             state.phase==='stopping' || $('voice').getAttribute('aria-pressed')==='true';
         modeSelector.value = state.selectedMode || 'edit';
         modeSelector.disabled = languageSelector.disabled || state.phase==='terminal';
+        drawModePill();
         const processing = state.phase === 'busy' ||
             (state.phase === 'ready' && (state.pending || sentDraft !== null));
         $('turn-spinner').hidden = !processing;

@@ -933,40 +933,48 @@ test('the composer lists the commands for a prompt that starts with a slash', { 
     assert.equal(seen.inside.hidden, true, 'a slash inside the prompt opened the command list');
 });
 
-// The state pill degrades with the composer: the word, then the dot alone. The
-// model selector keeps its room, and nothing in the row overflows.
-test('the state pill shows its word only where the composer has room', { skip }, async () => {
+// The composer shows the session mode as a pill: icon and name where there is
+// room, the icon alone in a narrow panel, and nothing in the row overflows. It
+// follows the mode the host reports, and a choice goes to the host, which
+// switches (or asks first), so the pill keeps the mode in force until then.
+test('the composer pill shows the session mode and switches it through the host', { skip }, async () => {
     const rows = [];
     for (const width of [240, 280, 320, 420]) {
         rows.push(await withPage({ language: 'it', theme: 'dark', width, height: 860 }, async page => {
-            await page.waitFor('the state', `!!document.getElementById('engine-state').textContent`, 10000);
-            return page.evaluate(`(() => { const row = document.querySelector('.compose-actions'), state = document.getElementById('engine-state'),
-                dot = document.getElementById('engine-dot'), model = document.getElementById('model');
-                return { width: ${width}, word: state.checkVisibility() ? state.textContent : '', dot: dot.getBoundingClientRect().width,
-                    model: model.getBoundingClientRect().width, overflow: row.scrollWidth > row.clientWidth + 1,
+            await page.waitFor('the pill', `document.getElementById('mode-pill').dataset.mode === 'edit'`, 10000);
+            return page.evaluate(`(() => { const row = document.querySelector('.compose-actions'), pill = document.getElementById('mode-pill'),
+                select = document.getElementById('mode-pill-select'), model = document.getElementById('model');
+                return { width: ${width}, pill: pill.getBoundingClientRect().width, textColor: getComputedStyle(select).color,
+                    icon: pill.checkVisibility() && !!pill.querySelector('.mode-icon svg'), model: model.getBoundingClientRect().width,
+                    overflow: row.scrollWidth > row.clientWidth + 1,
                     right: Math.max(...[...row.children].map(c => c.getBoundingClientRect().right)), rowRight: row.getBoundingClientRect().right }; })()`);
         }));
     }
     for (const row of rows) {
         assert.equal(row.overflow, false, row.width + 'px: the composer row overflows');
         assert.ok(row.right <= row.rowRight + 1, row.width + 'px: a control leaves the composer row');
-        assert.equal(row.dot, 7, row.width + 'px: the dot is gone');
         assert.ok(row.model >= 40, row.width + 'px: the model selector lost its room (' + row.model + ')');
     }
-    assert.deepEqual(rows.map(row => !!row.word), [false, false, false, true]);
-    assert.ok(rows[3].word.length > 0);
-    // The longest state, in Italian, is cut short rather than taking the selector's room.
-    const long = await withPage({ language: 'it', theme: 'dark', width: 420, height: 860 }, async page => {
-        await page.waitFor('the state', `!!document.getElementById('engine-state').textContent`, 10000);
-        await page.evaluate(`window.dispatchEvent(new MessageEvent('message', { data: { type: 'state', state: { phase: 'terminal', model: 'deepseek' } } }))`);
-        await page.sleep(100);
-        return page.evaluate(`(() => { const row = document.querySelector('.compose-actions');
-            return { text: document.getElementById('engine-state').textContent, model: document.getElementById('model').getBoundingClientRect().width,
-                overflow: row.scrollWidth > row.clientWidth + 1 }; })()`);
+    // Three stages: hidden in the narrowest panel (the menu still has the mode),
+    // then the icon alone, then icon and name.
+    assert.deepEqual(rows.map(row => row.icon), [false, true, true, true], 'the pill is not where the room allows it');
+    assert.deepEqual(rows.slice(1).map(row => row.textColor === 'rgba(0, 0, 0, 0)'), [true, true, false], 'the name shows only where there is room');
+    assert.ok(rows[3].pill > rows[1].pill + 20, 'the wide pill is not wider than the icon alone');
+    const seen = await withPage({ language: 'it', theme: 'dark', width: 420, height: 860 }, async page => {
+        await page.waitFor('the pill', `document.getElementById('mode-pill').dataset.mode === 'edit'`, 10000);
+        await page.evaluate(`window.dispatchEvent(new MessageEvent('message', { data: { type: 'state', state: { phase: 'ready', model: 'deepseek', selectedMode: 'plan' } } }))`);
+        await page.sleep(60);
+        const followed = await page.evaluate(`({ mode: document.getElementById('mode-pill').dataset.mode, value: document.getElementById('mode-pill-select').value,
+            menu: document.getElementById('session-mode').value, title: document.getElementById('mode-pill').title })`);
+        await page.evaluate(`(() => { window.__posted = []; const s = document.getElementById('mode-pill-select'); s.value = 'full'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+        await page.sleep(30);
+        const asked = await page.evaluate(`({ posted: window.__posted.filter(m => m.type === 'sessionMode'), value: document.getElementById('mode-pill-select').value })`);
+        return { followed, asked };
     });
-    assert.equal(long.text, 'Terminale nativo aperto');
-    assert.equal(long.overflow, false);
-    assert.ok(long.model >= 100, 'a long state took the model selector\'s room (' + long.model + ')');
+    assert.deepEqual(seen.followed, { mode: 'plan', value: 'plan', menu: 'plan', title: 'Modalità sessione: Piano' });
+    assert.equal(seen.asked.posted.length, 1);
+    assert.equal(seen.asked.posted[0].value, 'full');
+    assert.equal(seen.asked.value, 'plan', 'the pill shows a mode the host has not switched to yet');
 });
 
 // What only the extension knows goes into the reply as events and comes back

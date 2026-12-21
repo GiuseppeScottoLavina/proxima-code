@@ -505,11 +505,18 @@ body.vscode-light .brand-star{fill:#ef5a36}body.vscode-light .brand-planet{fill:
 .meter-bar { position: relative; width: 30px; height: 5px; border-radius: 3px; background: var(--vscode-panel-border); overflow: hidden; }
 .meter-bar i { position: absolute; inset: 0 auto 0 0; border-radius: 3px; background: currentColor; }
 #engine-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--vscode-disabledForeground, #6e6e6e); margin-inline-end: -4px; }
-/* The state pill degrades with the panel: dot and word, then the dot alone. */
-#engine-pill { display: inline-flex; align-items: center; gap: 5px; flex: none; min-width: 0; }
-#engine-state { font-size: 11px; line-height: 16px; color: var(--vscode-descriptionForeground); white-space: nowrap; margin-inline-start: 4px; max-width: 7.5em; overflow: hidden; text-overflow: ellipsis; }
+/* The session mode pill degrades with the composer: icon and name, then the
+   icon alone, over a select that still opens the same list. */
 .compose-actions { container: compose / inline-size; }
-@container compose (max-width: 330px) { #engine-state { display: none; } }
+#mode-pill { position: relative; display: inline-flex; align-items: center; flex: none; height: 24px; border-radius: 12px; color: var(--muted); }
+#mode-pill:hover { background: var(--hover); color: var(--vscode-foreground); }
+#mode-pill:focus-within { outline: 1px solid var(--vscode-focusBorder); outline-offset: 1px; }
+#mode-pill .mode-icon { position: absolute; left: 6px; top: 4px; width: 16px; height: 16px; pointer-events: none; }
+#mode-pill .mode-icon svg { width: 16px; height: 16px; }
+#mode-pill select { field-sizing: content; height: 24px; padding: 0 8px 0 26px; border: 0; border-radius: 12px; background: transparent; color: inherit; font-size: 12px; font-weight: 400; appearance: none; cursor: pointer; outline: none; }
+#mode-pill[data-mode=full] { color: var(--vscode-editorWarning-foreground); }
+@container compose (max-width: 330px) { #mode-pill select { width: 28px; padding: 0; color: transparent; } #mode-pill select option { color: var(--vscode-foreground); } }
+@container compose (max-width: 240px) { #mode-pill { display: none; } }
 #engine-dot[data-state="ready"], #engine-dot[data-state="busy"] { background: var(--vscode-testing-iconPassed, #73c991); }
 #engine-dot[data-state="warn"] { background: var(--vscode-editorWarning-foreground, #cca700); }
 #engine-dot[data-state="loading"] { background: var(--vscode-progressBar-background, #0078d4); animation: dot-pulse 1.2s ease-in-out infinite; }

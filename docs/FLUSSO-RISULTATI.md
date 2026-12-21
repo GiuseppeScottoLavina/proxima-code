@@ -17,7 +17,7 @@ vengono saltati.
 | `794c97b` | 2 | Righe dei tool: percorso intero, anteprima dell'uscita su due righe con dissolvenza |
 | `bd355ad` | 1 (correzione) | La cache del rendering dinamico torna a coprire il ragionamento e le righe `tool-call` |
 | `461c07c` | 3 | Ragionamento senza corsivo, variante statica per un ragionamento vuoto |
-| `9511f7b` | 4 | Collasso durante il turno, frecce tra i passi, popup `/`, pill di stato |
+| `9511f7b` | 4 | Collasso durante il turno, frecce tra i passi, popup `/`, pill (poi della modalità) |
 | `153a940` | 2 (correzione) | Il percorso resta accanto alla sua icona e va a capo dopo una `/` |
 | `b150b1c` | — | Pill limitata in larghezza, CHANGELOG, questo report |
 | `c474cf9` | 3 (aggiunta) | Righe meta scritte dall'estensione: interruzione, compattazione, permessi |
@@ -148,16 +148,17 @@ Prima di questa aggiunta, il brief le dava come saltate:
   coincida con le azioni di `handleInput` in `src/extension.js`. Il popup si apre
   solo per una `/` a inizio prompt; un nome scritto per intero lo chiude, così
   Invio invia come prima.
-- **Pill di stato.** *Decisione presa da me, da confermare:* la pill è il pallino
-  del motore più una parola sullo stato (**Pronto**, **In elaborazione**…), limitata a
-  7,5em con i puntini. Degrada con una container query sulla barra del composer:
-  sotto i 330 px resta il pallino di oggi. Il selettore del modello ha la stessa
-  larghezza di `main` a 240, 280, 320 e 420 px (misurato su `main` e sul branch).
-  Quando c'è spazio, la parola ripete il chip **Pronto** della riga statistiche,
-  che sta subito sopra. Se ti sembra un doppione, l'alternativa è che la pill dica
-  la modalità della sessione (lettura, piano, modifica, completo).
+- **Pill della modalità** (decisa con te il 21/12). La pill mostra la modalità
+  della sessione, che prima stava solo nel menu Opzioni. Non mostra più lo stato
+  del modello, che ripeteva il chip **Pronto** della riga statistiche. È un
+  `<select>` nativo con un'icona per modalità; un cambio passa all'host come dal
+  menu (conferma per l'Accesso completo, riavvio del modello) e la pill resta
+  sulla modalità in vigore finché l'host non l'ha cambiata. Ha tre stadi, con una
+  container query sulla barra del composer: icona e nome, poi solo l'icona sotto
+  i 330 px, nascosta sotto i 240 px. Il selettore del modello conserva almeno
+  40 px a ogni larghezza misurata.
 
-**Saltato.** La **task list**. I tool del turno danno etichetta ed esito, e sono
+**Saltato, per tua scelta (21/12).** La **task list**. I tool del turno danno etichetta ed esito, e sono
 già nei contatori del gruppo, ma non danno un elenco di compiti. In modalità
 `plan` non esiste un piano strutturato. Il brief vieta di ricavarlo dal testo, e
 servirebbe un evento nuovo dall'agente (`native/`, patch), che non tocco. Per

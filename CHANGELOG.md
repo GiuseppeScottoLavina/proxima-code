@@ -13,7 +13,7 @@
 - Steps fold into one row of counters as they end, while the turn is still running, instead of all at once at the end. The step that is running stays out of the fold, and so does a step you have just opened to read.
 - From a step of the transcript, the arrow keys go to the previous or next step on screen, Home and End to the first and the last.
 - Typing `/` at the start of a prompt lists the panel's commands with what each one does. The arrows and Enter pick one; a command typed in full is sent with Enter as before.
-- The composer says the state of the model in a word beside its dot (**Ready**, **Working**…) when the panel is wide enough, and keeps the dot alone when it is narrow.
+- The composer shows the session mode (**Read**, **Plan**, **Edit**, **Full access**) as a pill beside the attach button, where it used to be only in **Session options**. Choosing another mode there switches it as the menu does, with the same confirmation for Full access. In a narrower panel the pill keeps only its icon, and in the narrowest it leaves the mode to the menu.
 - Reasoning is no longer in italics. A reasoning with nothing in it is a plain row: it does not open, and Tab skips it.
 - The flow also says what happened around the steps: **Turn interrupted** where you stopped a turn (also before the model wrote anything), **Context compacted** where the agent summarized the older turns, and the answer to each permission request (allowed by Full access, for this session or by you; denied, or not answered within 30 seconds). These rows are saved with the chat, so a chat reopened from the history shows them in the same place.
 
