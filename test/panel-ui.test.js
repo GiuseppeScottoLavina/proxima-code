@@ -47,7 +47,12 @@ const reports = skip ? {} : {
     flow: [240, 280, 320].flatMap(width => [
         ['it', 'dark'], ['en', 'light'], ['it', 'vscode-high-contrast'], ['en', 'vscode-high-contrast-light']
     ].map(([language, theme]) => Object.assign({ width, language, theme },
-        run({ language, theme, width, flow: true }))))
+        run({ language, theme, width, flow: true })))),
+    toolRows: [
+        [240, 'it', 'dark'], [280, 'en', 'light'],
+        [320, 'it', 'vscode-high-contrast'], [240, 'en', 'vscode-high-contrast-light']
+    ].map(([width, language, theme]) => Object.assign({ width, language, theme },
+        run({ language, theme, width, toolRows: true })))
 };
 
 test('the chat list reads as a session list, in Italian', { skip }, () => {
@@ -770,6 +775,41 @@ test('the flow rail survives cached blocks being restored', { skip }, async () =
     assert.equal(seen.padding, '20px');
     assert.equal(seen.group, 'interrupted');
     assert.ok(seen.right <= 240, 'the restored transcript leaves the narrow panel');
+});
+
+test('tool rows keep long paths and clamp the raw output', { skip }, () => {
+    const richPath = '/Users/you/projects/exporter/src/a very long directory with a file name that will wrap.js';
+    const output = Array.from({ length: 6 }, (_, i) => 'line ' + (i + 1)).join('\n');
+    for (const report of reports.toolRows) {
+        const name = report.language + ' ' + report.theme + ' ' + report.width + 'px';
+        assert.equal(report.error, undefined, String(report.error));
+        assert.ok(report.toolRows, name + ': the tool row report is missing');
+        const { closed, expanded, afterClose } = report.toolRows;
+        assert.equal(closed.dir, '/Users/you/projects/exporter/src/', name + ': directory');
+        assert.equal(closed.name, 'a very long directory with a file name that will wrap.js', name + ': file name');
+        assert.equal(closed.extra, '1:200', name + ': range');
+        assert.equal(closed.fullPath, richPath, name + ': full path tooltip');
+        assert.equal(closed.labelWhiteSpace, 'normal', name + ': label does not wrap');
+        assert.equal(closed.labelOverflow, false, name + ': label overflows horizontally');
+        assert.deepEqual(closed.outside, [], name + ': tool row leaves the message');
+        assert.equal(closed.summaryWrap, 'wrap', name + ': summary cannot wrap');
+        assert.equal(closed.dirWeight, '400', name + ': directory is not quiet');
+        assert.equal(closed.nameWeight, '600', name + ': file name is not bold');
+        assert.match(closed.extraFamily, /Menlo|monospace/, name + ': range is not monospaced');
+        assert.equal(closed.previewText, output, name + ': preview is not the raw output');
+        assert.equal(closed.previewLines, 6, name + ': missing output lines');
+        assert.equal(closed.previewHidden, false, name + ': preview is hidden while closed');
+        assert.equal(closed.previewDisplay, 'block', name + ': preview is not drawn');
+        assert.ok(closed.previewHeight <= closed.previewLineHeight * 2 + 1, name + ': preview is taller than two lines');
+        assert.ok(closed.previewScrollHeight > closed.previewClientHeight, name + ': the clamp has no overflow to fade');
+        assert.equal(closed.previewLong, true, name + ': long preview was not measured');
+        assert.notEqual(closed.previewMask, 'none', name + ': long preview has no fade');
+        assert.equal(expanded.previewDisplay, 'none', name + ': preview remains visible with details open');
+        assert.ok(expanded.bodyText.includes('line 6'), name + ': expanded body lost output');
+        assert.equal(afterClose.previewDisplay, 'block', name + ': preview did not return after closing');
+        assert.equal(afterClose.previewLong, true, name + ': long preview was not remeasured');
+        assert.notEqual(afterClose.previewMask, 'none', name + ': fade did not return');
+    }
 });
 
 // A measure taken too early is a measure of nothing at all: the chip the host

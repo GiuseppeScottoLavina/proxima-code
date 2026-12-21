@@ -93,8 +93,17 @@ const flowReply = () => [
     '\x1b]7770;run 3 read\x07', '\x1b]7770;done 3 b=0 err why=interrupted\x07',
     'After\n'
 ].join('') + Array.from({ length: 240 }, (_, i) => 'Line ' + (i + 1)).join('\n') + '\n';
-const syncFor = (count, flow = false) => ({
-    type: 'sync', scrollToEnd: true, dynamicRendering: flow, maxResponseCharacters: 0,
+const richPath = '/Users/you/projects/exporter/src/a very long directory with a file name that will wrap.js';
+const toolReply = () => [
+    '\x1b]7770;events\x07',
+    '🛠️ Reading ' + richPath + ' 1:200...\n',
+    '\x1b]7770;run 1 read\x07',
+    ...Array.from({ length: 6 }, (_, i) => 'line ' + (i + 1) + '\n'),
+    '\x1b]7770;done 1 b=120 read=1-6\x07',
+    'After\n'
+].join('');
+const syncFor = (count, flow = false, toolRows = false) => ({
+    type: 'sync', scrollToEnd: true, dynamicRendering: flow || toolRows, maxResponseCharacters: 0,
     configured: true, model: 'deepseek', partial: false,
     state: {
         phase: 'ready', model: 'deepseek', mode: 'edit', selectedMode: 'edit', cwd: '/Users/you/projects/exporter',
@@ -107,7 +116,7 @@ const syncFor = (count, flow = false) => ({
     messages: [
         { id: 1, role: 'user', text: 'Add a --json flag to the export command and document it.' },
         { id: 2, role: 'assistant', text: 'I added a `--json` flag to the export command.\n\n- `src/commands/export.js:18` parses the flag\n- `src/format/json.js` is a new formatter\n\nAll **42 tests** pass.' },
-        ...(flow ? [{ id: 3, role: 'assistant', text: flowReply() }] : [])
+        ...(flow || toolRows ? [{ id: 3, role: 'assistant', text: toolRows ? toolReply() : flowReply() }] : [])
     ],
     changes: Array.from({ length: count }, (_, i) => i % 3 === 0
         ? { relativePath: 'docs/cli.md', kind: 'modified', added: 9, removed: 1 }
@@ -123,8 +132,8 @@ function narrow(width) {
         '#history-pop{width:min(330px,calc(100% - 16px))}#tuning-dialog{width:min(340px,calc(100% - 16px))}</style>';
 }
 
-function page({ language, theme, width = 0, changes = 3, driver = true, flow = false }) {
-    const sync = syncFor(changes, flow);
+function page({ language, theme, width = 0, changes = 3, driver = true, flow = false, toolRows = false }) {
+    const sync = syncFor(changes, flow, toolRows);
     const vscode = { Uri: { joinPath: (base, name) => base + '/' + name } };
     const webview = { cspSource: 'file:', asWebviewUri: uri => ({ toString: () => String(uri) }) };
     const media = pathToFileURL(path.join(root, 'media')).href;
@@ -331,12 +340,57 @@ async function flowMain() {
     };
     return finish();
 }
+async function toolRowsMain() {
+    await until('the rich tool row', () => {
+        const preview = document.querySelector('article[data-message="3"] details.tool .tool-preview');
+        return !!preview && preview.textContent.includes('line 6');
+    }, 3000);
+    await wait(60);
+    const article = document.querySelector('article[data-message="3"]');
+    const tool = article.querySelector('details.tool');
+    const summary = tool.querySelector(':scope > summary');
+    const label = summary.querySelector('.tool-label');
+    const preview = summary.querySelector('.tool-preview');
+    const visible = el => el.getClientRects().length > 0 && el.getBoundingClientRect().width > 0;
+    const measure = () => {
+        const articleBox = box(article), labelBox = box(label), previewBox = box(preview);
+        const dir = label.querySelector('.tool-dir'), name = label.querySelector('.tool-name');
+        const extra = label.querySelector('.tool-extra');
+        const outside = [summary, label, preview].filter(visible).filter(el => {
+            const r = el.getBoundingClientRect();
+            return r.right > articleBox.right + 1 || r.left < articleBox.left - 1;
+        }).map(el => el.className || el.tagName);
+        return {
+            dir: dir?.textContent || '', name: name?.textContent || '', extra: extra?.textContent || '',
+            fullPath: label.title, labelText: label.textContent,
+            labelWhiteSpace: style(label,'whiteSpace'), labelOverflow: label.scrollWidth > label.clientWidth + 1,
+            labelScrollWidth: label.scrollWidth, labelClientWidth: label.clientWidth,
+            dirWeight: style(dir,'fontWeight'), nameWeight: style(name,'fontWeight'),
+            dirColor: style(dir,'color'), nameColor: style(name,'color'), extraFamily: style(extra,'fontFamily'),
+            summaryWrap: style(summary,'flexWrap'), summaryWidth: box(summary).w, articleWidth: articleBox.w,
+            outside, previewText: preview.textContent, previewLines: preview.textContent.split('\\n').length,
+            previewHidden: preview.hidden, previewDisplay: style(preview,'display'), previewHeight: previewBox.h,
+            previewClientHeight: preview.clientHeight, previewScrollHeight: preview.scrollHeight,
+            previewLineHeight: parseFloat(style(preview,'lineHeight')) || 0,
+            previewMask: style(preview,'maskImage') || 'none', previewLong: preview.hasAttribute('data-long'),
+            bodyText: tool.querySelector('.tool-body').textContent
+        };
+    };
+    const closed = measure();
+    tool.open = true; await wait(60);
+    const expanded = measure();
+    tool.open = false; await wait(60);
+    const afterClose = measure();
+    report.toolRows = { closed, expanded, afterClose };
+    return finish();
+}
 function finish() {
     report.waits = window.__waits || [];
     const pre = document.createElement('pre'); pre.id = 'report';
     document.body.append(pre); pre.textContent = JSON.stringify(report);
 }
 async function main() {
+    if (window.__toolRowsMode) return toolRowsMain();
     if (window.__flowMode) return flowMain();
     const stopAt = window.__stopAt || 'end';
     // The page draws itself from the first state the host sends, and the host
@@ -941,7 +995,7 @@ main().catch(e => { report.error = String((e && e.stack) || e); finish(); });
         .replace(/<script type="module" src="([^"]+)"><\/script>/, () => '<script>' + fs.readFileSync(path.join(root, 'media/panel.js'), 'utf8') + '</script>')
         .replace(/<link rel="stylesheet" href="([^"]+)">/, () => '<style>' + fs.readFileSync(path.join(root, 'media/panel.css'), 'utf8') + '</style>')
         .replace('</head>', tokens + (width && width < 500 ? narrow(width) : '') + mock + '</head>')
-        .replace('</body>', driver ? '<script>window.__stopAt = ' + JSON.stringify(process.env.STOP_AT || 'end') + ';window.__flowMode = ' + JSON.stringify(flow) + ';</script>' + driverScript + '</body>' : '</body>');
+        .replace('</body>', driver ? '<script>window.__stopAt = ' + JSON.stringify(process.env.STOP_AT || 'end') + ';window.__flowMode = ' + JSON.stringify(flow) + ';window.__toolRowsMode = ' + JSON.stringify(toolRows) + ';</script>' + driverScript + '</body>' : '</body>');
 }
 
 // The bars are hidden by default, which is also how the harness hides a row of

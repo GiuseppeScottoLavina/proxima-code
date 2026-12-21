@@ -535,6 +535,17 @@ body.vscode-light .brand-star{fill:#ef5a36}body.vscode-light .brand-planet{fill:
 .step-count { display: inline-flex; align-items: center; gap: 4px; color: var(--vscode-foreground); font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: reduce) { .spinner, #engine-dot, .message details.thinking.live .glyph { animation: none; } }
 
+/* Tool rows keep the whole path readable and preview the raw output. */
+.message details.tool > summary { width:100%; max-width:100%; flex-wrap:wrap; }
+.message details.tool .tool-label { flex:1 1 auto; overflow:visible; text-overflow:clip; white-space:normal; overflow-wrap:anywhere; }
+.message details.tool .tool-dir { color:var(--vscode-descriptionForeground); font-weight:400; }
+.message details.tool .tool-name { font-weight:600; }
+.message details.tool .tool-extra { font-family:var(--vscode-editor-font-family, monospace); font-weight:400; white-space:normal; }
+.message details.tool > summary .step-mark { top:11px; }
+.message .tool-preview { order:4; flex:0 0 100%; display:block; max-height:2.96em; overflow:hidden; white-space:pre-wrap; overflow-wrap:anywhere; color:var(--vscode-descriptionForeground); font-family:var(--vscode-editor-font-family, monospace); font-size:var(--vscode-editor-font-size); line-height:1.48; }
+.message details.tool[open] > summary .tool-preview { display:none; }
+.message .tool-preview[data-long] { mask-image:linear-gradient(to bottom, #000 0%, #000 65%, transparent 100%); -webkit-mask-image:linear-gradient(to bottom, #000 0%, #000 65%, transparent 100%); }
+
 /* Turn changes: one header row with a diffstat and icon actions. */
 #review { container-type: inline-size; }
 .changes-head { display: flex; align-items: center; gap: 6px; min-height: 26px; }

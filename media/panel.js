@@ -340,19 +340,38 @@
     }
     const rateText = bytes => bytes >= 2**30 ? decimal(bytes / 2**30) + ' GB/s' : Math.round(bytes / 2**20) + ' MB/s';
     // Short, readable form of a tool header such as "Reading src/a.js 1:200" or "$ npm test".
+    // Paths are parsed from the right where a suffix is known: spaces belong to
+    // the path, not to a separator that would discard the rest of the name.
+    function toolPath(path) {
+        const value = String(path || '').trim();
+        const slash = value.lastIndexOf('/');
+        return {dir:slash >= 0 ? value.slice(0,slash + 1) : '', text:slash >= 0 ? value.slice(slash + 1) : value, path:value};
+    }
     function toolInfo(label) {
-        const base = path => path.split('/').pop();
         let m;
         // A saved run from an older agent may contain only the tool name.
         if (label === 'read') return {icon:'read', kind:'read', text:t('Read')};
         if (/^bash(_status|_stop)?$/.test(label)) return {icon:'term', kind:'term', text:label, mono:true};
         if (/^(google_search|visit_page)$/.test(label)) return {icon:'web', kind:'web', text:label};
-        if (/^view_image\b/.test(label)) return {icon:'read', kind:'read', text:base(label.slice(11)) || label};
+        if (/^view_image\b/.test(label)) {
+            const path = label.replace(/^view_image\b\s*/i, '').trim();
+            return path ? {icon:'read', kind:'read', ...toolPath(path), extra:''} : {icon:'read', kind:'read', text:label, extra:''};
+        }
         if ((m = /^google\s+(?:query=)?(.*)$/i.exec(label))) return {icon:'web', kind:'web', text:m[1] || label, extra:''};
         if ((m = /^visit\s+(?:url=)?(\S+)/i.exec(label))) return {icon:'web', kind:'web', text:m[1].replace(/^https?:\/\//, '').replace(/\/$/, ''), extra:''};
         if (/^more\b/i.test(label)) return {icon:'read', kind:'read', text:t('Continue reading'), extra:'', more:true};
-        if ((m = /^Reading\s+(.+?)(?:\s+(\d+:(?:\d+|EOF)|\(whole file\)))?$/i.exec(label))) return {icon:'read', kind:'read', text:base(m[1]), extra:m[2] === '(whole file)' ? '' : m[2]};
-        if ((m = /^(?:edit|write|create|patch|apply_patch|replace)\b\s*(\S+)?/i.exec(label))) return {icon:'edit', kind:'edit', text:m[1] ? base(m[1]) : label, extra:''};
+        if ((m = /^Reading\s+(.+)$/i.exec(label))) {
+            let path = m[1].trim(), extra = '';
+            const whole = /\s+\(whole file\)$/i.exec(path);
+            const range = /\s+(\d+:(?:\d+|EOF))$/.exec(path);
+            if (whole) path = path.slice(0,whole.index).trim();
+            else if (range) { extra = range[1]; path = path.slice(0,range.index).trim(); }
+            return {icon:'read', kind:'read', ...toolPath(path), extra};
+        }
+        if ((m = /^(?:edit|write|create|patch|apply_patch|replace)\b\s*(.*)$/i.exec(label))) {
+            const path = m[1].trim();
+            return path ? {icon:'edit', kind:'edit', ...toolPath(path), extra:''} : {icon:'edit', kind:'edit', text:label, extra:''};
+        }
         if ((m = /^\$\s*(.+)/.exec(label))) return {icon:'term', kind:'term', text:m[1], extra:'', mono:true};
         if ((m = /^(search|grep|find|glob|list|ls)\b\s*(.*)$/i.exec(label))) return {icon:'search', kind:'read', text:m[1], extra:m[2].replace(/\b(?:path|pattern|query)=/g, '')};
         return {icon:'tools', kind:'other', text:label, extra:''};
@@ -1012,6 +1031,11 @@
             const row = record.preview || record.body.appendChild(el('p'));
             row.className = /^\+ /.test(line) ? 'tool-line add' : /^- /.test(line) ? 'tool-line del' : 'tool-line';
             row.textContent = line;
+            const tool = record.activeTool;
+            if (tool && tool.output.length < PREVIEW_CHARS) {
+                tool.output = (tool.output + (tool.output ? '\n' : '') + line).slice(0, PREVIEW_CHARS);
+                scheduleToolPreview(tool);
+            }
             record.preview = null; record.previewText = null;
             return;
         }
@@ -1139,9 +1163,54 @@
         }
     }
     function flowTurn(record) { record.article.closest('.chat-turn')?.classList.add('flow'); }
+    function setToolLabel(name, info, prefix = '') {
+        name.replaceChildren();
+        if (info.dir) {
+            const dir = el('span','tool-dir');
+            dir.textContent = info.dir;
+            name.append(dir);
+        }
+        const file = el('span','tool-name');
+        file.textContent = prefix ? prefix + ' ' + info.text : info.text;
+        name.append(file);
+        if (info.extra) {
+            const extra = el('span','tool-extra');
+            extra.textContent = info.extra;
+            name.append(' ', extra);
+        }
+        if (info.path) name.title = info.path;
+    }
+    function measureToolPreview(preview) {
+        if (!preview.isConnected || !preview.clientHeight) {
+            preview.removeAttribute('data-long');
+            return;
+        }
+        preview.toggleAttribute('data-long', preview.scrollHeight > preview.clientHeight + 1);
+    }
+    const toolPreviewObserver = new ResizeObserver(entries => {
+        for (const entry of entries) measureToolPreview(entry.target);
+    });
+    // The closed row shows two lines and fades: the head of the output is enough,
+    // and a command that prints thousands of lines must not copy them all per line.
+    const PREVIEW_CHARS = 2000;
+    function scheduleToolPreview(tool) {
+        if (tool.previewFrame) return;
+        tool.previewFrame = requestAnimationFrame(() => { tool.previewFrame = 0; updateToolPreview(tool); });
+    }
+    function updateToolPreview(tool) {
+        if (tool.previewFrame) { cancelAnimationFrame(tool.previewFrame); tool.previewFrame = 0; }
+        const output = tool.output || '';
+        tool.preview.textContent = output;
+        tool.preview.hidden = !output;
+        if (output) tool.preview.title = output;
+        else tool.preview.removeAttribute('title');
+        tool.preview.removeAttribute('data-long');
+        if (output) requestAnimationFrame(() => measureToolPreview(tool.preview));
+    }
     function startTool(record, label, index) {
         flowTurn(record);
         if (!record.events) {
+            record.activeTool = null;
             const row = record.body.appendChild(el('p','tool-call'));
             row.textContent = label;
             row.prepend(makeStepMark('neutral'));
@@ -1159,16 +1228,24 @@
         summary.dataset.stepLabel = label;
         summary.innerHTML = glyph(info.icon, info.kind);
         const name = el('span','tool-label' + (info.mono ? ' mono' : ''));
-        name.textContent = info.text;
-        if (info.extra) { const extra = el('span','tool-extra'); extra.textContent = info.extra; name.append(' ', extra); }
+        setToolLabel(name,info);
         const time = el('span','tool-time');
         const status = el('span','tool-state');
-        summary.append(makeStepMark('pending'),name,time,status);
+        const preview = el('span','tool-preview');
+        preview.hidden = true;
+        summary.append(makeStepMark('pending'),name,time,status,preview);
         summary.setAttribute('aria-label',label);
         const body = el('div','tool-body');
         details.append(summary, body);
         record.article.append(details);
-        record.tools.set(index || record.tools.size + 1, {details, body, status, time, started: Date.now()});
+        const tool = {details, body, status, time, preview, output:'', previewFrame:0, started: Date.now()};
+        record.tools.set(index || record.tools.size + 1, tool);
+        record.activeTool = tool;
+        toolPreviewObserver.observe(preview);
+        details.addEventListener('toggle', () => {
+            measureToolPreview(preview);
+            requestAnimationFrame(() => measureToolPreview(preview));
+        });
         setStepState(details,'pending');
         moveBody(record, body);
         record.mode = 'tool';
@@ -1226,6 +1303,7 @@
             if (index <= record.lastRun) record.tools.clear();
             if (!record.tools.has(index)) startTool(record, match[2], index);
             const tool = record.tools.get(index);
+            record.activeTool = tool;
             record.lastRun = record.running = index;
             tool.details.classList.add('running');
             setStepState(tool.details,'running');
@@ -1236,11 +1314,14 @@
             record.mode = 'tool';
         } else if ((match = /^done (\d+)( .*)?$/.exec(event)) && Number(match[1]) === record.running) {
             const tool = record.tools.get(record.running);
-            // Flush even a final line without a newline in the tool's body.
+            tool.details.classList.remove('running');
+            // Flush even a final line without a newline in the tool's body,
+            // while the record still knows which tool owns that line.
+            moveBody(record, record.article);
+            updateToolPreview(tool);
             record.running = 0;
             record.mode = 'text';
-            tool.details.classList.remove('running');
-            moveBody(record, record.article);
+            record.activeTool = null;
             const result = showResult(tool, match[2] || '');
             const failed = !!tool.details.querySelector('.tool-result.err');
             const interrupted = result?.why === 'interrupted' || tool.details.dataset.state === 'interrupted';
@@ -1278,7 +1359,7 @@
             const [first, last] = f.read.split('-').map(Number);
             if (last >= first) text = (tool.details.dataset.more ? t('lines') + ' ' + num(first) + '–' + num(last) : plural(last - first + 1, 'line', 'lines')) + (f.part ? ' · ' + t('partial') : '');
             const name = tool.details.dataset.more && f.file && tool.details.querySelector(':scope > summary .tool-label');
-            if (name) name.textContent = t('Continue reading') + ' ' + f.file;
+            if (name) setToolLabel(name,toolPath(f.file),t('Continue reading'));
         } else if (f.entries !== undefined) text = plural(Number(f.entries), 'entry', 'entries') + (f.more ? '+' : '');
         else if (f.matches !== undefined) text = Number(f.matches) ? plural(Number(f.matches), 'match', 'matches') : t('no matches');
         const summary = tool.details.querySelector(':scope > summary');
@@ -1293,7 +1374,7 @@
         if (!text || !summary) return f;
         const result = el('span', 'tool-result' + (f.err ? ' err' : ''));
         result.textContent = text;
-        if (typeof f.read === 'string') summary.querySelector('.tool-extra')?.remove();
+        if (typeof f.read === 'string' && !tool.details.querySelector(':scope > summary .tool-name')) summary.querySelector('.tool-extra')?.remove();
         summary.querySelector('.tool-time').before(result);
         setStepState(tool.details,tool.details.dataset.state || 'running');
         return f;
@@ -1411,8 +1492,10 @@
         last.running = 0;
         for (const tool of last.tools.values()) {
             tool.details.classList.remove('running');
+            updateToolPreview(tool);
             if (tool.details.dataset.state === 'running' || tool.details.dataset.state === 'pending') setStepState(tool.details,'neutral');
         }
+        last.activeTool = null;
         last.mode = 'text';
         sealBlock(last);
         if (last.assistant && last.events) {
@@ -1483,7 +1566,7 @@
                 messages.append(group);
             }
             group.append(box);
-            record = {id:item.id, actions:null, lang:'', body, article:box, promptToggle, tools:new Map(), mode:'text', events:false, lastRun:0, running:0, thinking:null, blocks:[], blockStart:0, offset:0, assistant:role==='assistant', displayed:0, limitNotice:null, code:null, fence:'', preview:null, previewText:null};
+            record = {id:item.id, actions:null, lang:'', body, article:box, promptToggle, tools:new Map(), activeTool:null, mode:'text', events:false, lastRun:0, running:0, thinking:null, blocks:[], blockStart:0, offset:0, assistant:role==='assistant', displayed:0, limitNotice:null, code:null, fence:'', preview:null, previewText:null};
             if(role==='user' && !$('thread-title').dataset.named){
                 const heading = shown.split('\n')[0].slice(0,80) || baseName(item.images?.[0]?.path || item.files?.[0]?.path || '');
                 if (heading) { $('thread-title').dataset.full = heading; $('thread-title').dataset.named = '1'; }
