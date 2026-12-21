@@ -245,3 +245,14 @@ In più:
   programma, mai dentro virgolette, `$( )` o un heredoc. Restano fuori `cd`,
   `echo`, `printf` e i filtri in coda a una pipe (`head`, `tail`, `wc`…). Provato
   sui comandi delle chat salvate.
+- **Rifiniture.**
+  - Le righe di un diff hanno il segno in una colonna sua e il testo evidenziato
+    nel linguaggio del file (dall'estensione, con `highlight.js`). Il colore da diff
+    vale solo per gli edit: prima anche un comando che stampava `- elenco` aveva le
+    righe rosse.
+  - Un comando fallito ha il riquadro rosso, uno interrotto giallo.
+  - Il pallino del passo in corso "respira" con un alone, che sparisce con "Riduci
+    movimento" e con i colori forzati.
+  - Il test del popup `/` falliva circa 4 volte su 6 già sul commit `1598133`:
+    scriveva nel composer prima del primo sync dell'host. Ora aspetta la chat e
+    passa 6 volte su 6.

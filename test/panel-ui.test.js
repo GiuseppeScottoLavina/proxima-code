@@ -857,7 +857,8 @@ test('steps stay on the rail as they end, and the arrows walk the rows', { skip 
         const append = text => page.evaluate(`window.dispatchEvent(new MessageEvent('message', { data: { type: 'append', id: 4, role: 'assistant', text: ${JSON.stringify(text)} } }))`);
         const read = `(() => { const a = document.querySelector('article[data-message="4"]'); return {
             groups: a.querySelectorAll('details.steps').length,
-            loose: [...a.children].filter(n => n.matches('details.tool')).map(n => n.dataset.state) }; })()`;
+            loose: [...a.children].filter(n => n.matches('details.tool')).map(n => n.dataset.state),
+            halo: [...a.querySelectorAll('.step-mark')].map(m => getComputedStyle(m).animationName).filter(name => name !== 'none') }; })()`;
         await append('\x1b]7770;events\x07🛠️ Reading src/a.js 1:200...\n\x1b]7770;run 1 read\x07one\n\x1b]7770;done 1 b=4\x07' +
             '\x1b]7770;run 2 bash\x07ok\n\x1b]7770;done 2 b=2\x07\x1b]7770;run 3 read\x07two\n');
         await page.sleep(50);
@@ -872,8 +873,8 @@ test('steps stay on the rail as they end, and the arrows walk the rows', { skip 
         for (const key of ['ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowUp', 'Home', 'End']) { await page.key(key); await page.sleep(40); walk.push(await focused()); }
         return { running, finished, walk };
     });
-    assert.deepEqual(seen.running, { groups: 0, loose: ['done', 'done', 'running'] }, 'the steps did not stay on the rail while the turn ran');
-    assert.deepEqual(seen.finished, { groups: 0, loose: ['done', 'done', 'done'] }, 'the steps were folded at the end of the turn');
+    assert.deepEqual(seen.running, { groups: 0, loose: ['done', 'done', 'running'], halo: ['px-halo'] }, 'the steps did not stay on the rail while the turn ran, or the running step does not breathe');
+    assert.deepEqual(seen.finished, { groups: 0, loose: ['done', 'done', 'done'], halo: [] }, 'the steps were folded at the end of the turn, or a mark still breathes');
     assert.deepEqual(seen.walk, ['tool:read', 'tool:term', 'tool:read', 'tool:read', 'tool:term', 'tool:read', 'tool:read']);
 });
 
@@ -882,20 +883,24 @@ test('steps stay on the rail as they end, and the arrows walk the rows', { skip 
 // lines are tinted. Mistral writes "$" and "edit path=" with the arguments on
 // the lines after: they still give the command and the file of the row.
 test('a command is a highlighted box, an edit opens on its diff, and Mistral arguments name the row', { skip }, async () => {
-    const reply = '\x1b]7770;events\x07🛠️ $ git status --short && echo "done"...\n\x1b]7770;run 1 bash\x07\n M a.js\n M b.js\n\x1b]7770;done 1 b=12\x07' +
-        '🛠️ edit src/a.js...\n- old line\n+ new line\n\x1b]7770;run 1 edit\x07\x1b]7770;done 1 b=40\x07' +
-        '🛠️ $ \nls -la docs\n🛠️ edit  path=\ndocs/manual.md\n- before\n+ after\n\x1b]7770;run 1 bash\x07README\n\x1b]7770;done 1 b=6\x07\x1b]7770;run 2 edit\x07\x1b]7770;done 2 b=9\x07Done\n';
+    const reply = '\x1b]7770;events\x07🛠️ $ git status --short && echo "done"...\n\x1b]7770;run 1 bash\x07\n M a.js\n M b.js\n\x1b]7770;done 1 b=12 err why=exit 1\x07' +
+        '🛠️ edit src/a.js...\n- const a = 1;\n+ const a = 2;\n\x1b]7770;run 1 edit\x07\x1b]7770;done 1 b=40\x07' +
+        '🛠️ $ \nls -la docs\n🛠️ edit  path=\ndocs/manual.md\n- before\n+ after\n\x1b]7770;run 1 bash\x07README\n- item\n\x1b]7770;done 1 b=6\x07\x1b]7770;run 2 edit\x07\x1b]7770;done 2 b=9\x07Done\n';
     const seen = await withPage({ language: 'it', theme: 'dark', width: 320, height: 1200, reply }, async page => {
         await page.waitFor('the reply', `!!document.querySelector('article[data-message="3"] .message-actions')`, 10000);
         return page.evaluate(`[...document.querySelectorAll('article[data-message="3"] details.tool')].map(d => {
             const summary = d.querySelector(':scope > summary'), command = summary.querySelector('.tool-command'), card = summary.querySelector('.tool-card');
             const add = d.querySelector('.tool-line.add');
+            const box = card && getComputedStyle(card).display !== 'none' ? card : d.querySelector('.tool-body');
             return { kind: d.dataset.kind, open: d.open, label: summary.querySelector('.tool-label').textContent,
                 command: command?.textContent ?? null, highlighted: !!command?.querySelector('.tok-s'),
                 card: card ? getComputedStyle(card).display !== 'none' : false, cardBorder: card ? getComputedStyle(card).borderTopStyle : '',
                 preview: summary.querySelector('.tool-preview').textContent, previewShown: getComputedStyle(summary.querySelector('.tool-preview')).display !== 'none',
                 lines: [...d.querySelectorAll('.tool-line')].map(line => line.textContent),
-                tint: add ? getComputedStyle(add).backgroundColor : '' };
+                tint: add ? getComputedStyle(add).backgroundColor : '', border: getComputedStyle(box).borderTopColor,
+                signs: [...d.querySelectorAll('.tool-line .diff-mark')].map(m => m.textContent),
+                tokens: [...d.querySelectorAll('.tool-line .diff-text [class^=tok-]')].map(t => t.className + ':' + t.textContent),
+                diffRows: d.querySelectorAll('.tool-line.add, .tool-line.del').length };
         })`);
     });
     const [bash, edit, mistralBash, mistralEdit] = seen;
@@ -905,7 +910,11 @@ test('a command is a highlighted box, an edit opens on its diff, and Mistral arg
     assert.equal(bash.preview, ' M a.js\n M b.js', 'the preview keeps blank lines or loses the output');
     assert.ok(bash.previewShown);
     assert.deepEqual([edit.kind, edit.open, edit.label], ['edit', true, 'src/a.js'], 'an edit does not open on its diff');
-    assert.deepEqual(edit.lines, ['- old line', '+ new line']);
+    assert.deepEqual(edit.lines, ['- const a = 1;', '+ const a = 2;'], 'a diff line lost its text');
+    assert.deepEqual(edit.signs, ['- ', '+ '], 'the signs of the diff are not in their column');
+    assert.ok(edit.tokens.includes('tok-k:const') && edit.tokens.includes('tok-n:2'), 'the diff of a .js file is not highlighted: ' + edit.tokens);
+    assert.notEqual(bash.border, mistralBash.border, 'a failed command looks like one that succeeded');
+    assert.equal(mistralBash.diffRows, 0, 'the output of a command is coloured as a diff');
     assert.notEqual(edit.tint, 'rgba(0, 0, 0, 0)', 'an added line is not tinted');
     assert.equal(mistralBash.command, 'ls -la docs', 'the command on the line after "$" is not in the box');
     assert.equal(mistralBash.label, 'ls', 'the command on the line after "$" does not title the row');
@@ -919,7 +928,10 @@ test('a command is a highlighted box, an edit opens on its diff, and Mistral arg
 // closes the list so that Enter sends it, and the list never leaves the panel.
 test('the composer lists the commands for a prompt that starts with a slash', { skip }, async () => {
     const seen = await withPage({ language: 'it', theme: 'dark', width: 280, height: 860 }, async page => {
-        await page.waitFor('the composer', `!!document.getElementById('draft')`, 10000);
+        // The first sync of the host lands after the composer exists, and can take
+        // the focus from it: the list is typed into once the chat is there.
+        await page.waitFor('the chat', `!!document.querySelector('article[data-message="2"]')`, 10000);
+        await page.sleep(100);
         const type = value => page.evaluate(`(() => { const d = document.getElementById('draft'); d.focus(); d.value = ${JSON.stringify(value)}; d.setSelectionRange(d.value.length, d.value.length); d.dispatchEvent(new Event('input', { bubbles: true })); })()`);
         const list = `(() => { const s = document.getElementById('reference-suggestions'), r = s.getBoundingClientRect();
             return { hidden: s.hidden, label: s.getAttribute('aria-label'), names: [...s.querySelectorAll('.command-name')].map(n => n.textContent),

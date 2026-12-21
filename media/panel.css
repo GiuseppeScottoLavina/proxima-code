@@ -428,11 +428,11 @@ body.vscode-high-contrast .message .step-mark,body.vscode-high-contrast-light .m
 @media(forced-colors:active){.chat-turn.flow .message[data-role=assistant]::before,.message .step-mark{background:CanvasText;border-color:CanvasText}}
 
 /* Syntax highlighting with theme debug-token colours, which every theme defines. */
-.message .tool-command .tok-k { color: var(--vscode-debugTokenExpression-boolean, #569cd6); }
-.message .tool-command .tok-s { color: var(--vscode-debugTokenExpression-string, #ce9178); }
-.message .tool-command .tok-n { color: var(--vscode-debugTokenExpression-number, #b5cea8); }
-.message .tool-command .tok-f { color: var(--vscode-symbolIcon-functionForeground, #dcdcaa); }
-.message .tool-command .tok-c { color: var(--vscode-descriptionForeground); font-style: italic; }
+.message :is(.tool-command, .diff-text) .tok-k { color: var(--vscode-debugTokenExpression-boolean, #569cd6); }
+.message :is(.tool-command, .diff-text) .tok-s { color: var(--vscode-debugTokenExpression-string, #ce9178); }
+.message :is(.tool-command, .diff-text) .tok-n { color: var(--vscode-debugTokenExpression-number, #b5cea8); }
+.message :is(.tool-command, .diff-text) .tok-f { color: var(--vscode-symbolIcon-functionForeground, #dcdcaa); }
+.message :is(.tool-command, .diff-text) .tok-c { color: var(--vscode-descriptionForeground); font-style: italic; }
 .codeblock .tok-k { color: var(--vscode-debugTokenExpression-boolean, #569cd6); }
 .codeblock .tok-s { color: var(--vscode-debugTokenExpression-string, #ce9178); }
 .codeblock .tok-n { color: var(--vscode-debugTokenExpression-number, #b5cea8); }
@@ -677,3 +677,16 @@ body.vscode-light .brand-star{fill:#ef5a36}body.vscode-light .brand-planet{fill:
 /* In a very narrow row the result would be cut to a letter: it leaves the row,
    whose accessible name still says it, and the name of the file stays whole. */
 @container tool-row (max-width: 220px) { .message details.tool .tool-head .tool-result { display:none; } }
+/* A diff line: its sign in a column of its own, in the colour of the change, and
+   its text in the colours of the language over the tint of the line. */
+.message details.tool > .tool-body .tool-line:is(.add, .del) { display:flex; }
+.message .tool-line .diff-mark { flex:none; width:2ch; white-space:pre; user-select:none; }
+.message .tool-line .diff-text { flex:1 1 auto; min-width:0; white-space:pre-wrap; overflow-wrap:anywhere; color:var(--vscode-foreground); }
+/* A command that failed says so with its box, and one that was interrupted too. */
+.message details.tool[data-state=error] > summary > .tool-card, .message details.tool[data-state=error] > .tool-body { border-color:color-mix(in srgb, var(--vscode-errorForeground) 55%, var(--vscode-panel-border)); }
+.message details.tool[data-state=interrupted] > summary > .tool-card, .message details.tool[data-state=interrupted] > .tool-body { border-color:color-mix(in srgb, var(--vscode-editorWarning-foreground) 55%, var(--vscode-panel-border)); }
+/* The step that is running breathes: a halo grows from its mark and fades. */
+@keyframes px-halo { from { box-shadow:0 0 0 2px var(--vscode-editor-background), 0 0 0 2px color-mix(in srgb, var(--px-mark-run) 60%, transparent); } to { box-shadow:0 0 0 2px var(--vscode-editor-background), 0 0 0 7px transparent; } }
+.message .step-mark[data-state=running] { animation:px-halo 1.4s ease-out infinite; }
+@media (prefers-reduced-motion: reduce) { .message .step-mark[data-state=running] { animation:none; } }
+@media (forced-colors: active) { .message .step-mark[data-state=running] { animation:none; } }

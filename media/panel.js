@@ -937,7 +937,7 @@
     }
 
     const cachedTags = new Set(['P','CODE','STRONG','EM','A','DIV','PRE','BUTTON','SPAN']);
-    const cachedClasses = new Set(['tool-line','tool-line add','tool-line del','tool-call','heading','codeblock','codehead','list-item','list-item nested','marker','quote','rule','table-row','table-rule','file-ref','tok-c','tok-s','tok-n','tok-k','tok-f','tok-add','tok-del']);
+    const cachedClasses = new Set(['tool-line','tool-line add','tool-line del','diff-mark','diff-text','tool-call','heading','codeblock','codehead','list-item','list-item nested','marker','quote','rule','table-row','table-rule','file-ref','tok-c','tok-s','tok-n','tok-k','tok-f','tok-add','tok-del']);
     function restoreBlock(html, element) {
         // Rebuild only nodes the renderer emits. Never insert cached HTML into
         // the live document or restore arbitrary attributes from disk.
@@ -1121,10 +1121,19 @@
                 return;
             }
             // Tool arguments and output are shown as written, without Markdown.
+            // The lines of an edit are its diff: the sign in a column of its own,
+            // the text highlighted as the language of the file.
             const row = record.preview || record.body.appendChild(el('p'));
-            row.className = /^\+ /.test(line) ? 'tool-line add' : /^- /.test(line) ? 'tool-line del' : 'tool-line';
-            row.textContent = line;
             const tool = record.activeTool;
+            const sign = tool?.details.dataset.kind === 'edit' && /^[+-](?: |$)/.test(line) ? line[0] : '';
+            row.className = sign === '+' ? 'tool-line add' : sign === '-' ? 'tool-line del' : 'tool-line';
+            if (sign) {
+                const mark = el('span','diff-mark'), text = el('span','diff-text');
+                mark.textContent = line.slice(0, 2);
+                text.textContent = line.slice(2);
+                if (tool.lang) window.highlightCodeBlock?.(text, tool.lang);
+                row.replaceChildren(mark, text);
+            } else row.textContent = line;
             if (tool && tool.output.length < PREVIEW_CHARS) {
                 tool.output = (tool.output + (tool.output ? '\n' : '') + line).slice(0, PREVIEW_CHARS);
                 scheduleToolPreview(tool);
@@ -1305,6 +1314,9 @@
         showCard(tool);
         if (output) requestAnimationFrame(() => measureToolPreview(tool.preview));
     }
+    // The extension of a file names its language for the highlighter, which
+    // knows the usual ones and leaves the others plain.
+    function languageOf(path) { return (/\.([A-Za-z0-9+]+)$/.exec(String(path || '')) || [])[1]?.toLowerCase() || ''; }
     function showCard(tool) { tool.card.hidden = !tool.command?.textContent && tool.preview.hidden; }
     function drawCommand(tool) {
         const text = tool.commandText.trim();
@@ -1329,6 +1341,7 @@
         if (value === 'path=') { tool.pathNext = true; return true; }
         if (!tool.pathNext || !value || /\s/.test(value)) return false;
         tool.wantsPath = tool.pathNext = false;
+        tool.lang = languageOf(value);
         setToolLabel(tool.name, toolPath(value));
         tool.summary.dataset.tip = tool.summary.dataset.stepLabel = t('Edit') + ' ' + value;
         tool.summary.setAttribute('aria-label', tool.summary.dataset.stepLabel);
@@ -1381,7 +1394,7 @@
         if (info.kind === 'edit') details.open = true;
         record.article.append(details);
         const tool = {details, summary, name, body, status, time, card, command, preview, output:'', previewFrame:0, started: Date.now(),
-            commandText: info.command || '', wantsPath: !!info.wantsPath, pathNext: !!info.wantsPath && /path=\s*$/.test(label), ran: false};
+            commandText: info.command || '', lang: languageOf(info.path), wantsPath: !!info.wantsPath, pathNext: !!info.wantsPath && /path=\s*$/.test(label), ran: false};
         if (command) drawCommand(tool);
         record.tools.set(index || record.tools.size + 1, tool);
         record.activeTool = tool;
