@@ -3,7 +3,7 @@
 Branch `panel-flow`, partito da `main` (`bad80ed`). Niente merge, niente rebase e
 nessun commit su `main`. Il brief è in `docs/PROMPT-flusso.md`, che non è committato.
 
-Verifiche sull'ultimo commit: `npm test` 139 su 139, `npm run typecheck` pulito,
+Verifiche sull'ultimo commit: `npm test` 140 su 140, `npm run typecheck` pulito,
 `npm run smoke` passato (34 s). Chrome è presente, quindi i test geometrici di
 `test/panel-ui.test.js` girano davvero sul DOM e sul foglio di stile reali, e non
 vengono saltati.
@@ -19,7 +19,8 @@ vengono saltati.
 | `461c07c` | 3 | Ragionamento senza corsivo, variante statica per un ragionamento vuoto |
 | `9511f7b` | 4 | Collasso durante il turno, frecce tra i passi, popup `/`, pill di stato |
 | `153a940` | 2 (correzione) | Il percorso resta accanto alla sua icona e va a capo dopo una `/` |
-| ultimo | — | Pill limitata in larghezza, CHANGELOG, questo report |
+| `b150b1c` | — | Pill limitata in larghezza, CHANGELOG, questo report |
+| `c474cf9` | 3 (aggiunta) | Righe meta scritte dall'estensione: interruzione, compattazione, permessi |
 
 I lotti 0, 1 e il primo commit del lotto 2 erano già fatti, il 2 non ancora
 committato, quando ho ripreso il lavoro. Le due correzioni stanno dopo i lotti
@@ -93,7 +94,24 @@ passa ora.
   Ora `markEmpty` gli dà `tabindex="-1"`. Il Tab lo salta, le frecce del lotto 4
   lo raggiungono.
 
-**Saltato.** Righe `.meta`, `.interrupted` e `.diagnostic` come passi propri:
+**Aggiunto dopo (`c474cf9`): le righe meta.** Mancava una fonte strutturata,
+ma l'estensione ne ha una: sa quando interrompe un turno, quando il motore
+compatta il contesto (lo dice la traccia) e come risponde a un permesso. Ora
+scrive questi fatti nella risposta come eventi `7770`, accanto a quelli
+dell'agente (`interrupted`, `compacted`, `allowed <kind> [by=…]`,
+`denied <kind> [why=expired]`, documentati in `docs/protocol.md`). Il pannello li
+disegna come righe `.meta-row` sul rail, con il loro pallino. Non entrano nei
+gruppi e le frecce le raggiungono. Visto che stanno nel testo salvato, una chat
+riaperta dalla cronologia le mostra nello stesso punto. Funziona anche con
+l'agente stock, e non serve nessuna patch all'agente. Lo smoke in VS Code
+verifica i tre casi (permessi, richiesta scaduta, interruzione prima di qualsiasi
+output); `test/panel-ui.test.js` controlla rail, stati, testi italiani e tastiera.
+
+Restano fuori, come **righe diagnostiche**, gli avvisi che oggi vanno nella barra
+delle notifiche (sessione nativa non salvata, ripristino fallito). Riguardano la
+sessione, non il turno: messi nel flusso finirebbero in un turno a caso.
+
+Prima di questa aggiunta, il brief le dava come saltate:
 
 - **meta, diagnostic**: nel transcript non c'è nessuna fonte strutturata.
 - **interruzione del turno**: l'estensione la conosce (`turn.cancelRequested`), ma

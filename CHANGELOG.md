@@ -15,6 +15,7 @@
 - Typing `/` at the start of a prompt lists the panel's commands with what each one does. The arrows and Enter pick one; a command typed in full is sent with Enter as before.
 - The composer says the state of the model in a word beside its dot (**Ready**, **Working**…) when the panel is wide enough, and keeps the dot alone when it is narrow.
 - Reasoning is no longer in italics. A reasoning with nothing in it is a plain row: it does not open, and Tab skips it.
+- The flow also says what happened around the steps: **Turn interrupted** where you stopped a turn (also before the model wrote anything), **Context compacted** where the agent summarized the older turns, and the answer to each permission request (allowed by Full access, for this session or by you; denied, or not answered within 30 seconds). These rows are saved with the chat, so a chat reopened from the history shows them in the same place.
 
 ## 1.1.0
 
