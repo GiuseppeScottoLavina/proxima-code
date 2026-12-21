@@ -973,6 +973,9 @@ test('tool rows keep long paths and clamp the raw output', { skip }, () => {
         assert.equal(closed.labelOverflow, false, name + ': label overflows horizontally');
         assert.deepEqual(closed.outside, [], name + ': tool row leaves the message');
         assert.equal(closed.summaryWrap, 'wrap', name + ': summary cannot wrap');
+        // The path wraps beside its icon, never onto a line of its own below it.
+        assert.ok(Math.abs(closed.labelTop - closed.glyphTop) < 8, name + ': the label left the line of its icon (' + closed.labelTop + ' vs ' + closed.glyphTop + ')');
+        assert.ok(closed.previewTop > closed.labelTop, name + ': the preview is not below the label');
         assert.equal(closed.dirWeight, '400', name + ': directory is not quiet');
         assert.equal(closed.nameWeight, '600', name + ': file name is not bold');
         assert.match(closed.extraFamily, /Menlo|monospace/, name + ': range is not monospaced');

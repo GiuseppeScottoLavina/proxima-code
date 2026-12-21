@@ -545,7 +545,7 @@ body.vscode-light .brand-star{fill:#ef5a36}body.vscode-light .brand-planet{fill:
 
 /* Tool rows keep the whole path readable and preview the raw output. */
 .message details.tool > summary { width:100%; max-width:100%; flex-wrap:wrap; }
-.message details.tool .tool-label { flex:1 1 auto; overflow:visible; text-overflow:clip; white-space:normal; overflow-wrap:anywhere; }
+.message details.tool .tool-label { flex:1 1 0; min-width:0; overflow:visible; text-overflow:clip; white-space:normal; overflow-wrap:break-word; }
 .message details.tool .tool-dir { color:var(--vscode-descriptionForeground); font-weight:400; }
 .message details.tool .tool-name { font-weight:600; }
 .message details.tool .tool-extra { font-family:var(--vscode-editor-font-family, monospace); font-weight:400; white-space:normal; }

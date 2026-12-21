@@ -1179,8 +1179,9 @@
     function setToolLabel(name, info, prefix = '') {
         name.replaceChildren();
         if (info.dir) {
+            // A long path goes to the next line after a slash, not in a name.
             const dir = el('span','tool-dir');
-            dir.textContent = info.dir;
+            for (const part of info.dir.split(/(?<=\/)/)) dir.append(part, document.createElement('wbr'));
             name.append(dir);
         }
         const file = el('span','tool-name');
