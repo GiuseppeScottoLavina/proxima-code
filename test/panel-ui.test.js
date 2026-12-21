@@ -899,7 +899,7 @@ test('a command is a highlighted box, an edit opens on its diff, and Mistral arg
         })`);
     });
     const [bash, edit, mistralBash, mistralEdit] = seen;
-    assert.deepEqual([bash.kind, bash.open, bash.label, bash.command], ['term', false, 'Terminale', 'git status --short && echo "done"']);
+    assert.deepEqual([bash.kind, bash.open, bash.label, bash.command], ['term', false, 'git status', 'git status --short && echo "done"']);
     assert.ok(bash.highlighted, 'the command is not highlighted as shell');
     assert.ok(bash.card && bash.cardBorder === 'solid', 'the command is not in a box');
     assert.equal(bash.preview, ' M a.js\n M b.js', 'the preview keeps blank lines or loses the output');
@@ -908,6 +908,7 @@ test('a command is a highlighted box, an edit opens on its diff, and Mistral arg
     assert.deepEqual(edit.lines, ['- old line', '+ new line']);
     assert.notEqual(edit.tint, 'rgba(0, 0, 0, 0)', 'an added line is not tinted');
     assert.equal(mistralBash.command, 'ls -la docs', 'the command on the line after "$" is not in the box');
+    assert.equal(mistralBash.label, 'ls', 'the command on the line after "$" does not title the row');
     assert.ok(!mistralBash.lines.includes('ls -la docs'), 'the command is also printed as output');
     assert.equal(mistralEdit.label, 'docs/manual.md', 'the path on the line after "path=" does not name the edit');
     assert.deepEqual(mistralEdit.lines, ['- before', '+ after']);
@@ -1051,12 +1052,14 @@ test('tool rows keep long paths and clamp the raw output', { skip }, () => {
         assert.equal(closed.name, 'a very long directory with a file name that will wrap.js', name + ': file name');
         assert.equal(closed.extra, '1:200', name + ': range');
         assert.equal(closed.fullPath, richPath, name + ': full path tooltip');
-        assert.equal(closed.labelWhiteSpace, 'normal', name + ': label does not wrap');
-        assert.equal(closed.labelOverflow, false, name + ': label overflows horizontally');
+        assert.equal(closed.nameWhiteSpace, 'nowrap', name + ': the label wraps');
+        assert.ok(closed.nameHeight <= 22, name + ': the label is taller than one line: ' + closed.nameHeight);
+        assert.equal(closed.headOverflow, false, name + ': the head of the row overflows');
+        if (closed.nameCut) assert.ok(closed.dirWidth < 1, name + ': the name was cut while the folder still shows');
         assert.deepEqual(closed.outside, [], name + ': tool row leaves the message');
         assert.equal(closed.summaryWrap, 'wrap', name + ': summary cannot wrap');
-        // The path wraps beside its icon, never onto a line of its own below it.
-        assert.ok(Math.abs(closed.labelTop - closed.glyphTop) < 8, name + ': the label left the line of its icon (' + closed.labelTop + ' vs ' + closed.glyphTop + ')');
+        // The label stays on the line of its icon, centred with it.
+        assert.ok(Math.abs(closed.labelTop - closed.glyphTop) < 2, name + ': the label left the line of its icon (' + closed.labelTop + ' vs ' + closed.glyphTop + ')');
         assert.ok(closed.previewTop > closed.labelTop, name + ': the preview is not below the label');
         assert.equal(closed.dirWeight, '400', name + ': directory is not quiet');
         assert.equal(closed.nameWeight, '600', name + ': file name is not bold');

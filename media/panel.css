@@ -649,18 +649,31 @@ body.vscode-light .brand-star{fill:#ef5a36}body.vscode-light .brand-planet{fill:
 .message .tool-line, .message p code { overflow-wrap: anywhere; }
 /* A long command wraps in its row, up to four lines; the tooltip has it all. */
 .message details.tool > summary { align-items: flex-start; }
-.message details.tool > summary > .glyph, .message details.tool .tool-state { margin-top: 3px; }
+.message details.tool .tool-head > .glyph, .message details.tool .tool-state { margin-top: 3px; }
 .message details.tool .tool-time, .message details.tool .tool-result { margin-top: 1px; }
 .message details.tool .tool-label { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
 .glyph.web { color: var(--vscode-charts-purple, #b180d7); }
 .glyph.err { color: var(--vscode-errorForeground, #f85149); }
-/* The row of a tool: its icon, its label, and on the right one block with the
-   result, the time and the state, which takes at most 40% of the row and shortens
-   the result. Every item has a first line of 22 px, where the mark of the rail sits. */
-.message details.tool > summary { align-items:flex-start; align-content:flex-start; }
-.message details.tool > summary > .glyph { margin-block:4px; }
-.message details.tool > summary > .tool-label { flex:1 1 0; min-width:0; line-height:18px; padding-block:2px; }
-.message details.tool .tool-meta { flex:0 1 auto; display:inline-flex; align-items:center; gap:7px; min-width:0; max-width:40%; height:22px; margin-left:auto; }
-.message details.tool .tool-meta > * { margin:0; line-height:22px; }
-.message details.tool .tool-meta > .tool-result { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.message details.tool .tool-meta > .tool-time { margin-inline-start:0; }
+/* The row of a tool: a head of one line that never wraps (icon, folder, name,
+   arguments, then result, time and state on the right) and the box of the
+   command under it. When the line is short, the folder gives way first, cut
+   from its left, then the result, then the arguments; the name is cut only when
+   it does not fit on its own. The whole path is in the tooltip. Every item is
+   centred on the 22 px first line, where the mark of the rail sits. */
+.message details.tool > summary { align-items:flex-start; align-content:flex-start; container:tool-row / inline-size; }
+.message details.tool > summary > .tool-head { order:1; flex:1 1 0; min-width:0; display:flex; align-items:center; gap:7px; height:22px; overflow:hidden; }
+.message details.tool > summary::after { order:2; margin-top:8px; }
+.message details.tool .tool-head > .glyph { margin:0; }
+.message details.tool .tool-head > .tool-label, .message details.tool .tool-head > .tool-meta { display:contents; }
+.message details.tool .tool-head :is(.tool-dir, .tool-name, .tool-extra, .tool-result) { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; margin:0; line-height:22px; }
+.message details.tool .tool-head .tool-dir { flex:0 10000000 auto; margin-right:-7px; direction:rtl; text-align:left; }
+.message details.tool .tool-head .tool-dir > span { direction:ltr; unicode-bidi:isolate; }
+.message details.tool .tool-head .tool-name { flex:0 1 auto; }
+.message details.tool .tool-head .tool-extra { flex:0 10000 auto; }
+.message details.tool .tool-head .tool-result { flex:0 100000 auto; }
+.message details.tool .tool-head :is(.tool-time, .tool-state) { flex:none; margin:0; }
+.message details.tool .tool-head .tool-meta > :first-child { margin-left:auto; }
+.message details.tool .tool-name.command { font-family:var(--vscode-editor-font-family, monospace); }
+/* In a very narrow row the result would be cut to a letter: it leaves the row,
+   whose accessible name still says it, and the name of the file stays whole. */
+@container tool-row (max-width: 220px) { .message details.tool .tool-head .tool-result { display:none; } }

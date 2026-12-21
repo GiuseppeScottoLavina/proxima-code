@@ -291,7 +291,7 @@ async function flowMain() {
         const articleBox = box(article);
         const rail = getComputedStyle(article, '::before');
         const marks = [...article.querySelectorAll('.step-mark')].filter(visible);
-        const labels = [...article.querySelectorAll('.tool-label')].filter(visible);
+        const labels = [...article.querySelectorAll('.tool-label, .tool-name')].filter(visible);
         const firstMark = marks[0], firstLabel = labels[0];
         const markBox = firstMark ? box(firstMark) : null, labelBox = firstLabel ? box(firstLabel) : null;
         const lineHeight = firstLabel ? parseFloat(getComputedStyle(firstLabel).lineHeight) || 18 : 18;
@@ -356,22 +356,25 @@ async function toolRowsMain() {
     const preview = summary.querySelector('.tool-preview');
     const visible = el => el.getClientRects().length > 0 && el.getBoundingClientRect().width > 0;
     const measure = () => {
-        const articleBox = box(article), labelBox = box(label), previewBox = box(preview);
+        const articleBox = box(article), previewBox = box(preview);
         const dir = label.querySelector('.tool-dir'), name = label.querySelector('.tool-name');
         const extra = label.querySelector('.tool-extra');
-        const outside = [summary, label, preview].filter(visible).filter(el => {
+        const outside = [summary, name, preview].filter(visible).filter(el => {
             const r = el.getBoundingClientRect();
             return r.right > articleBox.right + 1 || r.left < articleBox.left - 1;
         }).map(el => el.className || el.tagName);
         return {
             dir: dir?.textContent || '', name: name?.textContent || '', extra: extra?.textContent || '',
             fullPath: label.title, labelText: label.textContent,
-            labelWhiteSpace: style(label,'whiteSpace'), labelOverflow: label.scrollWidth > label.clientWidth + 1,
-            labelScrollWidth: label.scrollWidth, labelClientWidth: label.clientWidth,
+            // The head is one line: the name stays on the line of its icon, and
+            // the folder gives way before the name is cut.
+            nameWhiteSpace: style(name,'whiteSpace'), nameHeight: box(name).h,
+            nameCut: name.scrollWidth > name.clientWidth + 1, dirWidth: dir ? box(dir).w : 0,
+            headOverflow: summary.querySelector('.tool-head').scrollWidth > summary.querySelector('.tool-head').clientWidth + 1,
             dirWeight: style(dir,'fontWeight'), nameWeight: style(name,'fontWeight'),
             dirColor: style(dir,'color'), nameColor: style(name,'color'), extraFamily: style(extra,'fontFamily'),
             summaryWrap: style(summary,'flexWrap'), summaryWidth: box(summary).w, articleWidth: articleBox.w,
-            outside, labelTop: labelBox.y, glyphTop: box(summary.querySelector('svg')).y, previewTop: previewBox.y,
+            outside, labelTop: box(name).y + box(name).h / 2, glyphTop: box(summary.querySelector('svg')).y + box(summary.querySelector('svg')).h / 2, previewTop: previewBox.y,
             previewText: preview.textContent, previewLines: preview.textContent.split('\\n').length,
             previewHidden: preview.hidden, previewDisplay: style(preview,'display'), previewHeight: previewBox.h,
             previewClientHeight: preview.clientHeight, previewScrollHeight: preview.scrollHeight,

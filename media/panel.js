@@ -351,6 +351,58 @@
         const slash = value.lastIndexOf('/');
         return {dir:slash >= 0 ? value.slice(0,slash + 1) : '', text:slash >= 0 ? value.slice(slash + 1) : value, path:value};
     }
+    // The programs a command runs, for the title of its row: "git status · git log",
+    // "npm run test". The command is split where the shell would run another
+    // program (;, &&, ||, |, &, a new line), never inside quotes, $( ) or a
+    // heredoc. Builtins that only move or print are left out.
+    const COMMAND_SKIP = new Set(['cd','pushd','popd','echo','printf','true','false',':','set','export','source','.','for','case','esac','done','fi','sleep','wait','local','read','shift','return','exit','unset']);
+    const COMMAND_PREFIX = new Set(['sudo','env','time','command','exec','nohup','xargs','do','then','else','if','while','until','!','{','(']);
+    // Filters at the end of a pipe say little next to the program they read.
+    const COMMAND_FILTER = new Set(['head','tail','wc','sort','uniq','tee','cut','tr','less','more','column','nl','fold']);
+    const COMMAND_SUB = new Set(['git','npm','pnpm','yarn','bun','npx','cargo','go','docker','kubectl','brew','swift','xcrun','gh','uv','pip','pip3','deno','make','dotnet','mvn','gradle']);
+    function commandParts(command) {
+        let text = String(command);
+        const heredoc = /<<-?\s*['"]?\w+/.exec(text);
+        if (heredoc) { const end = text.indexOf('\n', heredoc.index); if (end >= 0) text = text.slice(0, end); }
+        const parts = [];
+        let current = '', quote = '', depth = 0;
+        for (let i = 0; i < text.length; i++) {
+            const c = text[i];
+            if (quote) {
+                current += c;
+                if (c === '\\' && quote === '"') current += text[++i] ?? '';
+                else if (c === quote) quote = '';
+            } else if (c === '\\') current += c + (text[++i] ?? '');
+            else if (c === "'" || c === '"') { quote = c; current += c; }
+            else if (c === '(' && depth + (text[i - 1] === '$' ? 1 : 0) > 0 || (c === '(' && text[i - 1] === '$')) { depth++; current += c; }
+            else if (c === ')' && depth) { depth--; current += c; }
+            else if (!depth && (c === ';' || c === '\n' || c === '|' || (c === '&' && text[i - 1] !== '>' && text[i + 1] !== '>'))) {
+                parts.push(current); current = '';
+                if ((c === '|' || c === '&') && text[i + 1] === c) i++;
+            } else current += c;
+        }
+        parts.push(current);
+        return parts;
+    }
+    function commandTitle(command) {
+        const names = [];
+        for (const part of commandParts(command)) {
+            const words = part.match(/(?:\\.|[^\s'"\\]+|'[^']*'|"(?:\\.|[^"\\])*")+|[({]/g) || [];
+            while (words.length && (COMMAND_PREFIX.has(words[0]) || /^[A-Za-z_]\w*=/.test(words[0]))) words.shift();
+            const head = (words[0] || '').replace(/^.*\/(?=.)/, '');
+            if (!head || COMMAND_SKIP.has(head) || !/^[A-Za-z_][\w.+-]*$/.test(head)) continue;
+            let name = head;
+            const next = words[1] || '', third = words[2] || '';
+            if (COMMAND_SUB.has(head) && /^[a-z][\w:-]*$/.test(next)) {
+                name += ' ' + next;
+                if (/^(npm|pnpm|yarn|bun)$/.test(head) && next === 'run' && /^[\w:.-]+$/.test(third)) name += ' ' + third;
+            }
+            if (!names.includes(name)) names.push(name);
+        }
+        const main = names.filter(name => !COMMAND_FILTER.has(name));
+        if (main.length) names.splice(0, names.length, ...main);
+        return names.length > 3 ? names.slice(0, 3).join(' · ') + ' …' : names.join(' · ');
+    }
     function toolInfo(label) {
         let m;
         // A saved run from an older agent may contain only the tool name.
@@ -1208,17 +1260,19 @@
         name.replaceChildren();
         if (info.dir) {
             // A long path goes to the next line after a slash, not in a name.
-            const dir = el('span','tool-dir');
-            for (const part of info.dir.split(/(?<=\/)/)) dir.append(part, document.createElement('wbr'));
+            // The folder gives way first, from its left: the name stays whole.
+            const dir = el('span','tool-dir'), inner = el('span');
+            for (const part of info.dir.split(/(?<=\/)/)) inner.append(part, document.createElement('wbr'));
+            dir.append(inner);
             name.append(dir);
         }
-        const file = el('span','tool-name');
+        const file = el('span','tool-name' + (info.command ? ' command' : ''));
         file.textContent = prefix ? prefix + ' ' + info.text : info.text;
         name.append(file);
         if (info.extra) {
             const extra = el('span','tool-extra');
             extra.textContent = info.extra;
-            name.append(' ', extra);
+            name.append(extra);
         }
         if (info.path) name.title = info.path;
     }
@@ -1257,6 +1311,8 @@
         tool.command.textContent = text;
         window.highlightCodeBlock?.(tool.command, 'sh');
         if (text) { tool.summary.dataset.tip = '$ ' + text; tool.summary.dataset.stepLabel = '$ ' + text; tool.summary.setAttribute('aria-label', '$ ' + text); }
+        const title = commandTitle(text);
+        setToolLabel(tool.name, {text: title || t('Terminal'), command: !!title});
         showCard(tool);
     }
     // The lines a tool call prints before it runs are its arguments. A command
@@ -1297,7 +1353,10 @@
         const summary = el('summary');
         summary.dataset.tip = label;
         summary.dataset.stepLabel = label;
-        summary.innerHTML = glyph(info.icon, info.kind);
+        // The head of the row is one line that never wraps: icon, label, and the
+        // result with the time on the right. The box of the command goes under it.
+        const head = el('span','tool-head');
+        head.innerHTML = glyph(info.icon, info.kind);
         const name = el('span','tool-label' + (info.mono ? ' mono' : ''));
         setToolLabel(name,info);
         const time = el('span','tool-time');
@@ -1313,7 +1372,8 @@
         card.hidden = true;
         const meta = el('span','tool-meta');
         meta.append(time,status);
-        summary.append(makeStepMark('pending'),name,meta,card);
+        head.append(name,meta);
+        summary.append(makeStepMark('pending'),head,card);
         summary.setAttribute('aria-label',label);
         const body = el('div','tool-body');
         details.append(summary, body);

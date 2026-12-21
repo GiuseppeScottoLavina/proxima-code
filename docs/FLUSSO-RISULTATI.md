@@ -231,3 +231,17 @@ In più:
   i puntini. Così un'etichetta corta non va più a capo su quattro righe a 240 px.
 - **Rail più visibile.** Il rail usa il colore del testo al 22%. Il bordo del
   pannello, usato prima, nel tema scuro quasi non si vedeva.
+- **Righe dei tool su una riga sola.** Icona, cartella, nome, argomenti e, a
+  destra, risultato, tempo e stato stanno in una testa che non va a capo. Quando
+  manca spazio cede per prima la cartella, tagliata da sinistra (`…cs/`), poi il
+  risultato, poi gli argomenti; il nome si accorcia solo se da solo non entra. Le
+  priorità sono fattori di `flex-shrink` in scala (nome 1, argomenti 10⁴, risultato
+  10⁵, cartella 10⁷). Con fattori minori di 1 la specifica flex applica solo una
+  parte dello spazio mancante, e la riga sbordava. Sotto i 220 px il risultato esce
+  dalla riga e resta nel nome accessibile.
+- **Titolo dei comandi.** Una riga di comando non dice più solo "Terminale": dice
+  i programmi che il comando lancia (`git status · git log`, `npm run typecheck`,
+  `bash · shellcheck`). Il comando è diviso dove la shell lancerebbe un altro
+  programma, mai dentro virgolette, `$( )` o un heredoc. Restano fuori `cd`,
+  `echo`, `printf` e i filtri in coda a una pipe (`head`, `tail`, `wc`…). Provato
+  sui comandi delle chat salvate.
