@@ -1,0 +1,183 @@
+# Il transcript come flusso: risultati
+
+Branch `panel-flow`, partito da `main` (`bad80ed`). Niente merge, niente rebase e
+nessun commit su `main`. Il brief è in `docs/PROMPT-flusso.md`, che non è committato.
+
+Verifiche sull'ultimo commit: `npm test` 139 su 139, `npm run typecheck` pulito,
+`npm run smoke` passato (34 s). Chrome è presente, quindi i test geometrici di
+`test/panel-ui.test.js` girano davvero sul DOM e sul foglio di stile reali, e non
+vengono saltati.
+
+## Commit, nell'ordine
+
+| Commit | Lotto | Cosa |
+|---|---|---|
+| `ca6e009` | 0 | Token `--px-*` in `body`, attributo `data-look="flow"` su `<body>` |
+| `be7126d` | 1 | Rail e pallini di stato, `data-state` dal JS, temi chiaro e alto contrasto |
+| `794c97b` | 2 | Righe dei tool: percorso intero, anteprima dell'uscita su due righe con dissolvenza |
+| `bd355ad` | 1 (correzione) | La cache del rendering dinamico torna a coprire il ragionamento e le righe `tool-call` |
+| `461c07c` | 3 | Ragionamento senza corsivo, variante statica per un ragionamento vuoto |
+| `9511f7b` | 4 | Collasso durante il turno, frecce tra i passi, popup `/`, pill di stato |
+| `153a940` | 2 (correzione) | Il percorso resta accanto alla sua icona e va a capo dopo una `/` |
+| ultimo | — | Pill limitata in larghezza, CHANGELOG, questo report |
+
+I lotti 0, 1 e il primo commit del lotto 2 erano già fatti, il 2 non ancora
+committato, quando ho ripreso il lavoro. Le due correzioni stanno dopo i lotti
+invece che dentro, per non riscrivere la storia del branch: l'ordine dei lotti
+resta, con due commit in più.
+
+## Lotto 0, fondazione
+
+`media/panel.css`: undici token `--px-rail`, `--px-mark-run|pending|ok|warn|err|rest`,
+`--px-meta`, `--px-secondary`, `--px-hairline`, `--px-motion`. Ognuno rilegge una
+variabile o un valore che c'era già. `src/panel.js`: `data-look="flow"` su `<body>`.
+Nessun pixel cambia.
+
+## Lotto 1, il flusso
+
+- `media/panel.js`: `makeStepMark`, `setStepState` e `STEP_STATE_TEXT`. Gli stati
+  sono running, pending, done, error, interrupted, ignored e neutral. Li emettono
+  `startTool`, `panelEvent`, `showResult`, `groupSteps` e `closeThinking`. Il testo
+  dello stato passa da `t()`, finisce in `aria-label` e nel `data-label` che il CSS
+  mostra in modo visivamente nascosto.
+- `media/panel.css`: il rail è il `::before` di `.chat-turn.flow .message[data-role=assistant]`.
+  Il pallino è assoluto a sinistra della riga. Ci sono regole dedicate per
+  `vscode-high-contrast`, `vscode-high-contrast-light` e `forced-colors`.
+- Harness: i temi ad alto contrasto, il fixture `flow` e il controllo del rail a
+  240, 280 e 320 px su quattro temi, anche dopo lo scorrimento con blocchi in cache.
+
+**Correzione (`bd355ad`).** Il commit del lotto 1 impediva di sigillare qualunque
+blocco dentro un `<details>`, e qualunque blocco che contenesse un pallino. Così
+il testo del ragionamento e le righe `tool-call` degli agenti senza eventi non
+andavano più in cache. Il rendering dinamico è tra le cose da proteggere, e con
+Qwen il ragionamento è la parte più lunga di un turno. Ora non si sigilla un
+blocco che sta dentro un tool **in corso**, come chiede il brief, né un blocco che
+contiene un passo intero. Il testo dentro un passo torna in cache come su `main`.
+`restoreBlock` ricostruisce il pallino di una riga `tool-call` dal suo solo stato,
+che deve essere uno di quelli noti, e ridà alla riga `data-state` e `aria-label`.
+Il test `reasoning and tool-call rows are cached…` fallisce sul codice di prima e
+passa ora.
+
+## Lotto 2, righe dei tool
+
+- `toolInfo` legge i percorsi da destra: prima toglie il suffisso noto (`1:200`,
+  `(whole file)`), poi taglia sull'ultima `/`. Un percorso con spazi resta intero.
+  `setToolLabel` scrive la cartella in tenue, il nome in grassetto e l'argomento in
+  mono, e mette il percorso completo nel `title`.
+- La riga chiusa mostra l'anteprima dell'uscita su due righe, con la dissolvenza a
+  maschera (la stessa tecnica del prompt sticky) quando il testo è più lungo.
+  Aperta, mostra l'uscita completa.
+- **Correzione delle prestazioni, prima del commit.** Ogni riga di uscita
+  ricopiava tutta l'uscita nell'anteprima e nel tooltip. Un comando con migliaia
+  di righe costava quindi in modo quadratico. Ora l'anteprima tiene i primi 2000
+  caratteri, che bastano per due righe, e si aggiorna al massimo una volta per frame.
+- **Correzione (`153a940`).** L'etichetta aveva base flex `auto`: un percorso
+  lungo passava sulla riga successiva e lasciava l'icona da sola sulla prima. In
+  più `overflow-wrap:anywhere` spezzava il nome a metà (`export.j` / `s`). Ora
+  l'etichetta resta accanto all'icona e va a capo dopo le `/` (`<wbr>`); un nome
+  si spezza solo se da solo non entra nella riga. Il test lo misura e fallisce sul
+  CSS di prima.
+- Il test sull'uscita completa della riga aperta è passato da `run()` a `withPage`.
+  Con `--virtual-time-budget` Chrome non consegna l'IntersectionObserver quando
+  una riga si apre dopo che il suo blocco è stato scaricato, mentre nel pannello
+  vero l'uscita torna in meno di 60 ms.
+
+## Lotto 3, meta e ragionamento
+
+- Il corsivo è tolto (`media/panel.css`, `details.thinking .render-block`).
+- Markdown: il ragionamento usa già lo stesso renderer della risposta. Ho
+  verificato titoli, liste, citazioni, blocchi di codice, tabelle e link ai file.
+  Non mancava niente da aggiungere.
+- Variante statica: un ragionamento (o un tool) senza contenuto aveva già
+  `.empty`, senza chevron e con cursore normale, ma restava nell'ordine del Tab.
+  Ora `markEmpty` gli dà `tabindex="-1"`. Il Tab lo salta, le frecce del lotto 4
+  lo raggiungono.
+
+**Saltato.** Righe `.meta`, `.interrupted` e `.diagnostic` come passi propri:
+
+- **meta, diagnostic**: nel transcript non c'è nessuna fonte strutturata.
+- **interruzione del turno**: l'estensione la conosce (`turn.cancelRequested`), ma
+  la mostra solo come avviso (`Turn interrupted. Model ready.`). Nel messaggio
+  salvato non resta, quindi un turno riaperto dalla cronologia non potrebbe
+  mostrarla. Il brief chiede che il transcript si possa ricostruire dalla
+  cronologia, per questo non l'ho inventata. Un **tool** interrotto
+  (`done … why=interrupted`) invece è già sul rail, con il pallino arancione, e il
+  gruppo che lo contiene prende lo stesso stato. Per avere la riga del turno serve
+  un dato salvato con il messaggio, o un evento dell'agente: va deciso.
+
+## Lotto 4, interazione
+
+- **Collasso durante il turno.** `groupSteps(record, live)` è idempotente: un
+  gruppo che c'è già prende i passi che lo seguono, il sommario si riscrive sul
+  posto (se ha il focus lo tiene), e un secondo gruppo nella stessa sequenza cede
+  i passi al primo. Viene chiamata alla fine di ogni tool, alla chiusura del
+  ragionamento e, come prima, alla fine del turno. Durante il turno restano fuori
+  dai gruppi i passi in corso o in attesa, la riga ignorata di cui si sta ancora
+  contando il tempo e il passo che ha il focus, cioè quello appena aperto per
+  leggerlo. Il test verifica il gruppo durante il turno, il passo in corso fuori,
+  il gruppo che cresce, e lo stesso `outerHTML` dopo la fine del turno e dopo una
+  seconda chiamata.
+- **Tastiera.** Da una riga del flusso (sommario di tool, ragionamento o gruppo,
+  riga ignorata, `p.tool-call`), Su e Giù vanno alla riga precedente o successiva
+  visibile; le righe dentro un gruppo chiuso non contano (`checkVisibility`).
+  Home ed End vanno alla prima e all'ultima. Le altre combinazioni non le tocco.
+- **Popup `/`.** Riusa `#reference-suggestions`. *Decisione presa da me, da
+  confermare:* la lista viene da `src/slash-commands.js`, cioè i comandi che il
+  pannello esegue da sé, e arriva con l'HTML della pagina. Non serve nessun
+  messaggio nuovo tra estensione e webview. Ho lasciato fuori i comandi del
+  terminale nativo (`/save`, `/switch`…), perché il pannello risponderebbe solo
+  che servono il terminale. `test/slash-commands.test.js` controlla che la lista
+  coincida con le azioni di `handleInput` in `src/extension.js`. Il popup si apre
+  solo per una `/` a inizio prompt; un nome scritto per intero lo chiude, così
+  Invio invia come prima.
+- **Pill di stato.** *Decisione presa da me, da confermare:* la pill è il pallino
+  del motore più una parola sullo stato (**Pronto**, **In elaborazione**…), limitata a
+  7,5em con i puntini. Degrada con una container query sulla barra del composer:
+  sotto i 330 px resta il pallino di oggi. Il selettore del modello ha la stessa
+  larghezza di `main` a 240, 280, 320 e 420 px (misurato su `main` e sul branch).
+  Quando c'è spazio, la parola ripete il chip **Pronto** della riga statistiche,
+  che sta subito sopra. Se ti sembra un doppione, l'alternativa è che la pill dica
+  la modalità della sessione (lettura, piano, modifica, completo).
+
+**Saltato.** La **task list**. I tool del turno danno etichetta ed esito, e sono
+già nei contatori del gruppo, ma non danno un elenco di compiti. In modalità
+`plan` non esiste un piano strutturato. Il brief vieta di ricavarlo dal testo, e
+servirebbe un evento nuovo dall'agente (`native/`, patch), che non tocco. Per
+costruirla serve un evento, per esempio `todo` con id, testo e stato.
+
+## Rischi che restano
+
+- Il collasso durante il turno sposta nodi mentre il testo scorre. La protezione
+  per chi sta leggendo si basa solo sul focus: chi apre una riga con il mouse e poi
+  sposta il focus altrove (nel composer) la vede finire nel gruppo al passo dopo.
+- L'anteprima mostra l'inizio dell'uscita (2000 caratteri), non la coda. Per un
+  comando lungo la coda potrebbe essere più utile, ma è una scelta di prodotto.
+- `toolInfo` prende tutto ciò che segue `edit|write|…` come percorso. Un agente che
+  aggiunge altro dopo il percorso (`edit a.js (3 lines)`) lo vedrebbe nel nome.
+- Le righe `tool-call` degli agenti senza eventi hanno sempre il pallino grigio:
+  il dato dell'esito non c'è.
+- Il troncamento del selettore del modello a 280 px ("DeepSeek V4 F…") c'era già
+  su `main`.
+
+## Cosa provare a mano prima del merge, in ordine di rischio
+
+Aprire il branch: `git switch panel-flow`, poi
+`code --extensionDevelopmentPath="$PWD"` dalla cartella del repo (il repo non ha
+un `launch.json`), oppure `npm run package` e installare il `.vsix` da `dist/`.
+
+1. **Cache e scorrimento.** Apri una chat lunga dalla cronologia, con molti tool e
+   ragionamenti lunghi (`proxima.dynamicRendering` è attivo di default). Scorri
+   in fondo e torna in cima velocemente, più volte. Guarda tre cose: il rail
+   continuo, senza buchi dove i blocchi tornano dalla cache; i pallini con lo
+   stesso colore di prima; una riga di tool aperta molto in alto che mostra la sua
+   uscita completa.
+2. **Un turno vero con più tool.** I passi devono raggrupparsi man mano che
+   finiscono, con il tool in corso fuori dal gruppo. Apri una riga mentre il turno
+   gira: deve restare aperta e visibile.
+3. **Interrompi un turno durante un tool** (pulsante stop). Il tool prende il
+   pallino arancione, e anche il gruppo che lo contiene.
+4. **Pannello stretto (240 px)**, temi chiaro e alto contrasto: percorsi lunghi,
+   pallini visibili, composer senza sovrapposizioni.
+5. **`/` nel composer.** Frecce e Invio; `/status` scritto per intero e Invio
+   esegue il comando.
+6. **Tastiera.** Tab fino a una riga del flusso, poi le frecce, Home ed End.

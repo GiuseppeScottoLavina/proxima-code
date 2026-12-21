@@ -8,6 +8,13 @@
 - **Full access** now includes Chrome, as its confirmation already said. The agent used to ask again at the first web search, and with nobody at the Mac every search and page was denied after 30 seconds. **Diagnostics** logs each start it allowed.
 - The notification that the agent is waiting for your permission closes when the request ends. It used to stay on screen after the request had timed out, asking for an answer nothing was waiting for. When the 30 seconds run out, a message now says that the request was denied and that the agent went on without it.
 - When the agent itself opened an image, the panel said after every turn that the native session could not be saved, without the reason. It now says once that the engine cannot save a chat with images yet, as it already did for the images you attach.
+- A turn now reads as a flow. A thin line runs down the reply, and every step on it (reasoning, a tool, a call the agent ignored) has a dot that says how it went: running, waiting, done, done with errors, interrupted, ignored, or grey when the agent does not say. The dot sits beside the tool's icon, which stays, and it remains visible in light and high-contrast themes; screen readers read the state with the step. An agent that sends no tool events has its tool lines on the line too, each with a grey dot.
+- Tool rows show the whole path where they used to show only the file name: the folder in a quieter colour, the file name in bold, the line range in monospace. In a narrow panel the path wraps after a slash, beside its icon. A closed row shows the first two lines of what the tool printed, fading out when there is more, and opening it shows all of it.
+- Steps fold into one row of counters as they end, while the turn is still running, instead of all at once at the end. The step that is running stays out of the fold, and so does a step you have just opened to read.
+- From a step of the transcript, the arrow keys go to the previous or next step on screen, Home and End to the first and the last.
+- Typing `/` at the start of a prompt lists the panel's commands with what each one does. The arrows and Enter pick one; a command typed in full is sent with Enter as before.
+- The composer says the state of the model in a word beside its dot (**Ready**, **Working**…) when the panel is wide enough, and keeps the dot alone when it is narrow.
+- Reasoning is no longer in italics. A reasoning with nothing in it is a plain row: it does not open, and Tab skips it.
 
 ## 1.1.0
 

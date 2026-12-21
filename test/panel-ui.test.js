@@ -955,6 +955,18 @@ test('the state pill shows its word only where the composer has room', { skip },
     }
     assert.deepEqual(rows.map(row => !!row.word), [false, false, false, true]);
     assert.ok(rows[3].word.length > 0);
+    // The longest state, in Italian, is cut short rather than taking the selector's room.
+    const long = await withPage({ language: 'it', theme: 'dark', width: 420, height: 860 }, async page => {
+        await page.waitFor('the state', `!!document.getElementById('engine-state').textContent`, 10000);
+        await page.evaluate(`window.dispatchEvent(new MessageEvent('message', { data: { type: 'state', state: { phase: 'terminal', model: 'deepseek' } } }))`);
+        await page.sleep(100);
+        return page.evaluate(`(() => { const row = document.querySelector('.compose-actions');
+            return { text: document.getElementById('engine-state').textContent, model: document.getElementById('model').getBoundingClientRect().width,
+                overflow: row.scrollWidth > row.clientWidth + 1 }; })()`);
+    });
+    assert.equal(long.text, 'Terminale nativo aperto');
+    assert.equal(long.overflow, false);
+    assert.ok(long.model >= 100, 'a long state took the model selector\'s room (' + long.model + ')');
 });
 
 test('tool rows keep long paths and clamp the raw output', { skip }, () => {
