@@ -12,7 +12,7 @@ root = Path(__file__).resolve().parents[1]
 manifest = json.loads((root / "package.json").read_text())
 nls = json.loads((root / "package.nls.json").read_text())
 localized = lambda value: nls.get(value[1:-1], value) if value.startswith("%") and value.endswith("%") else value
-included = ("package.json", "package.nls.json", "package.nls.it.json", "src/extension.js", "src/runtime.js", "src/history.js", "src/tuning.js", "src/context-usage.js", "src/diffs.js", "src/git-snapshot.js", "src/activity.js", "src/prompt-history.js", "src/references.js", "src/panel.js",
+included = ("package.json", "package.nls.json", "package.nls.it.json", "src/extension.js", "src/runtime.js", "src/history.js", "src/tuning.js", "src/context-usage.js", "src/diffs.js", "src/git-snapshot.js", "src/activity.js", "src/prompt-history.js", "src/references.js", "src/panel.js", "src/slash-commands.js",
             "voice/dictate", "monitor/monitor", "src/setup.js", "src/monitor.js", "media/highlight.js", "docs/walkthrough/engine.md", "docs/walkthrough/configure.md", "docs/walkthrough/companion.md", "src/installation.js", "src/localization.js", "src/attachments.js", "src/render-cache.js", "src/revert-file.js", "src/instructions.js", "src/git-commit.js", "src/turn-stack.js", "src/approvals.js", "media/icon.png", "LICENSE", "licenses/ds4-MIT.txt", "docs/manual.md", "docs/quickstart.md", "docs/protocol.md", "CHANGELOG.md", "SECURITY.md", "CONTRIBUTING.md", "media/panel.js", "media/panel.css", "media/sidebar.svg", "media/editor-light.svg", "media/editor-dark.svg")
 # Every local module a packaged script requires must be packaged too.
 missing = sorted({

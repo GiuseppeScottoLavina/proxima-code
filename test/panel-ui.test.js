@@ -851,6 +851,112 @@ test('reasoning is upright, and an empty reasoning is a static row', { skip }, a
     assert.equal(empty.chevron, 'none');
 });
 
+// Steps fold while the turn runs, not only at its end. Folding is repeated at
+// every step that ends and once more when the turn ends: the group grows, the
+// running step stays out of it, and folding the same record again leaves the
+// DOM as it was. From a row, the arrows walk the rows that are on screen.
+test('steps fold while the turn runs, folding again changes nothing, and the arrows walk the rows', { skip }, async () => {
+    const seen = await withPage({ language: 'en', theme: 'dark', width: 320, height: 860 }, async page => {
+        await page.waitFor('the chat', `!!document.querySelector('article[data-message="2"]')`, 10000);
+        const append = text => page.evaluate(`window.dispatchEvent(new MessageEvent('message', { data: { type: 'append', id: 4, role: 'assistant', text: ${JSON.stringify(text)} } }))`);
+        const read = `(() => { const a = document.querySelector('article[data-message="4"]'); return {
+            groups: a.querySelectorAll('details.steps').length,
+            grouped: a.querySelectorAll('details.steps > details.tool').length,
+            loose: [...a.children].filter(n => n.matches('details.tool')).map(n => n.dataset.state),
+            tools: a.querySelectorAll('details.tool').length,
+            group: a.querySelector('details.steps')?.outerHTML || '' }; })()`;
+        await append('\x1b]7770;events\x07🛠️ Reading src/a.js 1:200...\n\x1b]7770;run 1 read\x07one\n\x1b]7770;done 1 b=4\x07' +
+            '\x1b]7770;run 2 bash\x07ok\n\x1b]7770;done 2 b=2\x07');
+        await page.sleep(50);
+        const live = await page.evaluate(read);
+        await append('\x1b]7770;run 3 read\x07two\n');
+        await page.sleep(50);
+        const running = await page.evaluate(read);
+        await append('\x1b]7770;done 3 b=4\x07');
+        await page.sleep(50);
+        const grown = await page.evaluate(read);
+        const ready = `window.dispatchEvent(new MessageEvent('message', { data: { type: 'state', state: { phase: 'ready', model: 'deepseek' } } }))`;
+        await page.evaluate(ready); await page.sleep(50);
+        const finished = await page.evaluate(read);
+        await page.evaluate(ready); await page.sleep(50);
+        const again = await page.evaluate(read);
+        await page.evaluate(`(() => { const g = document.querySelector('article[data-message="4"] details.steps'); g.open = true; g.querySelector(':scope > summary').focus(); })()`);
+        await page.sleep(50);
+        const focused = () => page.evaluate(`(() => { const f = document.activeElement; return f.closest('details')?.classList[0] + ':' + (f.closest('details')?.dataset.kind || ''); })()`);
+        const walk = [await focused()];
+        for (const key of ['ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowUp', 'Home', 'End']) { await page.key(key); await page.sleep(40); walk.push(await focused()); }
+        return { live, running, grown, finished, again, walk };
+    });
+    assert.deepEqual([seen.live.groups, seen.live.grouped, seen.live.loose.length], [1, 2, 0], 'two ended steps did not fold while the turn ran');
+    assert.deepEqual([seen.running.groups, seen.running.grouped, seen.running.loose], [1, 2, ['running']], 'the running step went into the group');
+    assert.deepEqual([seen.grown.groups, seen.grown.grouped, seen.grown.tools], [1, 3, 3], 'the group did not take in the step that ended');
+    assert.equal(seen.finished.group, seen.grown.group, 'folding at the end of the turn changed the group');
+    assert.equal(seen.again.group, seen.finished.group, 'folding the same record again changed the DOM');
+    assert.deepEqual(seen.walk, ['steps:', 'tool:read', 'tool:term', 'tool:read', 'tool:read', 'tool:term', 'steps:', 'tool:read']);
+});
+
+// A prompt that starts with "/" lists the commands the panel runs, from the
+// list the page came with: arrows and Enter pick one, a name typed in full
+// closes the list so that Enter sends it, and the list never leaves the panel.
+test('the composer lists the commands for a prompt that starts with a slash', { skip }, async () => {
+    const seen = await withPage({ language: 'it', theme: 'dark', width: 280, height: 860 }, async page => {
+        await page.waitFor('the composer', `!!document.getElementById('draft')`, 10000);
+        const type = value => page.evaluate(`(() => { const d = document.getElementById('draft'); d.focus(); d.value = ${JSON.stringify(value)}; d.setSelectionRange(d.value.length, d.value.length); d.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+        const list = `(() => { const s = document.getElementById('reference-suggestions'), r = s.getBoundingClientRect();
+            return { hidden: s.hidden, label: s.getAttribute('aria-label'), names: [...s.querySelectorAll('.command-name')].map(n => n.textContent),
+                text: s.querySelector('.command-text')?.textContent || '', selected: s.querySelector('[aria-selected=true] .command-name')?.textContent || '',
+                left: r.left, right: r.right, width: document.documentElement.getBoundingClientRect().width, posted: (window.__posted || []).filter(m => m.type === 'referenceSuggestions').length }; })()`;
+        await type('/');
+        const all = await page.evaluate(list);
+        await type('/re');
+        const some = await page.evaluate(list);
+        await page.key('ArrowDown'); await page.sleep(30);
+        const moved = await page.evaluate(list);
+        await page.key('Enter'); await page.sleep(30);
+        const picked = await page.evaluate(`({ value: document.getElementById('draft').value, hidden: document.getElementById('reference-suggestions').hidden })`);
+        await type('/status');
+        const full = await page.evaluate(list);
+        await type('hello /');
+        const inside = await page.evaluate(list);
+        return { all, some, moved, picked, full, inside };
+    });
+    assert.equal(seen.all.hidden, false);
+    assert.equal(seen.all.label, 'Comandi');
+    assert.deepEqual(seen.all.names, ['/status', '/diff', '/file', '/commit', '/rewind', '/clear', '/reset', '/help']);
+    assert.equal(seen.all.text, 'Mostra il modello, il suo stato e la cartella del progetto');
+    assert.equal(seen.all.posted, 0, 'the command list asked the host');
+    assert.ok(seen.all.left >= 0 && seen.all.right <= seen.all.width + 1, 'the command list leaves the panel');
+    assert.deepEqual(seen.some.names, ['/rewind', '/reset']);
+    assert.equal(seen.moved.selected, '/reset');
+    assert.deepEqual(seen.picked, { value: '/reset', hidden: true });
+    assert.equal(seen.full.hidden, true, 'a command typed in full keeps the list open, and Enter would not send it');
+    assert.equal(seen.inside.hidden, true, 'a slash inside the prompt opened the command list');
+});
+
+// The state pill degrades with the composer: the word, then the dot alone. The
+// model selector keeps its room, and nothing in the row overflows.
+test('the state pill shows its word only where the composer has room', { skip }, async () => {
+    const rows = [];
+    for (const width of [240, 280, 320, 420]) {
+        rows.push(await withPage({ language: 'it', theme: 'dark', width, height: 860 }, async page => {
+            await page.waitFor('the state', `!!document.getElementById('engine-state').textContent`, 10000);
+            return page.evaluate(`(() => { const row = document.querySelector('.compose-actions'), state = document.getElementById('engine-state'),
+                dot = document.getElementById('engine-dot'), model = document.getElementById('model');
+                return { width: ${width}, word: state.checkVisibility() ? state.textContent : '', dot: dot.getBoundingClientRect().width,
+                    model: model.getBoundingClientRect().width, overflow: row.scrollWidth > row.clientWidth + 1,
+                    right: Math.max(...[...row.children].map(c => c.getBoundingClientRect().right)), rowRight: row.getBoundingClientRect().right }; })()`);
+        }));
+    }
+    for (const row of rows) {
+        assert.equal(row.overflow, false, row.width + 'px: the composer row overflows');
+        assert.ok(row.right <= row.rowRight + 1, row.width + 'px: a control leaves the composer row');
+        assert.equal(row.dot, 7, row.width + 'px: the dot is gone');
+        assert.ok(row.model >= 40, row.width + 'px: the model selector lost its room (' + row.model + ')');
+    }
+    assert.deepEqual(rows.map(row => !!row.word), [false, false, false, true]);
+    assert.ok(rows[3].word.length > 0);
+});
+
 test('tool rows keep long paths and clamp the raw output', { skip }, () => {
     const richPath = '/Users/you/projects/exporter/src/a very long directory with a file name that will wrap.js';
     const output = Array.from({ length: 6 }, (_, i) => 'line ' + (i + 1)).join('\n');

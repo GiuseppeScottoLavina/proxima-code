@@ -476,6 +476,9 @@
         $('engine-dot').dataset.state = state.phase==='loading' || requestedModel ? 'loading' : active() ? (chips.some(c => c.classList.contains('warn')) ? 'warn' : busy ? 'busy' : 'ready') : 'off';
         const dotText = (names[state.model] || names[preferred || configured] || '') + ' · ' + (phases[state.phase] || t('Waiting'));
         $('engine-dot').dataset.tip = dotText; $('engine-dot').setAttribute('aria-label', dotText);
+        // The pill says the state in a word where the composer has room for it
+        // (panel.css hides the word in a narrow panel); the dot keeps the rest.
+        $('engine-state').textContent = phases[state.phase] || t('Waiting');
         if (hovered && stats.contains(hovered)) showTip(hovered);
     }
     let historyItems=[], currentChatId, activeId, historyWanted;
@@ -1304,6 +1307,7 @@
         } else if (event === '/think') {
             closeThinking(record);
             moveBody(record, record.article);
+            if (record.events) groupSteps(record, true);
         } else if ((match = /^run ([1-9]\d*) (\S+)$/.exec(event))) {
             endIgnoredCall(record);
             const index = Number(match[1]);
@@ -1341,6 +1345,7 @@
             markEmpty(tool.details);
             tool.status.setAttribute('aria-label', interrupted ? t('interrupted') : failed ? t('Error') : t('Done'));
             setStepState(tool.details,interrupted ? 'interrupted' : failed ? 'error' : 'done');
+            groupSteps(record, true);
         }
     }
     // Plain words for the tool errors people meet most.
@@ -1407,6 +1412,27 @@
         // the Tab order, and the arrow keys of the transcript still reach it.
         if (empty) summary?.setAttribute('tabindex','-1'); else summary?.removeAttribute('tabindex');
     }
+    // The rows of the flow are one list for the keyboard: from a row, the arrows
+    // go to the previous or next row that is on screen (not one folded inside a
+    // closed group), Home and End to the first and the last. Tab still goes
+    // through the controls as before; a plain tool-call row, which Tab skips,
+    // takes the focus only from the arrows.
+    const STEP_ROWS = 'details.tool > summary, details.thinking > summary, details.steps > summary, .ignored-call, p.tool-call';
+    const shownRow = node => node.checkVisibility ? node.checkVisibility() : node.getClientRects().length > 0;
+    $('messages').addEventListener('keydown', event => {
+        if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return;
+        if (!['ArrowDown','ArrowUp','Home','End'].includes(event.key)) return;
+        const row = event.target instanceof Element && event.target.matches(STEP_ROWS) ? event.target : null;
+        if (!row) return;
+        const rows = [...$('messages').querySelectorAll(STEP_ROWS)].filter(shownRow);
+        const at = rows.indexOf(row);
+        const next = event.key === 'Home' ? rows[0] : event.key === 'End' ? rows.at(-1) : rows[at + (event.key === 'ArrowDown' ? 1 : -1)];
+        event.preventDefault();
+        if (!next || next === row) return;
+        if (next.matches('p.tool-call') && !next.hasAttribute('tabindex')) next.tabIndex = -1;
+        next.focus();
+        next.scrollIntoView({block:'nearest'});
+    });
     $('messages').addEventListener('click', event => {
         const summary = event.target instanceof Element && event.target.closest('summary');
         const details = summary?.parentElement;
@@ -1418,14 +1444,22 @@
         node.textContent = duration(ms);
         node.dataset.ms = String(ms);
     }
-    // After a turn, fold each run of two or more steps into one row of counters.
-    function groupSteps(record) {
-        const isStep = node => node.matches?.('details.tool, details.thinking, div.ignored-call') && !node.classList.contains('live');
-        let run = [];
+    // Fold each run of two or more steps into one row of counters: while the
+    // turn runs (live) for the steps that have ended, and once more at its end.
+    // A group already there takes in the steps that follow it, so the call can
+    // repeat: on the same record it gives the same DOM, and no step is lost or
+    // doubled. A step that is still running stays out of every group.
+    function groupSteps(record, live = false) {
+        // While the turn runs, a step someone is reading (it has the focus, as a
+        // summary does once clicked) is not folded away under them.
+        const settled = node => !live || (!['running','pending'].includes(node.dataset.state) &&
+            node !== record.ignoredCall?.row && !node.contains(document.activeElement));
+        const isStep = node => node.matches?.('details.tool, details.thinking, div.ignored-call') && !node.classList.contains('live') && settled(node);
+        let run = [], groups = [];
         const flush = () => {
-            if (run.length < 2) { run = []; return; }
-            const group = el('details','steps');
-            const summary = el('summary');
+            if (run.length < 2) { run = []; groups = []; return; }
+            const group = groups[0] || el('details','steps');
+            const summary = group.querySelector(':scope > summary') || el('summary');
             const counts = {read:0, edit:0, term:0, web:0, other:0};
             let thinkMs = 0, total = 0;
             for (const step of run) {
@@ -1452,21 +1486,29 @@
             if (counts.other) add('tools', 'other', String(counts.other), counts.other + ' ' + t('other tools'));
             const time = el('span','tool-time');
             stamp(time, total);
-            summary.append(...parts, time);
-            summary.dataset.tip = tips.join(' · ');
             const states = run.map(step => step.dataset.state || 'neutral');
             const state = states.includes('running') ? 'running' : states.includes('interrupted') ? 'interrupted' :
                 states.includes('error') ? 'error' : states.includes('pending') ? 'pending' : states.every(item => item === 'ignored') ? 'ignored' :
                 states.every(item => item === 'done' || item === 'ignored') ? 'done' : 'neutral';
-            summary.prepend(makeStepMark(state));
+            // The summary is rewritten in place: a summary with the focus keeps it.
+            summary.replaceChildren(makeStepMark(state), ...parts, time);
+            summary.dataset.tip = tips.join(' · ');
             summary.dataset.stepLabel = t('Steps') + ': ' + tips.join(', ');
-            run[0].before(group);
-            group.append(summary, ...run);
+            if (!groups.length) { run[0].before(group); group.append(summary); }
+            // Steps already in the group stay where they are; only those that
+            // follow it move in, in their order. A second group in the same run
+            // gives its steps to the first and goes.
+            for (const step of run) if (step.parentElement !== group) group.append(step);
+            for (const extra of groups.slice(1)) extra.remove();
             setStepState(group,state);
-            run = [];
+            run = []; groups = [];
         };
         for (const node of [...record.article.children]) {
-            if (isStep(node)) run.push(node); else flush();
+            if (node.matches?.('details.steps')) {
+                groups.push(node);
+                run.push(...[...node.children].filter(child => child.localName !== 'summary'));
+            } else if (isStep(node)) run.push(node);
+            else flush();
         }
         flush();
     }
@@ -1862,19 +1904,52 @@
     }
     const suggestions = $('reference-suggestions');
     let referenceRequest = 0, referenceTimer, referenceToken, referenceChoices=[], selectedReference=0;
+    // The same popup lists the panel's own commands for a prompt that starts
+    // with "/": the list comes with the page (src/slash-commands.js), the host
+    // is not asked. A name typed in full closes it, so Enter sends the command.
+    const COMMANDS = (() => { try { return JSON.parse(suggestions.dataset.commands || '[]'); } catch { return []; } })();
+    const filesLabel = suggestions.getAttribute('aria-label');
+    let referenceMode = 'file';
 
     function hideReferences() {
         clearTimeout(referenceTimer);
         referenceRequest++;
         referenceToken=undefined;
         referenceChoices=[];
+        referenceMode='file';
         suggestions.hidden=true;
+        suggestions.setAttribute('aria-label',filesLabel);
         draft.removeAttribute('aria-activedescendant');
+    }
+    function showCommands(typed, end) {
+        const items = COMMANDS.filter(([name]) => name.startsWith(typed) && name !== typed);
+        if (!items.length) return;
+        referenceToken = {start:0,end};
+        referenceMode = 'command';
+        referenceChoices = items.map(([name]) => name);
+        selectedReference = 0;
+        suggestions.replaceChildren();
+        for (const [index,[name,text]] of items.entries()) {
+            const option = el('div');
+            option.id = 'reference-'+index;
+            option.setAttribute('role','option');
+            const label = el('span','command-name'); label.textContent = name;
+            const about = el('span','command-text'); about.textContent = text;
+            option.append(label,' ',about);
+            option.onmousedown = e => e.preventDefault();
+            option.onclick = () => insertReference(name);
+            suggestions.append(option);
+        }
+        suggestions.setAttribute('aria-label',t('Commands'));
+        suggestions.hidden = false;
+        markReference();
     }
     function requestReferences() {
         hideReferences();
         if (draft.selectionStart!==draft.selectionEnd) return;
         const end=draft.selectionStart;
+        const command=/^\/[\w-]{0,40}$/.exec(draft.value.slice(0,end));
+        if (command && !draft.value.slice(end).trim()) { showCommands(command[0],end); return; }
         const match=/(?:^|\s)@([^\s"]{0,256})$/.exec(draft.value.slice(0,end));
         if (!match || /[@]/.test(match[1])) return;
         referenceToken={start:end-match[1].length-1,end};
@@ -1889,7 +1964,7 @@
     }
     function insertReference(value) {
         if (!referenceToken) return;
-        const text='@'+JSON.stringify(value)+' ';
+        const text=referenceMode==='command' ? value : '@'+JSON.stringify(value)+' ';
         const {start,end}=referenceToken;
         if (draft.value.length-end+start+text.length>draft.maxLength) return;
         hideReferences();

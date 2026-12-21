@@ -1,6 +1,13 @@
 'use strict';
 
 const italian = {
+    "Show the model, its state and the project folder": "Mostra il modello, il suo stato e la cartella del progetto",
+    "Review the files the last turn changed": "Rivedi i file modificati dall’ultimo turno",
+    "Commit the files of the last turn": "Esegui il commit dei file dell’ultimo turno",
+    "Take the files back to the start of an earlier turn": "Riporta i file all’inizio di un turno precedente",
+    "Start the session again with an empty chat": "Riavvia la sessione con una chat vuota",
+    "List the commands": "Elenca i comandi",
+    "Commands": "Comandi",
     "Chrome start not allowed (denied, or no answer within 30 s)": "avvio di Chrome non consentito (negato, o nessuna risposta entro 30 s)",
     "network blocked by the sandbox or unreachable": "rete bloccata dalla sandbox o non raggiungibile",
     "interrupted": "interrotto",

@@ -381,6 +381,9 @@ footer { position: relative; }
     background: var(--vscode-editorWidget-background, var(--vscode-sideBar-background));
 }
 #reference-suggestions [role=option] { padding: 4px 8px; cursor: pointer; overflow-wrap: anywhere; }
+#reference-suggestions .command-name { font-family: var(--vscode-editor-font-family, monospace); font-weight: 600; }
+#reference-suggestions .command-text { color: var(--vscode-descriptionForeground); }
+#reference-suggestions [aria-selected=true] .command-text { color: inherit; }
 #reference-suggestions [aria-selected=true] {
     color: var(--vscode-list-activeSelectionForeground);
     background: var(--vscode-list-activeSelectionBackground);
@@ -502,6 +505,11 @@ body.vscode-light .brand-star{fill:#ef5a36}body.vscode-light .brand-planet{fill:
 .meter-bar { position: relative; width: 30px; height: 5px; border-radius: 3px; background: var(--vscode-panel-border); overflow: hidden; }
 .meter-bar i { position: absolute; inset: 0 auto 0 0; border-radius: 3px; background: currentColor; }
 #engine-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--vscode-disabledForeground, #6e6e6e); margin-inline-end: -4px; }
+/* The state pill degrades with the panel: dot and word, then the dot alone. */
+#engine-pill { display: inline-flex; align-items: center; gap: 5px; flex: none; min-width: 0; }
+#engine-state { font-size: 11px; line-height: 16px; color: var(--vscode-descriptionForeground); white-space: nowrap; margin-inline-start: 4px; }
+.compose-actions { container: compose / inline-size; }
+@container compose (max-width: 330px) { #engine-state { display: none; } }
 #engine-dot[data-state="ready"], #engine-dot[data-state="busy"] { background: var(--vscode-testing-iconPassed, #73c991); }
 #engine-dot[data-state="warn"] { background: var(--vscode-editorWarning-foreground, #cca700); }
 #engine-dot[data-state="loading"] { background: var(--vscode-progressBar-background, #0078d4); animation: dot-pulse 1.2s ease-in-out infinite; }
