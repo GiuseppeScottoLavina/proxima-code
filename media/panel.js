@@ -303,7 +303,10 @@
         think: 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z M18.5 16l.7 1.8 1.8.7-1.8.7-.7 1.8-.7-1.8-1.8-.7 1.8-.7z',
         file: 'M14 3H6v18h12V7z M14 3v4h4',
         web: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M3.5 9h17 M3.5 15h17 M12 3c2.4 2.6 3.6 5.6 3.6 9s-1.2 6.4-3.6 9c-2.4-2.6-3.6-5.6-3.6-9S9.6 5.6 12 3z',
-        trash: 'M4.5 7.5h15 M9 7.5V4.5h6v3 M6.5 7.5l1 12h9l1-12'
+        trash: 'M4.5 7.5h15 M9 7.5V4.5h6v3 M6.5 7.5l1 12h9l1-12',
+        stop: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M9.5 9.5h5v5h-5z',
+        shield: 'M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z',
+        fold: 'M4 12h16 M12 3v5.5 M9.5 6l2.5 2.5L14.5 6 M12 21v-5.5 M9.5 18l2.5-2.5 2.5 2.5'
     };
     const glyph = (name, cls = '') => '<svg class="glyph' + (cls ? ' ' + cls : '') + '" aria-hidden="true" viewBox="0 0 24 24"><path d="' + PATHS[name] + '"/></svg>';
     const num = v => v.toLocaleString(language);
@@ -1264,10 +1267,42 @@
         moveBody(record, body);
         record.mode = 'tool';
     }
+    // Rows the extension writes into the reply for what only it knows: the turn
+    // was interrupted, the context was compacted, a permission was answered.
+    // They sit on the rail with the steps, stay outside every group, and come
+    // back with the chat from the history like the agent's own events.
+    function metaRow(record, event) {
+        const [kind, subject = '', ...rest] = event.split(' ');
+        const fields = Object.fromEntries(rest.map(part => part.split('=')));
+        const what = subject === 'browser.start' ? t('Chrome') : subject;
+        let icon, text, state, tip = '';
+        if (kind === 'interrupted') { icon = 'stop'; text = t('Turn interrupted'); state = 'interrupted'; }
+        else if (kind === 'compacted') { icon = 'fold'; text = t('Context compacted'); state = 'done';
+            tip = t('The context was close to full: the agent summarized the older turns and went on.'); }
+        else if (kind === 'allowed') { icon = 'shield'; state = 'done';
+            text = t('Allowed') + ': ' + what + (fields.by === 'full' ? ' · ' + t('Full access') : fields.by === 'session' ? ' · ' + t('for this session') : ''); }
+        else { icon = 'shield'; state = 'error';
+            text = t('Denied') + ': ' + what + (fields.why === 'expired' ? ' · ' + t('no answer within 30 s') : ''); }
+        const row = el('div','meta-row');
+        row.dataset.meta = kind;
+        row.innerHTML = glyph(icon, kind === 'denied' ? 'err' : '');
+        const label = el('span','tool-label');
+        label.textContent = text;
+        row.append(makeStepMark(state), label);
+        if (tip) row.dataset.tip = tip;
+        setStepState(row, state);
+        row.setAttribute('aria-label', text + ', ' + stepStateText(state));
+        flowTurn(record);
+        const running = record.running && record.tools.get(record.running);
+        if (running) running.details.after(row);
+        else if (record.thinking) record.thinking.after(row);
+        else { record.article.append(row); moveBody(record, record.article); }
+    }
     function panelEvent(record, event) {
         if (!record.assistant) return;
         let match;
         if (event === 'events') { record.events = true; return; }
+        if (event === 'interrupted' || event === 'compacted' || /^(allowed|denied) [a-z][a-z0-9.-]{0,47}( |$)/.test(event)) { metaRow(record, event); return; }
         if (event === 'think-tool') {
             endIgnoredCall(record);
             const row = el('div','ignored-call');
@@ -1418,7 +1453,7 @@
     // closed group), Home and End to the first and the last. Tab still goes
     // through the controls as before; a plain tool-call row, which Tab skips,
     // takes the focus only from the arrows.
-    const STEP_ROWS = 'details.tool > summary, details.thinking > summary, details.steps > summary, .ignored-call, p.tool-call';
+    const STEP_ROWS = 'details.tool > summary, details.thinking > summary, details.steps > summary, .ignored-call, .meta-row, p.tool-call';
     const shownRow = node => node.checkVisibility ? node.checkVisibility() : node.getClientRects().length > 0;
     $('messages').addEventListener('keydown', event => {
         if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return;
@@ -1430,7 +1465,7 @@
         const next = event.key === 'Home' ? rows[0] : event.key === 'End' ? rows.at(-1) : rows[at + (event.key === 'ArrowDown' ? 1 : -1)];
         event.preventDefault();
         if (!next || next === row) return;
-        if (next.matches('p.tool-call') && !next.hasAttribute('tabindex')) next.tabIndex = -1;
+        if (next.matches('p.tool-call, .meta-row') && !next.hasAttribute('tabindex')) next.tabIndex = -1;
         next.focus();
         next.scrollIntoView({block:'nearest'});
     });

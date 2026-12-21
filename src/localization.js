@@ -1,6 +1,13 @@
 'use strict';
 
 const italian = {
+    "Chrome": "Chrome",
+    "Context compacted": "Contesto compattato",
+    "The context was close to full: the agent summarized the older turns and went on.": "Il contesto era quasi pieno: l’agente ha riassunto i turni più vecchi ed è andato avanti.",
+    "Allowed": "Consentito",
+    "Denied": "Negato",
+    "for this session": "per questa sessione",
+    "no answer within 30 s": "nessuna risposta entro 30 s",
     "Show the model, its state and the project folder": "Mostra il modello, il suo stato e la cartella del progetto",
     "Review the files the last turn changed": "Rivedi i file modificati dall’ultimo turno",
     "Commit the files of the last turn": "Esegui il commit dei file dell’ultimo turno",

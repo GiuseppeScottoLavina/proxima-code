@@ -71,7 +71,7 @@ The panel's **Full access** mode sends `PROXIMA_MODE=edit`. Only Full access ena
 
 ### Activity events
 
-The panel-enabled agent writes events inline on stdout as `ESC ] 7770 ; <event> BEL`, so they stay in order with the reply text. Terminals ignore unknown OSC sequences. The extension keeps them in saved transcripts, so reopened chats show the same structure.
+The panel-enabled agent writes events inline on stdout as `ESC ] 7770 ; <event> BEL`, so they stay in order with the reply text. Terminals ignore unknown OSC sequences. The extension keeps them in saved transcripts, so reopened chats show the same structure. The extension also writes a few events of its own into the reply, for what only it knows; the panel shows them as rows of the flow.
 
 | Event | Meaning |
 | --- | --- |
@@ -81,6 +81,10 @@ The panel-enabled agent writes events inline on stdout as `ESC ] 7770 ; <event> 
 | `run <n> <tool>` | The n-th tool call of the round starts executing |
 | `done <n> b=<bytes> [measure]` | That tool call finished; its output was printed in between. `b` is the size of the result the model received. The measure is `err` for a tool error, followed by `why=<reason>` (the first line of the error, at most 48 bytes, which may contain spaces), `read=<first>-<last>` plus `part` for a partial read (read, more; a continued read also ends with `file=<name>`, at most 32 bytes, which may contain spaces), `entries=<n>` plus `more` when truncated (list), or `matches=<n>` (search). Older panels read only `done <n>` |
 | `events` | Added by the extension at the start of a reply from an event-capable agent |
+| `interrupted` | Added by the extension when a turn it interrupted ends, also before any output, and with the stock agent |
+| `compacted` | Added by the extension when the engine's trace reports a compaction during a turn, once per compaction |
+| `allowed <kind> [by=full\|session]` | Added by the extension when it allows a permission request: by Full access, by an earlier **Allow for this session**, or by your answer (`by=session` also when that answer was the session choice) |
+| `denied <kind> [why=expired]` | Added by the extension when a permission request is denied, by you or because nobody answered within 30 seconds. A request that an interruption ended adds nothing: `interrupted` follows |
 
 Tool calls are announced on stdout by lines starting with `🛠️ `, followed by their arguments, for example `edit` diffs as `- ` and `+ ` lines. The stock agent prints these lines too: the panel shows them as tool rows, but without events it cannot tell where a tool's output ends.
 

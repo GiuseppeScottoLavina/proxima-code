@@ -969,6 +969,50 @@ test('the state pill shows its word only where the composer has room', { skip },
     assert.ok(long.model >= 100, 'a long state took the model selector\'s room (' + long.model + ')');
 });
 
+// What only the extension knows goes into the reply as events and comes back
+// as rows of the flow: a permission answered, a compaction, an interruption.
+// They sit on the rail, are never folded into a group, and the arrows reach them.
+test('interruption, compaction and permissions are rows of the flow', { skip }, async () => {
+    const reply = '\x1b]7770;events\x07' +
+        '🛠️ Reading src/a.js 1:200...\n\x1b]7770;run 1 read\x07\x1b]7770;done 1 b=4 read=1-1\x07' +
+        '🛠️ Reading src/b.js 1:200...\n\x1b]7770;run 1 read\x07\x1b]7770;done 1 b=4 read=1-1\x07' +
+        '\x1b]7770;compacted\x07' +
+        '🛠️ visit https://example.com...\n\x1b]7770;run 1 visit_page\x07\x1b]7770;allowed browser.start by=full\x07page\n\x1b]7770;done 1 b=4\x07' +
+        '\x1b]7770;denied browser.start why=expired\x07' +
+        '🛠️ $ npm test...\n\x1b]7770;run 1 bash\x07\x1b]7770;done 1 b=0 err why=interrupted\x07\x1b]7770;interrupted\x07';
+    const seen = await withPage({ language: 'it', theme: 'vscode-high-contrast', width: 240, height: 860, reply }, async page => {
+        await page.waitFor('the reply', `!!document.querySelector('article[data-message="3"] .meta-row[data-meta=interrupted]')`, 10000);
+        await page.sleep(100);
+        const rows = await page.evaluate(`(() => { const a = document.querySelector('article[data-message="3"]');
+            return [...a.children].map(n => n.matches('.meta-row') ? 'meta:' + n.dataset.meta + ':' + n.dataset.state + ':' + n.textContent :
+                n.matches('details.steps') ? 'group:' + n.querySelectorAll(':scope > details.tool').length :
+                n.matches('details.tool') ? 'tool:' + n.dataset.state : '').filter(Boolean); })()`);
+        const marks = await page.evaluate(`[...document.querySelectorAll('article[data-message="3"] .meta-row')].map(r => {
+            const m = r.querySelector('.step-mark'), rb = r.getBoundingClientRect(), mb = m.getBoundingClientRect();
+            return { left: mb.left - rb.left, middle: Math.abs((mb.top + mb.height / 2) - (rb.top + rb.height / 2)), right: rb.right, color: getComputedStyle(m).backgroundColor };
+        })`);
+        await page.evaluate(`(() => { const r = document.querySelector('article[data-message="3"] .meta-row[data-meta=compacted]'); r.tabIndex = -1; r.focus(); })()`);
+        await page.key('ArrowDown'); await page.sleep(40);
+        const next = await page.evaluate(`(() => { const f = document.activeElement; return f.matches('.meta-row') ? 'meta:' + f.dataset.meta : (f.closest('details')?.classList[0] || f.tagName); })()`);
+        return { rows, marks, next };
+    });
+    assert.deepEqual(seen.rows, [
+        'group:2',
+        'meta:compacted:done:Contesto compattato',
+        'tool:done',
+        'meta:allowed:done:Consentito: Chrome · Accesso completo',
+        'meta:denied:error:Negato: Chrome · nessuna risposta entro 30 s',
+        'tool:interrupted',
+        'meta:interrupted:interrupted:Turno interrotto'
+    ]);
+    for (const mark of seen.marks) {
+        assert.ok(mark.left < 0, 'a meta row is not on the rail');
+        assert.ok(mark.middle <= 1, 'a meta mark is not centred on its row');
+        assert.ok(mark.right <= 240, 'a meta row leaves the narrow panel');
+    }
+    assert.equal(seen.next, 'tool', 'the arrows do not go from a meta row to the next step');
+});
+
 test('tool rows keep long paths and clamp the raw output', { skip }, () => {
     const richPath = '/Users/you/projects/exporter/src/a very long directory with a file name that will wrap.js';
     const output = Array.from({ length: 6 }, (_, i) => 'line ' + (i + 1)).join('\n');

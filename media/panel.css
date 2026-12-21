@@ -410,7 +410,7 @@ footer { position: relative; }
 /* A compact rail derived from the steps already present in the transcript. */
 .chat-turn.flow .message[data-role=assistant]{position:relative;padding-left:20px}
 .chat-turn.flow .message[data-role=assistant]::before{content:"";position:absolute;left:8px;top:0;bottom:0;width:1px;background:var(--px-rail);pointer-events:none}
-.message details>summary,.message .ignored-call,.message .tool-call{position:relative}
+.message details>summary,.message .ignored-call,.message .tool-call,.message .meta-row{position:relative}
 .message .step-mark{position:absolute;left:-16px;top:50%;width:9px;height:9px;margin-top:-4.5px;border-radius:50%;box-sizing:border-box;background:var(--px-step-color,var(--px-mark-rest));box-shadow:0 0 0 2px var(--vscode-editor-background);z-index:1}
 .message .step-mark::after{content:attr(data-label);position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .message .step-mark[data-state=running]{--px-step-color:var(--px-mark-run)}
@@ -542,6 +542,11 @@ body.vscode-light .brand-star{fill:#ef5a36}body.vscode-light .brand-planet{fill:
 .message details.steps > details { margin-left: 4px; }
 .step-count { display: inline-flex; align-items: center; gap: 4px; color: var(--vscode-foreground); font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: reduce) { .spinner, #engine-dot, .message details.thinking.live .glyph { animation: none; } }
+
+/* Rows of the flow that the extension writes: interruption, compaction, permissions. */
+.message .meta-row { display:flex; align-items:center; gap:7px; min-height:22px; margin:1px 0; color:var(--px-meta); }
+.message .meta-row .tool-label { color:var(--px-meta); min-width:0; overflow-wrap:anywhere; }
+.message .meta-row[data-meta=interrupted] .tool-label { color:var(--vscode-foreground); }
 
 /* Tool rows keep the whole path readable and preview the raw output. */
 .message details.tool > summary { width:100%; max-width:100%; flex-wrap:wrap; }

@@ -390,6 +390,13 @@ async function run() {
       assert.equal(asked, 1, 'only the first request of the other kind was shown');
       assert.equal(fs.readFileSync(answersFile, 'utf8'), 'yyy', 'Chrome and both other requests were allowed');
       assert.ok(fs.existsSync(approveFile), 'the turn ran to the end');
+      // Each answer is a row of the flow, written into the reply where it happened.
+      const flowEvent = event => assistantContains('\x1b]7770;' + event + '\x07');
+      assert.ok(await flowEvent('allowed browser.start by=full'), 'the reply does not say that Full access allowed Chrome');
+      const transcript = await call('transcript', false);
+      const remembered = transcript.filter(e => e.role === 'assistant').map(e => e.text).join('')
+        .split('\x1b]7770;allowed smoke.operation by=session\x07').length - 1;
+      assert.equal(remembered, 2, 'the reply does not say that both requests were allowed for the session');
       record('Full access started Chrome without asking, and a session approval answered the second request');
 
       // Nobody at the Mac: the notification closes with the request instead of
@@ -422,7 +429,20 @@ async function run() {
       assert.equal(warnings.length, 1, 'one message says how the request ended');
       assert.match(warnings[0], /Anybody there\?/);
       assert.equal(fs.readFileSync(answersFile, 'utf8'), 'n', 'the request was denied once');
+      assert.ok(await assistantContains('\x1b]7770;denied smoke.unanswered why=expired\x07'), 'the reply does not say the request went unanswered');
       record('An unanswered request closed its notification and said it was denied');
+
+      // An interruption before any output is still a row of the reply: the
+      // chat shows, and keeps, where the turn stopped.
+      const stopName = 'smoke-stop-' + randomBytes(6).toString('hex') + '.txt';
+      owned.push(path.join(cwd, stopName));
+      const stopping = call('prompt', JSON.stringify({ file: stopName, body: 'stop \u2713\n', reply: 'stop', slowReply: 4000 }));
+      await waitFor('Busy turn', timeout, async () => (await call('status', false)).phase === 'busy');
+      await call('interrupt');
+      await stopping;
+      await waitReady('deepseek', timeout, () => assistantContains('\x1b]7770;interrupted\x07'));
+      assert.equal(await assistantContains('Saved stop'), false, 'the interrupted turn still replied');
+      record('An interrupted turn says so in its reply');
 
       // The context ring of a chat with a saved native session: the number the
       // engine measured stays with the chat across a stop, a start and a reopen,

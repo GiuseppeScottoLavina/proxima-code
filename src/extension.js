@@ -373,6 +373,16 @@ function activate(context) {
             display:fields?.display, images:fields?.images, files:fields?.files});
         return item.id;
     }
+    // A line of the flow that the extension knows and the agent does not say
+    // (an interruption, a compaction, the answer to a permission request). It
+    // goes into the reply as an event, where the agent's own events go, so a
+    // chat reopened from the history shows it in the same place.
+    function flowEvent(event) {
+        if (!turn && assistantId === undefined) return;
+        const opening = assistantId===undefined && session.state.canEvents ? '\x1b]7770;events\x07' : '';
+        assistantId = append('assistant', opening + '\x1b]7770;' + event + '\x07', assistantId);
+        scheduleCheckpoint();
+    }
     function queue(action) {
         const result = sequence.then(action);
         sequence = result.catch(()=>{});
@@ -558,6 +568,10 @@ function activate(context) {
         lastUsage = usage;
         post({type:'usage',usage});
         if (turn && !turn.finishing) { activity.usage(usage.metrics); publishActivity(); }
+        // One row for each compaction, however many reports it sends.
+        const compacting = usage.metrics?.stage === 'compacting';
+        if (turn && !turn.finishing && compacting && !turn.compacting) flowEvent('compacted');
+        if (turn) turn.compacting = compacting;
     });
     session.on('output', ({stream,text}) => {
         if (stream==='stderr') {
@@ -594,10 +608,10 @@ function activate(context) {
         const cancellation = new vscode.CancellationTokenSource();
         const cancel = () => cancellation.cancel();
         signal.addEventListener('abort', cancel, {once:true});
-        let allow = false, closeNotice = () => {};
+        let allow = false, closeNotice = () => {}, outcome = '';
         try {
-            if (grantedByFullAccess(kind)) { allow = true; log.appendLine(t('Allowed by Full access: ') + kind); return; }
-            if (approvals.remembered(kind)) { allow = true; log.appendLine(t('Allowed for this session: ') + kind); return; }
+            if (grantedByFullAccess(kind)) { allow = true; outcome = 'allowed ' + kind + ' by=full'; log.appendLine(t('Allowed by Full access: ') + kind); return; }
+            if (approvals.remembered(kind)) { allow = true; outcome = 'allowed ' + kind + ' by=session'; log.appendLine(t('Allowed for this session: ') + kind); return; }
             const question = message.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,' ').trim();
             if (!question) return;
             // A progress notification closes with the request it announces. A plain
@@ -617,6 +631,7 @@ function activate(context) {
                 ignoreFocusOut:true
             },cancellation.token);
             if (signal.reason === 'expired') {
+                outcome = 'denied ' + kind + ' why=expired';
                 const expired = t('No answer within 30 seconds: the request was denied and the agent went on without it. ') + question;
                 log.appendLine(expired);
                 void vscode.window.showWarningMessage('Proxima · '+expired);
@@ -624,7 +639,10 @@ function activate(context) {
             }
             allow = selection?.allow === true;
             if (selection?.remember) approvals.remember(kind);
+            // A request that an interruption ended says nothing: the turn says it.
+            if (!signal.aborted) outcome = (allow ? 'allowed ' : 'denied ') + kind + (selection?.remember ? ' by=session' : '');
         } finally {
+            if (outcome) flowEvent(outcome);
             closeNotice();
             signal.removeEventListener('abort', cancel);
             cancellation.dispose();
@@ -653,6 +671,7 @@ function activate(context) {
             interruptDraft=undefined;
             showNotice(t('The follow-up was not sent. Your draft is still in the composer.'));
         }
+        if (s.phase==='ready' && turn?.cancelRequested && !turn.interruptShown) { turn.interruptShown = true; flowEvent('interrupted'); }
         if (s.phase==='ready' && turn?.cancelRequested && !sendingFollowUp) showNotice(t('Turn interrupted. Model ready.'));
         if (s.phase==='error') log.appendLine(s.detail || 'Process error Proxima.');
         if (!disposed && turn && ['ready','error','stopped'].includes(s.phase)) void finishTurn();
