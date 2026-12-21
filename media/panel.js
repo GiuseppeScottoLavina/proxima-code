@@ -868,6 +868,11 @@
         function copy(node, parent) {
             if (node.nodeType===Node.TEXT_NODE) { parent.append(node.data); return; }
             if (!cachedTags.has(node.tagName)) return;
+            // A step mark is rebuilt from its state alone, with its localized label.
+            if (node.tagName==='SPAN' && node.className==='step-mark') {
+                parent.append(makeStepMark(STEP_STATE_TEXT[node.dataset.state] ? node.dataset.state : 'neutral'));
+                return;
+            }
             const clean = el(node.localName);
             if (cachedClasses.has(node.className)) clean.className = node.className;
             if (node.tagName==='A') {
@@ -884,6 +889,11 @@
             }
             parent.append(clean);
             for (const child of node.childNodes) copy(child,clean);
+            if (clean.className==='tool-call') {
+                const state = clean.querySelector(':scope > .step-mark')?.dataset.state || 'neutral';
+                setStepState(clean,state);
+                clean.setAttribute('aria-label',clean.textContent + ', ' + stepStateText(state));
+            }
         }
         for (const child of template.content.childNodes) copy(child,element);
     }
@@ -910,14 +920,14 @@
 
     function sealBlock(record) {
         const blockElement = record.body;
-        const active = blockElement.matches?.('details.tool.running, details.thinking.live') ||
-            blockElement.closest?.('details.tool.running, details.thinking.live') ||
-            blockElement.querySelector?.('details.tool.running, details.thinking.live');
-        // Details and step marks live outside the text allowlist. Leave their
-        // blocks untouched instead of restoring a mark without its state.
-        const flow = blockElement.matches?.('details, .step-mark, .ignored-call') ||
-            blockElement.closest?.('details, .step-mark, .ignored-call') ||
-            blockElement.querySelector?.('details, .step-mark, .ignored-call');
+        // A running tool's output is still coming: its block stays live.
+        const active = blockElement.closest?.('details.tool.running') ||
+            blockElement.querySelector?.('details.tool.running');
+        // A block is text: the steps of the flow sit beside it, never inside it.
+        // One that holds a step anyway is left live rather than restored without
+        // it. The text of reasoning and of tool output, inside a step, is cached
+        // as before; a tool-call row keeps its mark (restoreBlock rebuilds it).
+        const flow = blockElement.querySelector?.('details, .ignored-call');
         if (active || flow || !dynamicRendering || cacheFailed || !record.assistant || !blockElement.hasChildNodes()) return;
         const block = {element:blockElement,start:record.blockStart,end:record.offset,id:'render-'+blockNamespace+'-'+(++nextBlockId),near:true};
         cachedBlocks.set(block.id,block);

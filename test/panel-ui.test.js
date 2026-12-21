@@ -777,6 +777,51 @@ test('the flow rail survives cached blocks being restored', { skip }, async () =
     assert.ok(seen.right <= 240, 'the restored transcript leaves the narrow panel');
 });
 
+// The flow must not cost the dynamic rendering its biggest blocks: the text of a
+// long reasoning is cached as it was before the rail, and a plain tool-call row
+// of an agent without events comes back from the cache with its mark and state.
+test('reasoning and tool-call rows are cached and come back with their marks', { skip }, async () => {
+    const reply = '\x1b]7770;think\x07' + Array.from({ length: 60 }, (_, i) => 'Reasoning line ' + (i + 1)).join('\n') + '\n\x1b]7770;/think\x07' +
+        '🛠️ Reading src/a.js 1:200...\n🛠️ $ npm test...\n' +
+        Array.from({ length: 300 }, (_, i) => 'Line ' + (i + 1)).join('\n') + '\n';
+    const seen = await withPage({ language: 'it', theme: 'dark', width: 320, height: 860, reply }, async page => {
+        // The panel opens at the end, where the top of the reply is already unloaded.
+        await page.waitFor('the transcript', `!!document.querySelector('article[data-message="3"] .message-actions')`, 10000);
+        await page.evaluate(`(() => { document.getElementById('conversation').scrollTop = 0; })()`);
+        await page.waitFor('rows at the top', `document.querySelectorAll('article[data-message="3"] p.tool-call').length === 2`, 5000);
+        await page.evaluate(`(() => { const c = document.getElementById('conversation'); c.scrollTop = c.scrollHeight; })()`);
+        await page.waitFor('reasoning unloaded', `!!document.querySelector('article[data-message="3"] details.thinking .render-block[style*="height"]')`, 5000);
+        await page.waitFor('tool-call rows unloaded', `!document.querySelector('article[data-message="3"] p.tool-call')`, 5000);
+        await page.evaluate(`(() => { document.getElementById('conversation').scrollTop = 0; })()`);
+        await page.waitFor('rows restored', `document.querySelectorAll('article[data-message="3"] p.tool-call').length === 2`, 5000);
+        return page.evaluate(`(() => [...document.querySelectorAll('article[data-message="3"] p.tool-call')].map(row => ({
+            state: row.dataset.state, aria: row.getAttribute('aria-label'),
+            mark: row.querySelector(':scope > .step-mark')?.dataset.state, label: row.querySelector(':scope > .step-mark')?.getAttribute('aria-label'),
+            left: row.querySelector(':scope > .step-mark')?.getBoundingClientRect().left - row.getBoundingClientRect().left
+        })))()`);
+    });
+    assert.equal(seen.length, 2);
+    for (const row of seen) {
+        assert.equal(row.state, 'neutral');
+        assert.equal(row.mark, 'neutral', 'a restored tool-call row lost its mark');
+        assert.ok(row.label, 'a restored mark has no label');
+        assert.match(row.aria, /, /, 'a restored tool-call row lost its state in the accessible name');
+        assert.ok(row.left < 0, 'a restored mark is not on the rail');
+    }
+});
+
+// The output of a closed row is a cached block like any other: opening the row
+// brings it back. The page's own clock runs here, as the observer needs it to.
+test('an opened tool row shows its whole output, from the render cache too', { skip }, async () => {
+    const seen = await withPage({ language: 'it', theme: 'dark', width: 240, height: 860, toolRows: true }, async page => {
+        await page.waitFor('the tool row', `!!document.querySelector('article[data-message="3"] details.tool .tool-preview:not([hidden])')`, 10000);
+        await page.evaluate(`document.querySelector('article[data-message="3"] details.tool').open = true`);
+        await page.waitFor('the opened output', `document.querySelector('article[data-message="3"] .tool-body').textContent.includes('line 6')`, 5000);
+        return page.evaluate(`document.querySelector('article[data-message="3"] .tool-body').textContent`);
+    });
+    for (let i = 1; i <= 6; i++) assert.ok(seen.includes('line ' + i), 'line ' + i + ' is missing from the opened row');
+});
+
 test('tool rows keep long paths and clamp the raw output', { skip }, () => {
     const richPath = '/Users/you/projects/exporter/src/a very long directory with a file name that will wrap.js';
     const output = Array.from({ length: 6 }, (_, i) => 'line ' + (i + 1)).join('\n');
@@ -805,7 +850,6 @@ test('tool rows keep long paths and clamp the raw output', { skip }, () => {
         assert.equal(closed.previewLong, true, name + ': long preview was not measured');
         assert.notEqual(closed.previewMask, 'none', name + ': long preview has no fade');
         assert.equal(expanded.previewDisplay, 'none', name + ': preview remains visible with details open');
-        assert.ok(expanded.bodyText.includes('line 6'), name + ': expanded body lost output');
         assert.equal(afterClose.previewDisplay, 'block', name + ': preview did not return after closing');
         assert.equal(afterClose.previewLong, true, name + ': long preview was not remeasured');
         assert.notEqual(afterClose.previewMask, 'none', name + ': fade did not return');

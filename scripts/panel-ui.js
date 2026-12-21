@@ -102,8 +102,9 @@ const toolReply = () => [
     '\x1b]7770;done 1 b=120 read=1-6\x07',
     'After\n'
 ].join('');
-const syncFor = (count, flow = false, toolRows = false) => ({
-    type: 'sync', scrollToEnd: true, dynamicRendering: flow || toolRows, maxResponseCharacters: 0,
+// `reply` is a whole assistant transcript of a test's own, as the agent wrote it.
+const syncFor = (count, flow = false, toolRows = false, reply = '') => ({
+    type: 'sync', scrollToEnd: true, dynamicRendering: flow || toolRows || !!reply, maxResponseCharacters: 0,
     configured: true, model: 'deepseek', partial: false,
     state: {
         phase: 'ready', model: 'deepseek', mode: 'edit', selectedMode: 'edit', cwd: '/Users/you/projects/exporter',
@@ -116,7 +117,7 @@ const syncFor = (count, flow = false, toolRows = false) => ({
     messages: [
         { id: 1, role: 'user', text: 'Add a --json flag to the export command and document it.' },
         { id: 2, role: 'assistant', text: 'I added a `--json` flag to the export command.\n\n- `src/commands/export.js:18` parses the flag\n- `src/format/json.js` is a new formatter\n\nAll **42 tests** pass.' },
-        ...(flow || toolRows ? [{ id: 3, role: 'assistant', text: toolRows ? toolReply() : flowReply() }] : [])
+        ...(flow || toolRows || reply ? [{ id: 3, role: 'assistant', text: reply || (toolRows ? toolReply() : flowReply()) }] : [])
     ],
     changes: Array.from({ length: count }, (_, i) => i % 3 === 0
         ? { relativePath: 'docs/cli.md', kind: 'modified', added: 9, removed: 1 }
@@ -132,8 +133,8 @@ function narrow(width) {
         '#history-pop{width:min(330px,calc(100% - 16px))}#tuning-dialog{width:min(340px,calc(100% - 16px))}</style>';
 }
 
-function page({ language, theme, width = 0, changes = 3, driver = true, flow = false, toolRows = false }) {
-    const sync = syncFor(changes, flow, toolRows);
+function page({ language, theme, width = 0, changes = 3, driver = true, flow = false, toolRows = false, reply = '' }) {
+    const sync = syncFor(changes, flow, toolRows, reply);
     const vscode = { Uri: { joinPath: (base, name) => base + '/' + name } };
     const webview = { cspSource: 'file:', asWebviewUri: uri => ({ toString: () => String(uri) }) };
     const media = pathToFileURL(path.join(root, 'media')).href;
