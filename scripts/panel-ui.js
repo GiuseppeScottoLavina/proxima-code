@@ -281,22 +281,21 @@ const report = {};
 async function flowMain() {
     await until('the flow transcript', () => {
         const article = document.querySelector('article[data-message="3"]');
-        return !!article?.querySelector('details.steps') && article.querySelectorAll('.step-mark').length >= 6;
+        return !!article?.querySelector('.message-actions') && article.querySelectorAll('.step-mark').length >= 5;
     }, 3000);
     await wait(30);
     const article = document.querySelector('article[data-message="3"]');
-    const group = article.querySelector('details.steps');
     article.scrollIntoView({ block: 'start' }); await wait(30);
     const visible = el => el.getClientRects().length > 0 && el.getBoundingClientRect().width > 0;
     const measure = () => {
         const articleBox = box(article);
         const rail = getComputedStyle(article, '::before');
         const marks = [...article.querySelectorAll('.step-mark')].filter(visible);
-        const labels = [...article.querySelectorAll('.tool-label, .step-count')].filter(visible);
+        const labels = [...article.querySelectorAll('.tool-label')].filter(visible);
         const firstMark = marks[0], firstLabel = labels[0];
         const markBox = firstMark ? box(firstMark) : null, labelBox = firstLabel ? box(firstLabel) : null;
         const lineHeight = firstLabel ? parseFloat(getComputedStyle(firstLabel).lineHeight) || 18 : 18;
-        const outside = [...article.querySelectorAll('summary, .tool-label, .step-count, .tool-result, .ignored-call, .step-mark')]
+        const outside = [...article.querySelectorAll('summary, .tool-label, .tool-result, .ignored-call, .step-mark')]
             .filter(visible).filter(el => {
                 const r = el.getBoundingClientRect();
                 return r.right > articleBox.right + 1 || r.left < articleBox.left - 1;
@@ -312,13 +311,18 @@ async function flowMain() {
             summary: firstMark ? box(firstMark.parentElement) : null,
             markStyle: firstMark ? { background: getComputedStyle(firstMark).backgroundColor, border: getComputedStyle(firstMark).border } : null,
             alignment: markBox && labelBox ? Math.round(((markBox.y + markBox.h / 2) - (labelBox.y + Math.min(labelBox.h, lineHeight) / 2)) * 100) / 100 : null,
-            outside, overlaps, marks: marks.length, labels: labels.length
+            outside, overlaps, marks: marks.length, labels: labels.length,
+            // Every mark on one vertical line, each on the first line of its row:
+            // rows are 22 px high on their first line, a tool-call line is one line.
+            centers: [...new Set(marks.map(mark => Math.round((box(mark).x + box(mark).w / 2 - articleBox.x) * 10) / 10))],
+            firstLine: marks.map(mark => {
+                const row = mark.parentElement, top = row.getBoundingClientRect().top;
+                const first = row.matches('p.tool-call') ? parseFloat(getComputedStyle(row).lineHeight) / 2 : 11;
+                return Math.round((box(mark).y + box(mark).h / 2 - top - first) * 10) / 10;
+            })
         };
     };
-    const folded = measure();
-    group.open = true; await wait(30);
-    const expanded = measure();
-    group.open = false;
+    const flat = measure();
     const conversation = $('conversation');
     conversation.scrollTop = conversation.scrollHeight; await wait(120);
     conversation.scrollTop = 0; await wait(120);
@@ -327,9 +331,7 @@ async function flowMain() {
     const steps = [...article.querySelectorAll('details.tool, details.thinking, div.ignored-call')];
     report.flow = {
         bodyClass: document.body.className, turnFlow: article.closest('.chat-turn').classList.contains('flow'),
-        folded, expanded, afterScroll, group: { state: group.dataset.state, open: group.open,
-            mark: group.querySelector(':scope > summary .step-mark')?.dataset.label,
-            aria: group.querySelector(':scope > summary')?.getAttribute('aria-label') },
+        flat, afterScroll, groups: article.querySelectorAll('details.steps').length,
         steps: steps.map(step => ({ kind: step.className, state: step.dataset.state,
             mark: step.querySelector('.step-mark')?.dataset.label,
             aria: step.querySelector('.step-mark')?.getAttribute('aria-label') })),

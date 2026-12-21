@@ -2,6 +2,7 @@
 
 const italian = {
     "Chrome": "Chrome",
+    "Terminal": "Terminale",
     "Context compacted": "Contesto compattato",
     "The context was close to full: the agent summarized the older turns and went on.": "Il contesto era quasi pieno: l’agente ha riassunto i turni più vecchi ed è andato avanti.",
     "Allowed": "Consentito",

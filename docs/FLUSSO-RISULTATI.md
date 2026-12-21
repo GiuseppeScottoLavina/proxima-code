@@ -200,3 +200,34 @@ un `launch.json`), oppure `npm run package` e installare il `.vsix` da `dist/`.
 5. **`/` nel composer.** Frecce e Invio; `/status` scritto per intero e Invio
    esegue il comando.
 6. **Tastiera.** Tab fino a una riga del flusso, poi le frecce, Home ed End.
+
+## Revisione dopo la prova (21/12)
+
+Dopo la prova sul pannello vero sono emersi tre problemi.
+
+- **Pallini che si spostavano.** Ogni pallino era posizionato rispetto alla propria
+  riga. Dentro un gruppo aperto le righe sono rientrate di 4 px, e il pallino si
+  spostava con loro. In verticale, alcune righe lo centravano sulla riga intera, che
+  può andare a capo, e altre lo mettevano a 11 px dall'alto. Ora il flusso è piatto e
+  ogni pallino sta a 6,5 px dall'alto della sua riga, cioè sulla prima riga di testo
+  (22 px). L'harness misura che tutti i pallini abbiano la stessa x (8,5 px dal
+  messaggio) e stiano sulla prima riga, anche dopo lo scorrimento con blocchi in cache.
+- **Riquadri sempre chiusi.** I gruppi di contatori sono stati tolti, per scelta
+  dell'utente: ogni passo resta una riga del flusso, durante il turno e dopo.
+  `groupSteps` non esiste più. Il ragionamento resta aperto, come prima.
+- **Niente riquadri di codice.** Il comando di un tool `$` ha un riquadro suo,
+  evidenziato come shell con `highlight.js`, e sotto le prime due righe dell'uscita.
+  Il riquadro resta visibile a riga chiusa. Un `edit` si apre sul suo diff, con le
+  righe tolte e aggiunte su fondo rosso e verde. L'uscita di una riga aperta è a sua
+  volta un riquadro di codice.
+
+In più:
+
+- **Argomenti di Mistral.** Mistral scrive `$` e `edit path=` e mette gli argomenti
+  sulle righe successive. Il pannello ora li legge come comando e come file della
+  riga, invece di mostrare `$` e `path=`.
+- **Righe dei tool in un pannello stretto.** Risultato, tempo e stato stanno in un
+  blocco a destra largo al massimo il 40% della riga, e il risultato si accorcia con
+  i puntini. Così un'etichetta corta non va più a capo su quattro righe a 240 px.
+- **Rail più visibile.** Il rail usa il colore del testo al 22%. Il bordo del
+  pannello, usato prima, nel tema scuro quasi non si vedeva.

@@ -373,10 +373,13 @@
             return {icon:'read', kind:'read', ...toolPath(path), extra};
         }
         if ((m = /^(?:edit|write|create|patch|apply_patch|replace)\b\s*(.*)$/i.exec(label))) {
-            const path = m[1].trim();
-            return path ? {icon:'edit', kind:'edit', ...toolPath(path), extra:''} : {icon:'edit', kind:'edit', text:label, extra:''};
+            // Mistral writes "edit path=" and puts the path on a line of its own.
+            const path = m[1].replace(/(?:^|\s)path=\s*$/, '').trim();
+            return path ? {icon:'edit', kind:'edit', ...toolPath(path), extra:''} : {icon:'edit', kind:'edit', text:label.replace(/\s+path=\s*$/, '').trim(), extra:'', wantsPath:true};
         }
-        if ((m = /^\$\s*(.+)/.exec(label))) return {icon:'term', kind:'term', text:m[1], extra:'', mono:true};
+        // A command is shown in a box of its own, highlighted as shell. Mistral
+        // writes "$" alone and the command on the lines that follow.
+        if ((m = /^\$\s*([\s\S]*)$/.exec(label))) return {icon:'term', kind:'term', text:t('Terminal'), extra:'', command:m[1].trim()};
         if ((m = /^(search|grep|find|glob|list|ls)\b\s*(.*)$/i.exec(label))) return {icon:'search', kind:'read', text:m[1], extra:m[2].replace(/\b(?:path|pattern|query)=/g, '')};
         return {icon:'tools', kind:'other', text:label, extra:''};
     }
@@ -1060,6 +1063,11 @@
             return;
         }
         if (record.mode === 'tool') {
+            if (record.activeTool && toolArgument(record.activeTool, line)) {
+                if (record.preview) record.preview.remove();
+                record.preview = null; record.previewText = null;
+                return;
+            }
             // Tool arguments and output are shown as written, without Markdown.
             const row = record.preview || record.body.appendChild(el('p'));
             row.className = /^\+ /.test(line) ? 'tool-line add' : /^- /.test(line) ? 'tool-line del' : 'tool-line';
@@ -1233,13 +1241,42 @@
     }
     function updateToolPreview(tool) {
         if (tool.previewFrame) { cancelAnimationFrame(tool.previewFrame); tool.previewFrame = 0; }
-        const output = tool.output || '';
+        // Blank lines around the output would only take the two lines of the preview.
+        const output = (tool.output || '').replace(/^(?:[ \t]*\n)+/, '').trimEnd();
         tool.preview.textContent = output;
         tool.preview.hidden = !output;
         if (output) tool.preview.title = output;
         else tool.preview.removeAttribute('title');
         tool.preview.removeAttribute('data-long');
+        showCard(tool);
         if (output) requestAnimationFrame(() => measureToolPreview(tool.preview));
+    }
+    function showCard(tool) { tool.card.hidden = !tool.command?.textContent && tool.preview.hidden; }
+    function drawCommand(tool) {
+        const text = tool.commandText.trim();
+        tool.command.textContent = text;
+        window.highlightCodeBlock?.(tool.command, 'sh');
+        if (text) { tool.summary.dataset.tip = '$ ' + text; tool.summary.dataset.stepLabel = '$ ' + text; tool.summary.setAttribute('aria-label', '$ ' + text); }
+        showCard(tool);
+    }
+    // The lines a tool call prints before it runs are its arguments. A command
+    // goes into its box; Mistral's "path=" line names the file of an edit.
+    function toolArgument(tool, line) {
+        if (tool.ran) return false;
+        if (tool.command) {
+            tool.commandText += (tool.commandText ? '\n' : '') + line;
+            drawCommand(tool);
+            return true;
+        }
+        if (!tool.wantsPath) return false;
+        const value = line.trim();
+        if (value === 'path=') { tool.pathNext = true; return true; }
+        if (!tool.pathNext || !value || /\s/.test(value)) return false;
+        tool.wantsPath = tool.pathNext = false;
+        setToolLabel(tool.name, toolPath(value));
+        tool.summary.dataset.tip = tool.summary.dataset.stepLabel = t('Edit') + ' ' + value;
+        tool.summary.setAttribute('aria-label', tool.summary.dataset.stepLabel);
+        return true;
     }
     function startTool(record, label, index) {
         flowTurn(record);
@@ -1267,12 +1304,25 @@
         const status = el('span','tool-state');
         const preview = el('span','tool-preview');
         preview.hidden = true;
-        summary.append(makeStepMark('pending'),name,time,status,preview);
+        // The box under the row: the command, when there is one, then the head
+        // of the output. Both stay on screen while the row is closed.
+        const card = el('span','tool-card');
+        const command = info.command !== undefined ? el('code','tool-command') : null;
+        if (command) card.append(command);
+        card.append(preview);
+        card.hidden = true;
+        const meta = el('span','tool-meta');
+        meta.append(time,status);
+        summary.append(makeStepMark('pending'),name,meta,card);
         summary.setAttribute('aria-label',label);
         const body = el('div','tool-body');
         details.append(summary, body);
+        // A change is what an edit is for: its diff is open from the start.
+        if (info.kind === 'edit') details.open = true;
         record.article.append(details);
-        const tool = {details, body, status, time, preview, output:'', previewFrame:0, started: Date.now()};
+        const tool = {details, summary, name, body, status, time, card, command, preview, output:'', previewFrame:0, started: Date.now(),
+            commandText: info.command || '', wantsPath: !!info.wantsPath, pathNext: !!info.wantsPath && /path=\s*$/.test(label), ran: false};
+        if (command) drawCommand(tool);
         record.tools.set(index || record.tools.size + 1, tool);
         record.activeTool = tool;
         toolPreviewObserver.observe(preview);
@@ -1360,7 +1410,6 @@
         } else if (event === '/think') {
             closeThinking(record);
             moveBody(record, record.article);
-            if (record.events) groupSteps(record, true);
         } else if ((match = /^run ([1-9]\d*) (\S+)$/.exec(event))) {
             endIgnoredCall(record);
             const index = Number(match[1]);
@@ -1370,6 +1419,7 @@
             if (index <= record.lastRun) record.tools.clear();
             if (!record.tools.has(index)) startTool(record, match[2], index);
             const tool = record.tools.get(index);
+            tool.ran = true;
             record.activeTool = tool;
             record.lastRun = record.running = index;
             tool.details.classList.add('running');
@@ -1398,7 +1448,6 @@
             markEmpty(tool.details);
             tool.status.setAttribute('aria-label', interrupted ? t('interrupted') : failed ? t('Error') : t('Done'));
             setStepState(tool.details,interrupted ? 'interrupted' : failed ? 'error' : 'done');
-            groupSteps(record, true);
         }
     }
     // Plain words for the tool errors people meet most.
@@ -1466,11 +1515,11 @@
         if (empty) summary?.setAttribute('tabindex','-1'); else summary?.removeAttribute('tabindex');
     }
     // The rows of the flow are one list for the keyboard: from a row, the arrows
-    // go to the previous or next row that is on screen (not one folded inside a
-    // closed group), Home and End to the first and the last. Tab still goes
+    // go to the previous or next row that is on screen, Home and End to the
+    // first and the last. Tab still goes
     // through the controls as before; a plain tool-call row, which Tab skips,
     // takes the focus only from the arrows.
-    const STEP_ROWS = 'details.tool > summary, details.thinking > summary, details.steps > summary, .ignored-call, .meta-row, p.tool-call';
+    const STEP_ROWS = 'details.tool > summary, details.thinking > summary, .ignored-call, .meta-row, p.tool-call';
     const shownRow = node => node.checkVisibility ? node.checkVisibility() : node.getClientRects().length > 0;
     $('messages').addEventListener('keydown', event => {
         if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return;
@@ -1496,74 +1545,6 @@
         if (!node || !(ms >= 100)) return;
         node.textContent = duration(ms);
         node.dataset.ms = String(ms);
-    }
-    // Fold each run of two or more steps into one row of counters: while the
-    // turn runs (live) for the steps that have ended, and once more at its end.
-    // A group already there takes in the steps that follow it, so the call can
-    // repeat: on the same record it gives the same DOM, and no step is lost or
-    // doubled. A step that is still running stays out of every group.
-    function groupSteps(record, live = false) {
-        // While the turn runs, a step someone is reading (it has the focus, as a
-        // summary does once clicked) is not folded away under them.
-        const settled = node => !live || (!['running','pending'].includes(node.dataset.state) &&
-            node !== record.ignoredCall?.row && !node.contains(document.activeElement));
-        const isStep = node => node.matches?.('details.tool, details.thinking, div.ignored-call') && !node.classList.contains('live') && settled(node);
-        let run = [], groups = [];
-        const flush = () => {
-            if (run.length < 2) { run = []; groups = []; return; }
-            const group = groups[0] || el('details','steps');
-            const summary = group.querySelector(':scope > summary') || el('summary');
-            const counts = {read:0, edit:0, term:0, web:0, other:0};
-            let thinkMs = 0, total = 0;
-            for (const step of run) {
-                const ms = Number(step.querySelector('.tool-time')?.dataset.ms) || 0;
-                total += ms;
-                if (step.classList.contains('thinking')) thinkMs += ms || 1;
-                else if (!step.classList.contains('ignored-call')) counts[step.dataset.kind in counts ? step.dataset.kind : 'other']++;
-            }
-            const parts = [], tips = [];
-            const add = (icon, cls, text, tip) => {
-                const item = el('span','step-count');
-                item.innerHTML = glyph(icon, cls);
-                item.append(text);
-                parts.push(item); tips.push(tip);
-            };
-            if (thinkMs) add('think', '', thinkMs > 1 ? duration(thinkMs) : '', t('Reasoning') + (thinkMs > 1 ? ' ' + duration(thinkMs) : ''));
-            if (counts.read) add('read', 'read', String(counts.read), counts.read + ' ' + t('reads'));
-            if (counts.edit) add('edit', 'edit', String(counts.edit), counts.edit + ' ' + t('edits'));
-            if (counts.term) add('term', 'term', String(counts.term), counts.term + ' ' + t('commands'));
-            if (counts.web) add('web', 'web', String(counts.web), counts.web + ' ' + t('web requests'));
-            // Failures stay visible in the folded row.
-            const failed = run.filter(step => step.dataset.state === 'error' || (!step.dataset.state && step.querySelector('.tool-result.err'))).length;
-            if (failed) add('warn', 'err', String(failed), failed + ' ' + (failed === 1 ? t('error') : t('errors')));
-            if (counts.other) add('tools', 'other', String(counts.other), counts.other + ' ' + t('other tools'));
-            const time = el('span','tool-time');
-            stamp(time, total);
-            const states = run.map(step => step.dataset.state || 'neutral');
-            const state = states.includes('running') ? 'running' : states.includes('interrupted') ? 'interrupted' :
-                states.includes('error') ? 'error' : states.includes('pending') ? 'pending' : states.every(item => item === 'ignored') ? 'ignored' :
-                states.every(item => item === 'done' || item === 'ignored') ? 'done' : 'neutral';
-            // The summary is rewritten in place: a summary with the focus keeps it.
-            summary.replaceChildren(makeStepMark(state), ...parts, time);
-            summary.dataset.tip = tips.join(' · ');
-            summary.dataset.stepLabel = t('Steps') + ': ' + tips.join(', ');
-            if (!groups.length) { run[0].before(group); group.append(summary); }
-            // Steps already in the group stay where they are; only those that
-            // follow it move in, in their order. A second group in the same run
-            // gives its steps to the first and goes.
-            for (const step of run) if (step.parentElement !== group) group.append(step);
-            for (const extra of groups.slice(1)) extra.remove();
-            setStepState(group,state);
-            run = []; groups = [];
-        };
-        for (const node of [...record.article.children]) {
-            if (node.matches?.('details.steps')) {
-                groups.push(node);
-                run.push(...[...node.children].filter(child => child.localName !== 'summary'));
-            } else if (isStep(node)) run.push(node);
-            else flush();
-        }
-        flush();
     }
     function endIgnoredCall(record) {
         if (!record.ignoredCall) return;
@@ -1609,7 +1590,6 @@
         sealBlock(last);
         if (last.assistant && last.events) {
             for (const tool of last.tools.values()) markEmpty(tool.details);
-            groupSteps(last);
         }
         if (last.assistant && !last.actions && last.article.textContent.trim()) {
             // Outside the render blocks, so dynamic rendering never caches them.

@@ -72,7 +72,7 @@ textarea::placeholder { color: var(--vscode-input-placeholderForeground); }
 #context-meter[data-available="false"] .track{stroke-dasharray:2 2}
 #hover-tip{position:fixed;z-index:99;pointer-events:none;white-space:pre-line;width:max-content;max-width:calc(100% - 8px);padding:5px 9px;border:1px solid var(--vscode-editorHoverWidget-border);border-radius:6px;background:var(--vscode-editorHoverWidget-background);color:var(--vscode-editorHoverWidget-foreground);box-shadow:0 2px 8px var(--vscode-widget-shadow);font-size:12px}
 
-body {--muted:var(--vscode-descriptionForeground);--line:color-mix(in srgb,currentColor 15%,transparent);--hover:var(--vscode-toolbar-hoverBackground);--px-rail:var(--vscode-panel-border);--px-mark-run:var(--vscode-progressBar-background);--px-mark-pending:var(--vscode-descriptionForeground);--px-mark-ok:var(--vscode-testing-iconPassed,var(--vscode-charts-green));--px-mark-warn:var(--vscode-editorWarning-foreground);--px-mark-err:var(--vscode-errorForeground);--px-mark-rest:var(--vscode-disabledForeground);--px-meta:var(--vscode-descriptionForeground);--px-secondary:var(--muted);--px-hairline:var(--line);--px-motion:.8s;overflow:hidden}
+body {--muted:var(--vscode-descriptionForeground);--line:color-mix(in srgb,currentColor 15%,transparent);--hover:var(--vscode-toolbar-hoverBackground);--px-rail:color-mix(in srgb,var(--vscode-foreground) 22%,transparent);--px-mark-run:var(--vscode-progressBar-background);--px-mark-pending:var(--vscode-descriptionForeground);--px-mark-ok:var(--vscode-testing-iconPassed,var(--vscode-charts-green));--px-mark-warn:var(--vscode-editorWarning-foreground);--px-mark-err:var(--vscode-errorForeground);--px-mark-rest:var(--vscode-disabledForeground);--px-meta:var(--vscode-descriptionForeground);--px-secondary:var(--muted);--px-hairline:var(--line);--px-motion:.8s;overflow:hidden}
 header{position:relative;padding:4px 8px;border:0;z-index:3}
 .toolbar,.compose-actions,.profile-row{display:flex;align-items:center;min-width:0;gap:2px}
 .toolbar strong{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding-left:4px;font-size:13px;font-weight:550}
@@ -395,7 +395,7 @@ footer { position: relative; }
 .message details.thinking, .message details.tool { margin: 1px 0; }
 .message details.thinking > summary, .message details.tool > summary { cursor: pointer; color: var(--vscode-descriptionForeground); list-style-position: inside; }
 .message details.thinking .render-block { color: var(--vscode-descriptionForeground); }
-.message details.tool > summary, .message details.thinking > summary, .message details.steps > summary { display: flex; align-items: center; gap: 7px; list-style: none; min-height: 22px; }
+.message details.tool > summary, .message details.thinking > summary { display: flex; align-items: center; gap: 7px; list-style: none; min-height: 22px; }
 .message details.tool .tool-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; color: var(--vscode-foreground); }
 .message details.tool .tool-state { flex: none; color: var(--vscode-testing-iconPassed, var(--vscode-charts-green)); }
 .message details.tool.running .tool-state { width: 10px; height: 10px; border: 2px solid var(--vscode-panel-border); border-top-color: var(--vscode-progressBar-background); border-radius: 50%; animation: agent-spin .8s linear infinite; }
@@ -411,7 +411,9 @@ footer { position: relative; }
 .chat-turn.flow .message[data-role=assistant]{position:relative;padding-left:20px}
 .chat-turn.flow .message[data-role=assistant]::before{content:"";position:absolute;left:8px;top:0;bottom:0;width:1px;background:var(--px-rail);pointer-events:none}
 .message details>summary,.message .ignored-call,.message .tool-call,.message .meta-row{position:relative}
-.message .step-mark{position:absolute;left:-16px;top:50%;width:9px;height:9px;margin-top:-4.5px;border-radius:50%;box-sizing:border-box;background:var(--px-step-color,var(--px-mark-rest));box-shadow:0 0 0 2px var(--vscode-editor-background);z-index:1}
+.message .step-mark{position:absolute;left:-16px;top:6.5px;width:9px;height:9px;border-radius:50%;box-sizing:border-box;background:var(--px-step-color,var(--px-mark-rest));box-shadow:0 0 0 2px var(--vscode-editor-background);z-index:1}
+/* Every mark sits on the first line of its row, whatever the row wraps into: rows are 22 px, a plain tool-call line is one line high. */
+.message p.tool-call>.step-mark{top:calc(.5lh - 4.5px)}
 .message .step-mark::after{content:attr(data-label);position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 .message .step-mark[data-state=running]{--px-step-color:var(--px-mark-run)}
 .message .step-mark[data-state=pending]{--px-step-color:var(--px-mark-pending)}
@@ -426,6 +428,11 @@ body.vscode-high-contrast .message .step-mark,body.vscode-high-contrast-light .m
 @media(forced-colors:active){.chat-turn.flow .message[data-role=assistant]::before,.message .step-mark{background:CanvasText;border-color:CanvasText}}
 
 /* Syntax highlighting with theme debug-token colours, which every theme defines. */
+.message .tool-command .tok-k { color: var(--vscode-debugTokenExpression-boolean, #569cd6); }
+.message .tool-command .tok-s { color: var(--vscode-debugTokenExpression-string, #ce9178); }
+.message .tool-command .tok-n { color: var(--vscode-debugTokenExpression-number, #b5cea8); }
+.message .tool-command .tok-f { color: var(--vscode-symbolIcon-functionForeground, #dcdcaa); }
+.message .tool-command .tok-c { color: var(--vscode-descriptionForeground); font-style: italic; }
 .codeblock .tok-k { color: var(--vscode-debugTokenExpression-boolean, #569cd6); }
 .codeblock .tok-s { color: var(--vscode-debugTokenExpression-string, #ce9178); }
 .codeblock .tok-n { color: var(--vscode-debugTokenExpression-number, #b5cea8); }
@@ -530,8 +537,8 @@ body.vscode-light .brand-star{fill:#ef5a36}body.vscode-light .brand-planet{fill:
 #thread-lines .d { color: color-mix(in srgb, var(--vscode-gitDecoration-deletedResourceForeground, #c74e39) 60%, var(--vscode-foreground)); }
 #thread-lines span:empty { display: none; }
 
-/* Agent steps: a timeline row each, folded into counters after the turn. */
-.message details.tool > summary, .message details.thinking > summary, .message details.steps > summary { cursor: pointer; color: var(--vscode-descriptionForeground); }
+/* Agent steps: a row each on the rail of the turn. */
+.message details.tool > summary, .message details.thinking > summary { cursor: pointer; color: var(--vscode-descriptionForeground); }
 .message details > summary::-webkit-details-marker { display: none; }
 .message details.tool .tool-label, .message details.thinking .tool-label { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; color: var(--vscode-foreground); }
 .message details.thinking .tool-label { color: var(--vscode-descriptionForeground); }
@@ -541,13 +548,7 @@ body.vscode-light .brand-star{fill:#ef5a36}body.vscode-light .brand-planet{fill:
 .message details.tool .tool-state .glyph { width: 12px; height: 12px; color: var(--vscode-testing-iconPassed, var(--vscode-charts-green)); }
 .message details.tool .tool-result.err ~ .tool-state .glyph { color: var(--vscode-errorForeground); }
 .message details.thinking.live .glyph { animation: dot-pulse 1.4s ease-in-out infinite; }
-.message details.tool > .tool-body, .message details.thinking > .render-block { border-left: 2px solid var(--vscode-panel-border); padding-left: 8px; margin-left: 6px; }
-.message details.steps { margin: 4px 0; }
-.message details.steps > summary { gap: 12px; }
-.message details.steps > summary::before { content: ""; width: 6px; height: 6px; flex: none; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); margin-inline: 1px 2px; }
-.message details.steps[open] > summary::before { transform: rotate(45deg); }
-.message details.steps > details { margin-left: 4px; }
-.step-count { display: inline-flex; align-items: center; gap: 4px; color: var(--vscode-foreground); font-variant-numeric: tabular-nums; }
+.message details.thinking > .render-block { border-left: 2px solid var(--vscode-panel-border); padding-left: 8px; margin-left: 6px; }
 @media (prefers-reduced-motion: reduce) { .spinner, #engine-dot, .message details.thinking.live .glyph { animation: none; } }
 
 /* Rows of the flow that the extension writes: interruption, compaction, permissions. */
@@ -561,9 +562,26 @@ body.vscode-light .brand-star{fill:#ef5a36}body.vscode-light .brand-planet{fill:
 .message details.tool .tool-dir { color:var(--vscode-descriptionForeground); font-weight:400; }
 .message details.tool .tool-name { font-weight:600; }
 .message details.tool .tool-extra { font-family:var(--vscode-editor-font-family, monospace); font-weight:400; white-space:normal; }
-.message details.tool > summary .step-mark { top:11px; }
-.message .tool-preview { order:4; flex:0 0 100%; display:block; max-height:2.96em; overflow:hidden; white-space:pre-wrap; overflow-wrap:anywhere; color:var(--vscode-descriptionForeground); font-family:var(--vscode-editor-font-family, monospace); font-size:var(--vscode-editor-font-size); line-height:1.48; }
+.message .meta-row > .glyph, .message .ignored-call > .glyph { margin-block:4px; }
+.message .meta-row > .tool-label, .message .ignored-call > .tool-label { line-height:18px; padding-block:2px; }
+.message .meta-row, .message .ignored-call { align-items:flex-start; }
+/* The box under a tool row: its command, highlighted, then the head of the output.
+   It lines up with the label, and an open row keeps the command over the output. */
+.message .tool-card { order:3; display:block; flex:0 0 calc(100% - 21px); box-sizing:border-box; margin:2px 0 3px 21px; border:1px solid var(--vscode-panel-border); border-radius:4px; background:var(--vscode-textCodeBlock-background); overflow:hidden; padding-bottom:4px; cursor:pointer; }
+.message .tool-command { display:block; max-height:calc(4 * 1.48em); overflow:hidden; padding:4px 8px 0; white-space:pre-wrap; overflow-wrap:anywhere; color:var(--vscode-foreground); background:none; font-family:var(--vscode-editor-font-family, monospace); font-size:var(--vscode-editor-font-size); line-height:1.48; }
+.message .tool-command::before { content:"$ "; color:var(--vscode-descriptionForeground); }
+.message details.tool[open] .tool-command { max-height:none; }
+.message .tool-preview { display:block; max-height:2.96em; overflow:hidden; padding:4px 8px 0; white-space:pre-wrap; overflow-wrap:anywhere; color:var(--vscode-descriptionForeground); font-family:var(--vscode-editor-font-family, monospace); font-size:var(--vscode-editor-font-size); line-height:1.48; }
+.message .tool-command + .tool-preview { margin-top:4px; border-top:1px solid var(--vscode-panel-border); }
+.message details.thinking + .render-block:not(:empty) { margin-top:4px; }
 .message details.tool[open] > summary .tool-preview { display:none; }
+.message details.tool[open] > summary .tool-card:not(:has(.tool-command)) { display:none; }
+/* The output and the diff of a tool are a box of code too; a diff tints its lines. */
+.message details.tool > .tool-body { box-sizing:border-box; margin:2px 0 4px 21px; padding:4px 8px; border:1px solid var(--vscode-panel-border); border-radius:4px; background:var(--vscode-textCodeBlock-background); }
+.message details.tool > .tool-body .tool-line { color:var(--vscode-foreground); line-height:1.48; }
+.message details.tool > .tool-body .tool-line.add, .message details.tool > .tool-body .tool-line.del { margin-inline:-8px; padding-inline:8px; }
+.message details.tool > .tool-body .tool-line.add { color:var(--vscode-gitDecoration-addedResourceForeground, var(--vscode-charts-green)); background:color-mix(in srgb, var(--vscode-gitDecoration-addedResourceForeground, #81b88b) 14%, transparent); }
+.message details.tool > .tool-body .tool-line.del { color:var(--vscode-gitDecoration-deletedResourceForeground, var(--vscode-errorForeground)); background:color-mix(in srgb, var(--vscode-gitDecoration-deletedResourceForeground, #c74e39) 14%, transparent); }
 .message .tool-preview[data-long] { mask-image:linear-gradient(to bottom, #000 0%, #000 65%, transparent 100%); -webkit-mask-image:linear-gradient(to bottom, #000 0%, #000 65%, transparent 100%); }
 
 /* Turn changes: one header row with a diffstat and icon actions. */
@@ -636,4 +654,13 @@ body.vscode-light .brand-star{fill:#ef5a36}body.vscode-light .brand-planet{fill:
 .message details.tool .tool-label { white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
 .glyph.web { color: var(--vscode-charts-purple, #b180d7); }
 .glyph.err { color: var(--vscode-errorForeground, #f85149); }
-.step-count:has(.glyph.err) { color: var(--vscode-errorForeground, #f85149); }
+/* The row of a tool: its icon, its label, and on the right one block with the
+   result, the time and the state, which takes at most 40% of the row and shortens
+   the result. Every item has a first line of 22 px, where the mark of the rail sits. */
+.message details.tool > summary { align-items:flex-start; align-content:flex-start; }
+.message details.tool > summary > .glyph { margin-block:4px; }
+.message details.tool > summary > .tool-label { flex:1 1 0; min-width:0; line-height:18px; padding-block:2px; }
+.message details.tool .tool-meta { flex:0 1 auto; display:inline-flex; align-items:center; gap:7px; min-width:0; max-width:40%; height:22px; margin-left:auto; }
+.message details.tool .tool-meta > * { margin:0; line-height:22px; }
+.message details.tool .tool-meta > .tool-result { flex:0 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.message details.tool .tool-meta > .tool-time { margin-inline-start:0; }

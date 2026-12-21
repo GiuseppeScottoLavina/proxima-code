@@ -700,8 +700,8 @@ test('a file the limit throws away is not lost in silence', { skip }, () => {
 });
 
 // The flow rail is measured with real events, not with a mock DOM. The same
-// fixture covers a folded group, an expanded group and a scroll through the
-// render cache in both languages and in the high-contrast themes.
+// fixture covers the flat flow and a scroll through the render cache in both
+// languages and in the high-contrast themes.
 test('the flow rail keeps its marks, labels and geometry', { skip }, () => {
     const checkGeometry = (measure, name, width) => {
         assert.deepEqual(measure.outside, [], name + ': a mark or label left the message');
@@ -716,6 +716,8 @@ test('the flow rail keeps its marks, labels and geometry', { skip }, () => {
             name + ': the mark is not centred on the rail');
         assert.ok(measure.article.left >= 0 && measure.article.right <= width,
             name + ': the message leaves the panel');
+        assert.deepEqual(measure.centers, [8.5], name + ': the marks are not on one vertical line');
+        for (const offset of measure.firstLine) assert.ok(Math.abs(offset) <= 1, name + ': a mark is not on the first line of its row: ' + measure.firstLine);
     };
     for (const report of reports.flow) {
         const name = report.language + ' ' + report.theme + ' ' + report.width + 'px';
@@ -724,32 +726,28 @@ test('the flow rail keeps its marks, labels and geometry', { skip }, () => {
         const flow = report.flow;
         assert.equal(flow.turnFlow, true, name + ': the turn was not marked as flow');
         assert.equal(flow.bodyClass, report.theme.startsWith('vscode-high-contrast') ? report.theme : '', name + ': theme class');
-        assert.equal(flow.group.state, 'interrupted', name + ': the group did not inherit the interruption');
-        assert.equal(flow.group.mark, report.language === 'it' ? 'interrotto' : 'interrupted', name + ': group label');
+        assert.equal(flow.groups, 0, name + ': steps were folded into a group');
         assert.deepEqual(flow.steps.map(step => step.state), ['done', 'ignored', 'done', 'error', 'interrupted'], name + ': step states');
         assert.deepEqual(flow.steps.map(step => step.mark), report.language === 'it'
             ? ['Completato', 'Ignorato', 'Completato', 'Completato con errori', 'interrotto']
             : ['Done', 'Ignored', 'Done', 'Completed with errors', 'interrupted'], name + ': localized step labels');
-        assert.equal(flow.marks.length, 6, name + ': missing step or group marks');
+        assert.equal(flow.marks.length, 5, name + ': missing step marks');
         for (const mark of flow.marks) {
             assert.ok(mark.label && mark.aria === mark.label, name + ': a mark has no localized accessible label');
         }
-        assert.match(flow.group.aria, report.language === 'it' ? /Passi:/ : /Steps:/, name + ': group aria-label');
-        assert.match(flow.group.aria, report.language === 'it' ? /1 errore/ : /1 error/, name + ': interrupted counted as an error');
-        checkGeometry(flow.folded, name + ' folded', report.width);
-        checkGeometry(flow.expanded, name + ' expanded', report.width);
+        checkGeometry(flow.flat, name, report.width);
         checkGeometry(flow.afterScroll, name + ' after scroll', report.width);
         assert.ok(flow.cache.stores > 0 && flow.cache.empty > 0, name + ': the scroll did not unload cached blocks: ' + JSON.stringify(flow.cache));
         if (report.theme.startsWith('vscode-high-contrast')) {
-            assert.notEqual(flow.folded.markStyle.background, 'rgba(0, 0, 0, 0)', name + ': invisible high-contrast mark');
-            assert.match(flow.folded.markStyle.border, /solid/, name + ': high-contrast mark has no border');
+            assert.notEqual(flow.flat.markStyle.background, 'rgba(0, 0, 0, 0)', name + ': invisible high-contrast mark');
+            assert.match(flow.flat.markStyle.border, /solid/, name + ': high-contrast mark has no border');
         }
     }
 });
 
 test('the flow rail survives cached blocks being restored', { skip }, async () => {
     const seen = await withPage({ language: 'it', theme: 'dark', width: 240, height: 860, flow: true }, async page => {
-        await page.waitFor('the flow transcript', `!!document.querySelector('article[data-message="3"] details.steps')`, 10000);
+        await page.waitFor('the flow transcript', `document.querySelectorAll('article[data-message="3"] .step-mark').length >= 5`, 10000);
         await page.waitFor('cached blocks', 'window.__cacheStores > 0', 5000);
         await page.evaluate(`(() => { const conversation = document.getElementById('conversation'); conversation.scrollTop = conversation.scrollHeight; })()`);
         await page.sleep(300);
@@ -763,17 +761,17 @@ test('the flow rail survives cached blocks being restored', { skip }, async () =
                 marks: article.querySelectorAll('.step-mark').length,
                 railLeft: rail.left, railWidth: rail.width,
                 padding: getComputedStyle(article).paddingLeft,
-                group: article.querySelector('details.steps').dataset.state,
+                states: [...article.querySelectorAll('details.tool')].map(tool => tool.dataset.state),
                 right: article.getBoundingClientRect().right
             };
         })()`);
     });
     assert.ok(seen.reads > 0 && seen.stores > 0, 'the live scroll did not restore a cached block');
-    assert.equal(seen.marks, 6, 'restoring a block removed a flow mark');
+    assert.equal(seen.marks, 5, 'restoring a block removed a flow mark');
     assert.equal(seen.railLeft, '8px');
     assert.equal(seen.railWidth, '1px');
     assert.equal(seen.padding, '20px');
-    assert.equal(seen.group, 'interrupted');
+    assert.deepEqual(seen.states, ['done', 'error', 'interrupted']);
     assert.ok(seen.right <= 240, 'the restored transcript leaves the narrow panel');
 });
 
@@ -851,48 +849,68 @@ test('reasoning is upright, and an empty reasoning is a static row', { skip }, a
     assert.equal(empty.chevron, 'none');
 });
 
-// Steps fold while the turn runs, not only at its end. Folding is repeated at
-// every step that ends and once more when the turn ends: the group grows, the
-// running step stays out of it, and folding the same record again leaves the
-// DOM as it was. From a row, the arrows walk the rows that are on screen.
-test('steps fold while the turn runs, folding again changes nothing, and the arrows walk the rows', { skip }, async () => {
+// Steps stay on the rail as they end: nothing folds them away, while the turn
+// runs or after it. From a row, the arrows walk the rows that are on screen.
+test('steps stay on the rail as they end, and the arrows walk the rows', { skip }, async () => {
     const seen = await withPage({ language: 'en', theme: 'dark', width: 320, height: 860 }, async page => {
         await page.waitFor('the chat', `!!document.querySelector('article[data-message="2"]')`, 10000);
         const append = text => page.evaluate(`window.dispatchEvent(new MessageEvent('message', { data: { type: 'append', id: 4, role: 'assistant', text: ${JSON.stringify(text)} } }))`);
         const read = `(() => { const a = document.querySelector('article[data-message="4"]'); return {
             groups: a.querySelectorAll('details.steps').length,
-            grouped: a.querySelectorAll('details.steps > details.tool').length,
-            loose: [...a.children].filter(n => n.matches('details.tool')).map(n => n.dataset.state),
-            tools: a.querySelectorAll('details.tool').length,
-            group: a.querySelector('details.steps')?.outerHTML || '' }; })()`;
+            loose: [...a.children].filter(n => n.matches('details.tool')).map(n => n.dataset.state) }; })()`;
         await append('\x1b]7770;events\x07🛠️ Reading src/a.js 1:200...\n\x1b]7770;run 1 read\x07one\n\x1b]7770;done 1 b=4\x07' +
-            '\x1b]7770;run 2 bash\x07ok\n\x1b]7770;done 2 b=2\x07');
-        await page.sleep(50);
-        const live = await page.evaluate(read);
-        await append('\x1b]7770;run 3 read\x07two\n');
+            '\x1b]7770;run 2 bash\x07ok\n\x1b]7770;done 2 b=2\x07\x1b]7770;run 3 read\x07two\n');
         await page.sleep(50);
         const running = await page.evaluate(read);
         await append('\x1b]7770;done 3 b=4\x07');
+        await page.evaluate(`window.dispatchEvent(new MessageEvent('message', { data: { type: 'state', state: { phase: 'ready', model: 'deepseek' } } }))`);
         await page.sleep(50);
-        const grown = await page.evaluate(read);
-        const ready = `window.dispatchEvent(new MessageEvent('message', { data: { type: 'state', state: { phase: 'ready', model: 'deepseek' } } }))`;
-        await page.evaluate(ready); await page.sleep(50);
         const finished = await page.evaluate(read);
-        await page.evaluate(ready); await page.sleep(50);
-        const again = await page.evaluate(read);
-        await page.evaluate(`(() => { const g = document.querySelector('article[data-message="4"] details.steps'); g.open = true; g.querySelector(':scope > summary').focus(); })()`);
-        await page.sleep(50);
+        await page.evaluate(`document.querySelector('article[data-message="4"] details.tool > summary').focus()`);
         const focused = () => page.evaluate(`(() => { const f = document.activeElement; return f.closest('details')?.classList[0] + ':' + (f.closest('details')?.dataset.kind || ''); })()`);
         const walk = [await focused()];
-        for (const key of ['ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowUp', 'Home', 'End']) { await page.key(key); await page.sleep(40); walk.push(await focused()); }
-        return { live, running, grown, finished, again, walk };
+        for (const key of ['ArrowDown', 'ArrowDown', 'ArrowDown', 'ArrowUp', 'Home', 'End']) { await page.key(key); await page.sleep(40); walk.push(await focused()); }
+        return { running, finished, walk };
     });
-    assert.deepEqual([seen.live.groups, seen.live.grouped, seen.live.loose.length], [1, 2, 0], 'two ended steps did not fold while the turn ran');
-    assert.deepEqual([seen.running.groups, seen.running.grouped, seen.running.loose], [1, 2, ['running']], 'the running step went into the group');
-    assert.deepEqual([seen.grown.groups, seen.grown.grouped, seen.grown.tools], [1, 3, 3], 'the group did not take in the step that ended');
-    assert.equal(seen.finished.group, seen.grown.group, 'folding at the end of the turn changed the group');
-    assert.equal(seen.again.group, seen.finished.group, 'folding the same record again changed the DOM');
-    assert.deepEqual(seen.walk, ['steps:', 'tool:read', 'tool:term', 'tool:read', 'tool:read', 'tool:term', 'steps:', 'tool:read']);
+    assert.deepEqual(seen.running, { groups: 0, loose: ['done', 'done', 'running'] }, 'the steps did not stay on the rail while the turn ran');
+    assert.deepEqual(seen.finished, { groups: 0, loose: ['done', 'done', 'done'] }, 'the steps were folded at the end of the turn');
+    assert.deepEqual(seen.walk, ['tool:read', 'tool:term', 'tool:read', 'tool:read', 'tool:term', 'tool:read', 'tool:read']);
+});
+
+// A command is a box of shell, highlighted, with the head of its output under
+// it, and stays on screen with the row closed. An edit opens on its diff, whose
+// lines are tinted. Mistral writes "$" and "edit path=" with the arguments on
+// the lines after: they still give the command and the file of the row.
+test('a command is a highlighted box, an edit opens on its diff, and Mistral arguments name the row', { skip }, async () => {
+    const reply = '\x1b]7770;events\x07🛠️ $ git status --short && echo "done"...\n\x1b]7770;run 1 bash\x07\n M a.js\n M b.js\n\x1b]7770;done 1 b=12\x07' +
+        '🛠️ edit src/a.js...\n- old line\n+ new line\n\x1b]7770;run 1 edit\x07\x1b]7770;done 1 b=40\x07' +
+        '🛠️ $ \nls -la docs\n🛠️ edit  path=\ndocs/manual.md\n- before\n+ after\n\x1b]7770;run 1 bash\x07README\n\x1b]7770;done 1 b=6\x07\x1b]7770;run 2 edit\x07\x1b]7770;done 2 b=9\x07Done\n';
+    const seen = await withPage({ language: 'it', theme: 'dark', width: 320, height: 1200, reply }, async page => {
+        await page.waitFor('the reply', `!!document.querySelector('article[data-message="3"] .message-actions')`, 10000);
+        return page.evaluate(`[...document.querySelectorAll('article[data-message="3"] details.tool')].map(d => {
+            const summary = d.querySelector(':scope > summary'), command = summary.querySelector('.tool-command'), card = summary.querySelector('.tool-card');
+            const add = d.querySelector('.tool-line.add');
+            return { kind: d.dataset.kind, open: d.open, label: summary.querySelector('.tool-label').textContent,
+                command: command?.textContent ?? null, highlighted: !!command?.querySelector('.tok-s'),
+                card: card ? getComputedStyle(card).display !== 'none' : false, cardBorder: card ? getComputedStyle(card).borderTopStyle : '',
+                preview: summary.querySelector('.tool-preview').textContent, previewShown: getComputedStyle(summary.querySelector('.tool-preview')).display !== 'none',
+                lines: [...d.querySelectorAll('.tool-line')].map(line => line.textContent),
+                tint: add ? getComputedStyle(add).backgroundColor : '' };
+        })`);
+    });
+    const [bash, edit, mistralBash, mistralEdit] = seen;
+    assert.deepEqual([bash.kind, bash.open, bash.label, bash.command], ['term', false, 'Terminale', 'git status --short && echo "done"']);
+    assert.ok(bash.highlighted, 'the command is not highlighted as shell');
+    assert.ok(bash.card && bash.cardBorder === 'solid', 'the command is not in a box');
+    assert.equal(bash.preview, ' M a.js\n M b.js', 'the preview keeps blank lines or loses the output');
+    assert.ok(bash.previewShown);
+    assert.deepEqual([edit.kind, edit.open, edit.label], ['edit', true, 'src/a.js'], 'an edit does not open on its diff');
+    assert.deepEqual(edit.lines, ['- old line', '+ new line']);
+    assert.notEqual(edit.tint, 'rgba(0, 0, 0, 0)', 'an added line is not tinted');
+    assert.equal(mistralBash.command, 'ls -la docs', 'the command on the line after "$" is not in the box');
+    assert.ok(!mistralBash.lines.includes('ls -la docs'), 'the command is also printed as output');
+    assert.equal(mistralEdit.label, 'docs/manual.md', 'the path on the line after "path=" does not name the edit');
+    assert.deepEqual(mistralEdit.lines, ['- before', '+ after']);
 });
 
 // A prompt that starts with "/" lists the commands the panel runs, from the
@@ -979,7 +997,7 @@ test('the composer pill shows the session mode and switches it through the host'
 
 // What only the extension knows goes into the reply as events and comes back
 // as rows of the flow: a permission answered, a compaction, an interruption.
-// They sit on the rail, are never folded into a group, and the arrows reach them.
+// They sit on the rail with the steps, and the arrows reach them.
 test('interruption, compaction and permissions are rows of the flow', { skip }, async () => {
     const reply = '\x1b]7770;events\x07' +
         '🛠️ Reading src/a.js 1:200...\n\x1b]7770;run 1 read\x07\x1b]7770;done 1 b=4 read=1-1\x07' +
@@ -993,11 +1011,10 @@ test('interruption, compaction and permissions are rows of the flow', { skip }, 
         await page.sleep(100);
         const rows = await page.evaluate(`(() => { const a = document.querySelector('article[data-message="3"]');
             return [...a.children].map(n => n.matches('.meta-row') ? 'meta:' + n.dataset.meta + ':' + n.dataset.state + ':' + n.textContent :
-                n.matches('details.steps') ? 'group:' + n.querySelectorAll(':scope > details.tool').length :
                 n.matches('details.tool') ? 'tool:' + n.dataset.state : '').filter(Boolean); })()`);
         const marks = await page.evaluate(`[...document.querySelectorAll('article[data-message="3"] .meta-row')].map(r => {
             const m = r.querySelector('.step-mark'), rb = r.getBoundingClientRect(), mb = m.getBoundingClientRect();
-            return { left: mb.left - rb.left, middle: Math.abs((mb.top + mb.height / 2) - (rb.top + rb.height / 2)), right: rb.right, color: getComputedStyle(m).backgroundColor };
+            return { left: mb.left - rb.left, first: Math.abs((mb.top + mb.height / 2) - (rb.top + 11)), right: rb.right, color: getComputedStyle(m).backgroundColor };
         })`);
         await page.evaluate(`(() => { const r = document.querySelector('article[data-message="3"] .meta-row[data-meta=compacted]'); r.tabIndex = -1; r.focus(); })()`);
         await page.key('ArrowDown'); await page.sleep(40);
@@ -1005,7 +1022,8 @@ test('interruption, compaction and permissions are rows of the flow', { skip }, 
         return { rows, marks, next };
     });
     assert.deepEqual(seen.rows, [
-        'group:2',
+        'tool:done',
+        'tool:done',
         'meta:compacted:done:Contesto compattato',
         'tool:done',
         'meta:allowed:done:Consentito: Chrome · Accesso completo',
@@ -1015,7 +1033,7 @@ test('interruption, compaction and permissions are rows of the flow', { skip }, 
     ]);
     for (const mark of seen.marks) {
         assert.ok(mark.left < 0, 'a meta row is not on the rail');
-        assert.ok(mark.middle <= 1, 'a meta mark is not centred on its row');
+        assert.ok(mark.first <= 1, 'a meta mark is not on the first line of its row');
         assert.ok(mark.right <= 240, 'a meta row leaves the narrow panel');
     }
     assert.equal(seen.next, 'tool', 'the arrows do not go from a meta row to the next step');
