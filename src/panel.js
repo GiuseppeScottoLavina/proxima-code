@@ -17,6 +17,8 @@ const { SLASH_COMMANDS } = require('./slash-commands');
 
 function panelHtml(vscode, webview, mediaUri, language = 'en', preference = 'auto') {
     const t = translator(language);
+    const sliders = 'M4 7h7m4 0h5M4 17h2m4 0h10 M15 7a2 2 0 1 1-4 0 2 2 0 0 1 4 0 M10 17a2 2 0 1 1-4 0 2 2 0 0 1 4 0';
+    const closeIcon = icon('M6 6l12 12 M18 6 6 18');
     const resource = name => attribute(webview.asWebviewUri(vscode.Uri.joinPath(mediaUri, name)));
     const nonce = randomBytes(24).toString('hex');
     return `<!doctype html>
@@ -35,9 +37,28 @@ function panelHtml(vscode, webview, mediaUri, language = 'en', preference = 'aut
     <span id="turn-spinner" role="img" aria-label="${attribute(t("Working"))}" title="${attribute(t("Working"))}" hidden></span>
     <button id="history" title="${attribute(t("Chat history"))}" aria-label="${attribute(t("Chat history"))}" aria-expanded="false">${icon('M3.5 10a8.5 8.5 0 1 1 1.4 7 M3.5 4.5v5.6h5.6 M12 7.3v5l3.3 2')}</button>
     <button id="fresh" title="${attribute(t("New chat"))}" aria-label="${attribute(t("New chat"))}"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="M12 4.5H7a3 3 0 0 0-3 3v9.5a3 3 0 0 0 3 3h9.5a3 3 0 0 0 3-3v-5"/><path class="pencil" d="m10 14 .8-3.5 7.8-7.8a1.5 1.5 0 0 1 2.1 2.1l-7.8 7.8L10 14z"/></svg></button>
-    <button id="tune" title="${attribute(t("Model settings"))}" aria-haspopup="dialog" aria-label="${attribute(t("Model settings"))}">${icon('M4 7h7m4 0h5M4 17h2m4 0h10 M15 7a2 2 0 1 1-4 0 2 2 0 0 1 4 0 M10 17a2 2 0 1 1-4 0 2 2 0 0 1 4 0')}</button>
+    <button id="tune" title="${attribute(t("Model settings"))}" aria-haspopup="dialog" aria-label="${attribute(t("Model settings"))}">${icon(sliders)}</button>
     <details id="tools"><summary title="${attribute(t("Session options"))}" aria-label="${attribute(t("Session options"))}">${icon('M4 12h.01 M12 12h.01 M20 12h.01')}</summary>
-        <div class="actions">
+        <div class="actions settings-panel">
+            <div class="settings-head">
+                ${icon('M12 3l8 3v6c0 4-4 8-8 9-4-1-8-5-8-9V6z M8.5 12l2.5 2.5 4.5-5')}
+                <strong>${attribute(t("Session options"))}</strong>
+                <button id="tools-close" type="button" aria-label="${attribute(t("Close"))}">${closeIcon}</button>
+            </div>
+            <div class="menu-preferences">
+                <div class="menu-state"><span id="dot" class="indicator"></span><span id="phase" role="status"></span></div>
+                <div class="menu-setting"><label for="session-mode">${attribute(t('Session mode'))}</label><select id="session-mode">
+                    <option value="read">${attribute(t('Read'))}</option>
+                    <option value="plan">${attribute(t('Plan'))}</option>
+                    <option value="edit" selected>${attribute(t('Edit'))}</option>
+                    <option value="full">${attribute(t('Full access'))}</option>
+                </select></div>
+                <div class="menu-setting"><label for="panel-language">${attribute(t('Language'))}</label><select id="panel-language">
+                    <option value="auto"${preference==='auto' ? ' selected' : ''}>${attribute(t('Auto (VS Code)'))}</option>
+                    <option value="en"${preference==='en' ? ' selected' : ''}>English</option>
+                    <option value="it"${preference==='it' ? ' selected' : ''}>Italiano</option>
+                </select></div>
+            </div>
             <div class="menu-group">
                 <div class="menu-header">${attribute(t("Context"))}</div>
                 <button id="rewind" type="button" title="${attribute(t("Take the files back to the start of any turn in this chat"))}">${attribute(t("Rewind"))}</button>
@@ -55,37 +76,46 @@ function panelHtml(vscode, webview, mediaUri, language = 'en', preference = 'aut
                 <button id="stop" type="button" title="${attribute(t("Stop the agent and release memory"))}" hidden>${attribute(t("Stop model"))}</button>
                 <button id="restart" type="button" title="${attribute(t("Close this session and restart the model"))}">${attribute(t("Restart"))}</button>
                 <button id="browse-model" type="button" title="${attribute(t("Choose a GGUF file for the selected profile"))}">${attribute(t("Choose model file"))}</button>
-                <div class="menu-setting"><label for="session-mode">${attribute(t('Session mode'))}</label><select id="session-mode">
-                    <option value="read">${attribute(t('Read'))}</option>
-                    <option value="plan">${attribute(t('Plan'))}</option>
-                    <option value="edit" selected>${attribute(t('Edit'))}</option>
-                    <option value="full">${attribute(t('Full access'))}</option>
-                </select></div>
             </div>
             <div class="menu-group">
                 <div class="menu-header">${attribute(t("Diagnostics"))}</div>
                 <button id="logs" type="button">${attribute(t("Diagnostics"))}</button>
                 <button id="check-setup" type="button">${attribute(t("Check setup"))}</button>
                 <button type="button" id="status">${attribute(t("Status and diagnostics"))}</button>
-                <div class="menu-setting"><label for="panel-language">${attribute(t('Language'))}</label><select id="panel-language">
-                    <option value="auto"${preference==='auto' ? ' selected' : ''}>${attribute(t('Auto (VS Code)'))}</option>
-                    <option value="en"${preference==='en' ? ' selected' : ''}>English</option>
-                    <option value="it"${preference==='it' ? ' selected' : ''}>Italiano</option>
-                </select></div>
             </div>
-            <span id="phase" role="status"></span><span id="dot" hidden></span>
             <small id="project" hidden></small><small id="detail" hidden></small>
         </div>
     </details></div>
     <section id="history-pop" aria-label="${attribute(t("Chat history"))}" hidden><div class="search-row"><span class="search-box">${icon('M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14z M20.5 20.5l-4.5-4.5')}<input id="history-search" type="search" placeholder="${attribute(t("Search chats…"))}" aria-label="${attribute(t("Search chat history"))}" role="combobox" aria-expanded="true" aria-controls="history-list" autocomplete="off"><button id="history-clear" type="button" title="${attribute(t("Clear search"))}" aria-label="${attribute(t("Clear search"))}" hidden>${icon('M6 6l12 12 M18 6 6 18')}</button></span></div><div id="history-list" role="listbox" aria-label="${attribute(t("Chat history"))}"></div></section>
 </header>
-<dialog id="tuning-dialog" aria-labelledby="tuning-title">
-    <form id="tuning-form"><div class="toolbar"><strong id="tuning-title">${attribute(t("Model settings"))}</strong><button id="tuning-close" type="button" aria-label="${attribute(t("Close"))}">×</button></div>
-    <label>${attribute(t("Profile to configure"))}<select id="tuning-model"><option value="qwen">Qwen3.8 Flash Next</option><option value="deepseek">DeepSeek V4 Flash</option><option value="mistral">Mistral 5 Nano</option></select></label>
-    <div id="tuning-fields"></div><p id="tuning-note"></p>
-    <p>${attribute(t("Settings for this project take effect the next time you start the model."))}</p>
-    <div class="actions"><button type="button" id="tuning-reset">${attribute(t("Restore defaults"))}</button><button type="submit" class="primary">${attribute(t("Save"))}</button></div>
-    </form></dialog>
+<dialog id="tuning-dialog" class="settings-panel" aria-labelledby="tuning-title">
+    <form id="tuning-form">
+        <div class="settings-head">
+            ${icon(sliders)}<strong id="tuning-title">${attribute(t("Model settings"))}</strong>
+            <button id="tuning-close" type="button" aria-label="${attribute(t("Close"))}">${closeIcon}</button>
+        </div>
+        <div class="settings-body">
+            <label class="profile-setting">${attribute(t("Profile to configure"))}<select id="tuning-model" autofocus><option value="qwen">Qwen3.8 Flash Next</option><option value="deepseek">DeepSeek V4 Flash</option><option value="mistral">Mistral 5 Nano</option></select></label>
+            <div id="tuning-fields"></div>
+            <p id="tuning-note" aria-live="polite"></p>
+        </div>
+        <div class="settings-foot">
+            <small>${attribute(t("Saved for this project. Applies at the next model start."))}</small>
+            <div class="settings-buttons">
+                <button type="button" id="tuning-reset">${attribute(t("Restore defaults"))}</button>
+                <button type="button" id="tuning-cancel">${attribute(t("Cancel"))}</button>
+                <button type="submit" class="primary" id="tuning-save">${attribute(t("Save"))}</button>
+            </div>
+        </div>
+    </form>
+</dialog>
+<dialog id="discard-dialog" class="settings-panel" aria-labelledby="discard-title">
+    <strong id="discard-title">${attribute(t("Discard unsaved changes?"))}</strong>
+    <form method="dialog" class="settings-buttons">
+        <button value="keep" autofocus>${attribute(t("Keep editing"))}</button>
+        <button value="discard">${attribute(t("Discard"))}</button>
+    </form>
+</dialog>
 <main id="conversation" tabindex="0" aria-label="${attribute(t("Conversation"))}">
     <div id="empty">${attribute(t("Start a model to work in this folder."))}</div>
     <div id="messages" role="log" aria-live="off" aria-label="${attribute(t("Messages"))}"></div>

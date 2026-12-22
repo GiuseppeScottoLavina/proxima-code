@@ -129,8 +129,8 @@ const syncFor = (count, flow = false, toolRows = false, reply = '') => ({
 // sidebar is simulated by constraining the document. The two popovers measure
 // themselves against the viewport, and those lengths get the same width.
 function narrow(width) {
-    return '<style>html{width:' + width + 'px}#tools .actions{width:min(240px,94%)}' +
-        '#history-pop{width:min(330px,calc(100% - 16px))}#tuning-dialog{width:min(340px,calc(100% - 16px))}</style>';
+    return '<style>html{width:' + width + 'px}' +
+        '#history-pop{width:min(330px,calc(100% - 16px))}</style>';
 }
 
 function page({ language, theme, width = 0, changes = 3, driver = true, flow = false, toolRows = false, reply = '' }) {

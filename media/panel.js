@@ -2407,38 +2407,136 @@
         persist();
         refreshControls();
     });
-    const dialog=$('tuning-dialog');
-    let tuningFields=[];
+    // Model settings. A choice between off and on is a switch; the SSD
+    // streaming field is a switch with the cache budget beside it, since its
+    // zero means "off" and every other value is a size. Sections follow what
+    // a setting costs: context, memory, speed.
+    const dialog=$('tuning-dialog'), discardDialog=$('discard-dialog');
+    const SECTIONS=[['Context',['context','prefill']],['Memory',['streaming','cache']],['Performance',['power','mtp','dspark']]];
+    const HINTS={streaming:'Streaming saves RAM. Disk reads can slow generation.',cache:'Streaming saves RAM. Disk reads can slow generation.',dspark:'DSpark needs a matching support GGUF.'};
+    let tuningFields=[], tuningSaved={}, tuningProfile;
+    const budgetField=f=>f.key==='streaming'||f.key==='cache';
+    const switchField=f=>!budgetField(f)&&f.choices.length===2&&f.choices.includes(0)&&f.choices.includes(1);
+    const choiceText=(f,n)=>(f.labels?.[n]?t(f.labels[n]):n.toLocaleString(language))+(n===f.initial?t(' · default'):'');
+    function readField(f) {
+        const control=$('tuning-'+f.key);
+        if(budgetField(f)) return $('tuning-'+f.key+'-on').checked?Number(control.value):0;
+        if(switchField(f)) return control.checked?1:0;
+        return control?Number(control.value):f.initial;
+    }
+    function writeField(f,value) {
+        const control=$('tuning-'+f.key);
+        if(budgetField(f)) {
+            $('tuning-'+f.key+'-on').checked=value!==0;
+            if(value!==0) control.value=String(value);
+        } else if(switchField(f)) control.checked=value===1;
+        else if(control) control.value=String(value);
+    }
+    const tuningValues=()=>Object.fromEntries(tuningFields.map(f=>[f.key,readField(f)]));
+    const tuningDirty=()=>{ const now=tuningValues(); return tuningFields.some(f=>now[f.key]!==tuningSaved[f.key]); };
+    function refreshTuning() {
+        for(const f of tuningFields.filter(budgetField)) {
+            const on=$('tuning-'+f.key+'-on').checked;
+            $('tuning-'+f.key).disabled=!on;
+            $('tuning-'+f.key).closest('.setting-row').classList.toggle('off',!on);
+        }
+        $('tuning-save').disabled=!tuningFields.length||!tuningDirty();
+        $('tuning-reset').disabled=!tuningFields.length||tuningFields.every(f=>readField(f)===f.initial);
+    }
+    // Leaving with changes that were never saved asks first; keeping them
+    // gives the focus back to the dialog as it was.
+    function leaveTuning(then, undo) {
+        if(!tuningFields.length||!tuningDirty()) return then();
+        discardDialog.returnValue='';
+        discardDialog.onclose=()=>{ if(discardDialog.returnValue==='discard') then(); else undo?.(); };
+        discardDialog.showModal();
+    }
+    const closeTuning=()=>leaveTuning(()=>dialog.close());
     function requestTuning(model) {
+        tuningProfile=model;
         $('tuning-model').value=model;
-        $('tuning-form').querySelector('[type=submit]').disabled=true;
+        $('tuning-save').disabled=true;
         post('openTuning',{model});
     }
     button('tune',()=>{ if(!dialog.open) dialog.showModal(); requestTuning($('model').value); });
-    button('tuning-close',()=>dialog.close());
-    $('tuning-model').onchange=e=>requestTuning(e.target.value);
-    button('tuning-reset',()=>{
-        for(const f of tuningFields) $('tuning-'+f.key).value=String(f.initial);
-    });
+    button('tuning-close',closeTuning);
+    button('tuning-cancel',closeTuning);
+    dialog.addEventListener('cancel',e=>{ e.preventDefault(); closeTuning(); });
+    // A click on the dialog itself, not on its form, is a click on the backdrop.
+    dialog.addEventListener('click',e=>{ if(e.target===dialog) closeTuning(); });
+    dialog.addEventListener('close',()=>{ tuningFields=[]; });
+    $('tuning-model').onchange=e=>{
+        const next=e.target.value;
+        e.target.value=tuningProfile;
+        leaveTuning(()=>requestTuning(next));
+    };
+    $('tuning-fields').addEventListener('change',refreshTuning);
+    button('tuning-reset',()=>{ for(const f of tuningFields) writeField(f,f.initial); refreshTuning(); });
     $('tuning-form').onsubmit=e=>{
         e.preventDefault();
-        const values=Object.fromEntries(tuningFields.map(f=>[f.key,Number($('tuning-'+f.key).value)]));
-        post('saveTuning',{model:$('tuning-model').value,values});
+        if(!tuningDirty()) return;
+        post('saveTuning',{model:tuningProfile,values:tuningValues()});
     };
-    function populateTuning(data) {
-        if(data.model!==$('tuning-model').value) return;
-        tuningFields=data.fields;
-        const container=$('tuning-fields'); container.replaceChildren();
-        for(const f of tuningFields) {
-            const label=el('label'),select=el('select');
-            label.textContent=t(f.title);
-            select.id='tuning-'+f.key; select.disabled=f.choices.length===1;
-            for(const n of f.choices) select.add(new Option((f.labels?.[n] ? t(f.labels[n]) : n.toLocaleString(language))+(n===f.initial?t(' · default'):''),String(n)));
-            select.value=String(data.values[f.key]??f.initial);
-            label.append(select); container.append(label);
+    function tuningRow(f) {
+        const row=el('div','setting-row'), text=el('div','setting-text');
+        const [name,unit]=t(f.title).split(' · ');
+        const id='tuning-'+f.key;
+        if(budgetField(f)) {
+            // The switch says whether weights stream from the SSD; the row
+            // under it sizes the cache in RAM and is idle while it is off.
+            const label=el('label'); label.htmlFor=id+'-on'; label.textContent=t('SSD streaming');
+            const hint=el('small','setting-hint'); hint.id=id+'-hint'; hint.textContent=t(HINTS[f.key]);
+            const toggle=el('input','switch'); toggle.type='checkbox'; toggle.id=id+'-on'; toggle.setAttribute('role','switch');
+            toggle.setAttribute('aria-describedby',hint.id);
+            text.append(label,hint); row.append(text,toggle);
+            const sub=el('div','setting-row sub'), subText=el('div','setting-text');
+            const subLabel=el('label'); subLabel.htmlFor=id; subLabel.textContent=t('Expert cache in RAM');
+            const select=el('select'); select.id=id;
+            for(const n of f.choices.filter(n=>n!==0)) select.add(new Option(choiceText(f,n),String(n)));
+            select.value=String(f.initial||f.choices.find(n=>n!==0));
+            subText.append(subLabel); sub.append(subText,select);
+            return [row,sub];
         }
-        $('tuning-note').textContent=data.model==='qwen'?t('Automatic lets ds4 choose the cache budget. A size in GiB enables SSD streaming and sets the expert cache budget in RAM. Active context uses unified memory. Disk reads can slow generation.'):data.model==='mistral'?t('Mistral 5 Nano includes vision and MTP. SSD streaming is optional; lower the context or enable streaming if memory pressure is high.'):t('DeepSeek V4 Flash 0731 requires resident weights for DSpark. Disable SSD streaming only if the model and support GGUF fit in RAM. V4.1 supports DSpark with SSD streaming.');
-        $('tuning-form').querySelector('[type=submit]').disabled=false;
+        const label=el(f.choices.length===1?'span':'label',f.choices.length===1?'setting-name':'');
+        label.textContent=name;
+        text.append(label);
+        if(unit&&f.choices.length>1) { const u=el('span','setting-unit'); u.textContent=unit; text.append(u); }
+        if(HINTS[f.key]) { const hint=el('small','setting-hint'); hint.id=id+'-hint'; hint.textContent=t(HINTS[f.key]); text.append(hint); }
+        row.append(text);
+        if(f.choices.length===1) {
+            const value=el('span','setting-value'); value.textContent=f.choices[0].toLocaleString(language)+(unit==='%'?' %':'')+' · '+t('Fixed');
+            row.append(value);
+        } else if(switchField(f)) {
+            label.htmlFor=id;
+            const toggle=el('input','switch'); toggle.type='checkbox'; toggle.id=id; toggle.setAttribute('role','switch');
+            if(HINTS[f.key]) toggle.setAttribute('aria-describedby',id+'-hint');
+            row.append(toggle);
+        } else {
+            label.htmlFor=id;
+            const select=el('select'); select.id=id;
+            for(const n of f.choices) select.add(new Option(choiceText(f,n),String(n)));
+            row.append(select);
+        }
+        return [row];
+    }
+    function populateTuning(data) {
+        if(data.model!==tuningProfile) return;
+        tuningFields=data.fields;
+        tuningSaved=Object.fromEntries(tuningFields.map(f=>[f.key,data.values[f.key]??f.initial]));
+        const container=$('tuning-fields'); container.replaceChildren();
+        for(const [title,keys] of SECTIONS) {
+            // A field the list does not know yet goes with the last section.
+            const fields=tuningFields.filter(f=>keys.includes(f.key)||(title==='Performance'&&!SECTIONS.some(([,k])=>k.includes(f.key))));
+            if(!fields.length) continue;
+            const section=el('section','settings-section'), heading=el('h3'), card=el('div','settings-card');
+            heading.textContent=t(title); heading.id='tuning-section-'+title.toLowerCase();
+            section.setAttribute('aria-labelledby',heading.id);
+            for(const f of fields) card.append(...tuningRow(f));
+            section.append(heading,card); container.append(section);
+        }
+        for(const f of tuningFields) writeField(f,tuningSaved[f.key]);
+        $('tuning-note').textContent=data.model==='mistral'?t('Mistral 5 Nano includes vision and MTP. SSD streaming is optional; lower the context or enable streaming if memory pressure is high.'):data.model==='deepseek'?t('DeepSeek V4 Flash 0731 requires resident weights for DSpark. Disable SSD streaming only if the model and support GGUF fit in RAM. V4.1 supports DSpark with SSD streaming.'):'';
+        refreshTuning();
     }
     button('start', () => requestStart($('model').value));
     button('search-chat',()=>post('searchChat'));
@@ -2641,7 +2739,7 @@
                 break;
             }
             case 'tuning': populateTuning(data);break;
-            case 'tuningSaved': if(dialog.open)dialog.close();notice(t('Settings saved for ')+names[data.model]+t('. Changes take effect at the next start.'));break;
+            case 'tuningSaved': tuningFields=[]; if(dialog.open)dialog.close();notice(t('Settings saved for ')+names[data.model]+t('. Changes take effect at the next start.'));break;
             case 'launchSettled': requestedModel=undefined;refreshControls();break;
             case 'state':
                 applyState(data.state,data.model);

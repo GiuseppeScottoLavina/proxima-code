@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Model settings** and **Session options** share one look: a title with a close button, settings grouped in sections, and a switch for every on/off choice (MTP, DSpark, SSD streaming). SSD streaming is now a switch with the expert-cache budget under it. **Save** is available only when something changed, **Cancel** and Escape ask before discarding unsaved changes, and the session menu shows the model's state at the top with the session mode and language under it.
+
 - Scroll up while Proxima works and use **Back to activity** to follow the reply again. Finished steps dim slightly while the agent writes. The reply ends with its duration and, when available, file and line counts for that turn. Interrupted turns are labelled separately.
 - Edit rows show added and removed line counts and highlight changed words in matching lines. Code blocks show the language and any supplied file name, with optional line numbers that stay out of copies. A check mark confirms a successful copy.
 
