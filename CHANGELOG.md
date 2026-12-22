@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Session options** lists what a session uses most first: Chat (search, attach, rewind, export, clear), Model (stop, restart, choose the file, native terminal), Preferences (session mode and language on one row each) and Diagnostics. The model's state is the title of the menu, and hovering it shows the project folder. The whole menu fits a panel of usual height without scrolling. **Model settings** puts MTP and DSpark first under Performance, with the prefill chunk and GPU power after them, and fits without scrolling too.
+
 - The line of a turn fades in above its first step and fades out under its end instead of stopping on a cut; while the turn runs, it trails off longer. High-contrast themes keep it solid.
 
 - Every row that opens shows its chevron, also while closed: commands and reasoning used to show it only under the pointer. It points right while closed and turns down as the row opens, like the list of changes; the chevron of a long prompt now turns as well instead of jumping. Rows that do not open keep the chevron's room, so the check marks line up.
@@ -13,7 +15,7 @@
 
 - The composer row has two groups: attachments, session mode and model on the left, the context gauge, dictation and Send on the right. Session mode and model are the same pill, with an icon, the name and a chevron, the height of the buttons around them and the same hover. In a narrower panel the mode shows only its icon, so the model keeps its full name.
 
-- **Model settings** and **Session options** share one look: a title with a close button, settings grouped in sections, and a switch for every on/off choice (MTP, DSpark, SSD streaming). SSD streaming is now a switch with the expert-cache budget under it. **Save** is available only when something changed, **Cancel** and Escape ask before discarding unsaved changes, and the session menu shows the model's state at the top with the session mode and language under it.
+- **Model settings** and **Session options** share one look: a title with a close button, settings grouped in sections, and a switch for every on/off choice (MTP, DSpark, SSD streaming). SSD streaming is now a switch with the expert-cache budget under it. **Save** is available only when something changed, **Cancel** and Escape ask before discarding unsaved changes.
 
 - Scroll up while Proxima works and use **Back to activity** to follow the reply again. Finished steps dim slightly while the agent writes. The reply ends with its duration and, when available, file and line counts for that turn. Interrupted turns are labelled separately.
 - Edit rows show added and removed line counts and highlight changed words in matching lines. Code blocks show the language and any supplied file name, with optional line numbers that stay out of copies. A check mark confirms a successful copy.

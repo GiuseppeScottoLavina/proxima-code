@@ -25,8 +25,7 @@ select { background: var(--vscode-dropdown-background); color: var(--vscode-drop
 .indicator[data-phase="ready"] { background: var(--vscode-testing-iconPassed, var(--vscode-charts-green)); }
 .indicator[data-phase="loading"], .indicator[data-phase="busy"] { background: var(--vscode-progressBar-background); }
 .indicator[data-phase="error"] { background: var(--vscode-errorForeground); }
-#project, #detail, small, #keys { font-size: .9em; color: var(--vscode-descriptionForeground); }
-#project { text-overflow: ellipsis; overflow: hidden; white-space: nowrap; }
+#detail, small, #keys { font-size: .9em; color: var(--vscode-descriptionForeground); }
 #detail, #notice { overflow-wrap: anywhere; max-height: 5em; overflow: auto; }
 #detail { color: var(--vscode-descriptionForeground); }
 #tools { margin-top: 4px; }
@@ -84,16 +83,16 @@ button.icon:active:enabled,.toolbar button:active:enabled,.compose-actions butto
 @keyframes rewind{45%{transform:rotate(-18deg)}}
 #tools{margin:0}summary::-webkit-details-marker{display:none}
 #tools .actions,#history-pop{position:absolute;right:8px;top:100%;background:var(--vscode-menu-background,var(--vscode-editorWidget-background));border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 28px #0003;padding:6px;z-index:3}
-#tools .actions{width:min(260px,calc(100vw - 16px));display:flex;align-items:stretch;flex-wrap:nowrap;flex-direction:column;margin:0;gap:2px;max-height:min(440px,70vh);overflow:auto;overscroll-behavior:contain}
-#tools .actions button{display:block;text-align:start;padding:4px 8px;min-height:28px;border:0;border-radius:4px;background:transparent;color:var(--vscode-foreground);font:inherit}
+#tools .actions{width:min(280px,calc(100vw - 16px));display:flex;align-items:stretch;flex-wrap:nowrap;flex-direction:column;margin:0;gap:2px;max-height:min(580px,calc(100vh - 56px));overflow:auto;overscroll-behavior:contain}
+#tools .actions button{display:block;text-align:start;padding:3px 8px;min-height:28px;border:0;border-radius:4px;background:transparent;color:var(--vscode-foreground);font:inherit}
 #tools .actions button:hover:enabled{background:var(--vscode-list-hoverBackground,var(--hover));text-decoration:none}
-.menu-group{display:flex;align-items:stretch;flex-direction:column;gap:2px}
-.menu-group+.menu-group{margin-top:2px}
-.menu-header{padding:6px 8px 2px;color:var(--vscode-foreground);opacity:.6;font-size:.9em}
-.menu-setting{display:flex;flex-direction:column;align-items:stretch;gap:3px;padding:3px 8px 5px}
-.menu-setting label{margin:0;font-weight:400;font-size:11.5px;color:var(--vscode-descriptionForeground);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.menu-setting select{width:100%;min-width:0;min-height:26px}
-#phase,#project,#detail{padding:2px 8px;font-size:11px;color:var(--muted);overflow-wrap:anywhere}
+.menu-group{display:flex;align-items:stretch;flex-direction:column;gap:0}
+.menu-group+.menu-group{margin-top:0}
+.menu-header{padding:5px 8px 1px;color:var(--vscode-foreground);opacity:.6;font-size:.9em}
+.menu-setting{display:flex;align-items:center;gap:8px;min-height:30px;padding:2px 4px 2px 8px}
+.menu-setting label{flex:1;min-width:0;margin:0;font-weight:400;color:var(--vscode-foreground);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.menu-setting select{flex:none;width:52%;min-width:0;min-height:24px}
+#phase,#detail{padding:2px 8px;font-size:11px;color:var(--muted);overflow-wrap:anywhere}
 /* The session options and the model settings share one surface: a head with a
    title and a close button, quiet rows, and a switch for every on/off choice. */
 .settings-head{display:flex;align-items:center;gap:8px;min-width:0}
@@ -103,10 +102,9 @@ button.icon:active:enabled,.toolbar button:active:enabled,.compose-actions butto
 .settings-head button:hover,#tools .actions .settings-head button:hover:enabled{background:var(--hover);color:var(--vscode-foreground)}
 .settings-head button svg{width:15px;height:15px}
 #tools .settings-head{position:sticky;top:-6px;z-index:1;margin:-6px -6px 2px;padding:8px 6px 6px 10px;background:inherit;border-bottom:1px solid var(--line);border-radius:12px 12px 0 0}
-.menu-preferences{display:flex;flex-direction:column;gap:2px;padding-bottom:6px;margin-bottom:2px;border-bottom:1px solid var(--line)}
-.menu-state{display:flex;align-items:center;gap:8px;min-width:0;padding:4px 8px 6px}
-.menu-state .indicator{flex:none}
-.menu-state #phase{flex:1;min-width:0;padding:0;font-size:12px;color:var(--vscode-foreground);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* The head of the session menu is the state of the session itself. */
+#tools .settings-head .indicator{flex:none;margin-inline:1px 0}
+#tools .settings-head #phase{padding:0;font-size:12.5px;font-weight:500;color:var(--vscode-foreground)}
 .switch{appearance:none;-webkit-appearance:none;position:relative;flex:none;width:32px;height:18px;margin:0;border-radius:9px;border:1px solid var(--vscode-contrastBorder,transparent);background:color-mix(in srgb,var(--vscode-foreground) 24%,transparent);cursor:pointer;transition:background-color .16s ease}
 .switch::before{content:"";position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:var(--vscode-foreground);transition:transform .16s ease,background-color .16s ease}
 .switch:hover:enabled{background:color-mix(in srgb,var(--vscode-foreground) 34%,transparent)}
@@ -365,7 +363,7 @@ body.vscode-high-contrast footer,body.vscode-high-contrast-light footer{border-c
 .settings-section{margin-top:16px}
 .settings-section h3{margin:0 0 6px 2px;font-size:11.5px;font-weight:600;color:var(--muted)}
 .settings-card{border:1px solid var(--line);border-radius:8px;background:color-mix(in srgb,var(--vscode-foreground) 3%,transparent)}
-.setting-row{display:flex;align-items:center;gap:12px;min-height:40px;padding:7px 10px}
+.setting-row{display:flex;align-items:center;gap:12px;min-height:36px;padding:6px 10px}
 .setting-row+.setting-row{border-top:1px solid var(--line)}
 .setting-row.sub{padding-inline-start:22px}
 .setting-row.off .setting-text{opacity:.55}

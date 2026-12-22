@@ -41,12 +41,28 @@ function panelHtml(vscode, webview, mediaUri, language = 'en', preference = 'aut
     <details id="tools"><summary title="${attribute(t("Session options"))}" aria-label="${attribute(t("Session options"))}">${icon('M4 12h.01 M12 12h.01 M20 12h.01')}</summary>
         <div class="actions settings-panel">
             <div class="settings-head">
-                ${icon('M12 3l8 3v6c0 4-4 8-8 9-4-1-8-5-8-9V6z M8.5 12l2.5 2.5 4.5-5')}
-                <strong>${attribute(t("Session options"))}</strong>
+                <span id="dot" class="indicator"></span><strong id="phase" role="status"></strong>
                 <button id="tools-close" type="button" aria-label="${attribute(t("Close"))}">${closeIcon}</button>
             </div>
-            <div class="menu-preferences">
-                <div class="menu-state"><span id="dot" class="indicator"></span><span id="phase" role="status"></span></div>
+            <!-- The groups go from what a session uses most to what it needs
+                 once; inside a group, what undoes or empties comes last. -->
+            <div class="menu-group">
+                <div class="menu-header">${attribute(t("Chat"))}</div>
+                <button id="search-chat" type="button">${attribute(t('Search chat'))}</button>
+                <button id="attach" title="${attribute(t("Insert the active file or selection"))}">${attribute(t("Attach from editor"))}</button>
+                <button id="rewind" type="button" title="${attribute(t("Take the files back to the start of any turn in this chat"))}">${attribute(t("Rewind"))}</button>
+                <button id="export-chat" type="button" title="${attribute(t("Save this chat as a Markdown file"))}">${attribute(t("Export chat"))}</button>
+                <button id="clear" type="button" title="${attribute(t("Empty this chat and start the model again"))}">${attribute(t("Clear chat"))}</button>
+            </div>
+            <div class="menu-group">
+                <div class="menu-header">${attribute(t("Model"))}</div>
+                <button id="stop" type="button" title="${attribute(t("Stop the agent and release memory"))}" hidden>${attribute(t("Stop model"))}</button>
+                <button id="restart" type="button" title="${attribute(t("Close this session and restart the model"))}">${attribute(t("Restart"))}</button>
+                <button id="browse-model" type="button" title="${attribute(t("Choose a GGUF file for the selected profile"))}">${attribute(t("Choose model file"))}</button>
+                <button id="native" type="button" title="${attribute(t("Open an interactive terminal for native commands such as /save"))}">${attribute(t("New native terminal"))}</button>
+            </div>
+            <div class="menu-group">
+                <div class="menu-header">${attribute(t("Preferences"))}</div>
                 <div class="menu-setting"><label for="session-mode">${attribute(t('Session mode'))}</label><select id="session-mode">
                     <option value="read">${attribute(t('Read'))}</option>
                     <option value="plan">${attribute(t('Plan'))}</option>
@@ -60,30 +76,12 @@ function panelHtml(vscode, webview, mediaUri, language = 'en', preference = 'aut
                 </select></div>
             </div>
             <div class="menu-group">
-                <div class="menu-header">${attribute(t("Context"))}</div>
-                <button id="rewind" type="button" title="${attribute(t("Take the files back to the start of any turn in this chat"))}">${attribute(t("Rewind"))}</button>
-                <button id="clear" type="button" title="${attribute(t("Empty this chat and start the model again"))}">${attribute(t("Clear chat"))}</button>
-                <button id="attach" title="${attribute(t("Insert the active file or selection"))}">${attribute(t("Attach from editor"))}</button>
-            </div>
-            <div class="menu-group">
-                <div class="menu-header">${attribute(t("Chat"))}</div>
-                <button id="search-chat" type="button">${attribute(t('Search chat'))}</button>
-                <button id="export-chat" type="button" title="${attribute(t("Save this chat as a Markdown file"))}">${attribute(t("Export chat"))}</button>
-            </div>
-            <div class="menu-group">
-                <div class="menu-header">${attribute(t("Model"))}</div>
-                <button id="native" type="button" title="${attribute(t("Open an interactive terminal for native commands such as /save"))}">${attribute(t("New native terminal"))}</button>
-                <button id="stop" type="button" title="${attribute(t("Stop the agent and release memory"))}" hidden>${attribute(t("Stop model"))}</button>
-                <button id="restart" type="button" title="${attribute(t("Close this session and restart the model"))}">${attribute(t("Restart"))}</button>
-                <button id="browse-model" type="button" title="${attribute(t("Choose a GGUF file for the selected profile"))}">${attribute(t("Choose model file"))}</button>
-            </div>
-            <div class="menu-group">
                 <div class="menu-header">${attribute(t("Diagnostics"))}</div>
-                <button id="logs" type="button">${attribute(t("Diagnostics"))}</button>
-                <button id="check-setup" type="button">${attribute(t("Check setup"))}</button>
                 <button type="button" id="status">${attribute(t("Status and diagnostics"))}</button>
+                <button id="logs" type="button">${attribute(t("Diagnostics log"))}</button>
+                <button id="check-setup" type="button">${attribute(t("Check setup"))}</button>
             </div>
-            <small id="project" hidden></small><small id="detail" hidden></small>
+            <small id="detail" hidden></small>
         </div>
     </details></div>
     <section id="history-pop" aria-label="${attribute(t("Chat history"))}" hidden><div class="search-row"><span class="search-box">${icon('M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14z M20.5 20.5l-4.5-4.5')}<input id="history-search" type="search" placeholder="${attribute(t("Search chats…"))}" aria-label="${attribute(t("Search chat history"))}" role="combobox" aria-expanded="true" aria-controls="history-list" autocomplete="off"><button id="history-clear" type="button" title="${attribute(t("Clear search"))}" aria-label="${attribute(t("Clear search"))}" hidden>${icon('M6 6l12 12 M18 6 6 18')}</button></span></div><div id="history-list" role="listbox" aria-label="${attribute(t("Chat history"))}"></div></section>

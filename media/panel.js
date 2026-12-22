@@ -856,9 +856,9 @@
         $('dot').dataset.phase = state.phase;
         const status = state.pending && state.phase === 'ready' ? t('Preparing turn') : phases[state.phase] || t('Waiting');
         $('phase').textContent = status + (active() && names[state.model] ? ' · ' + names[state.model] : '');
-        $('project').hidden = !state.cwd;
-        $('project').textContent = state.cwd || '';
-        $('project').title = state.cwd || '';
+        // The header already names the folder: its whole path is the tooltip
+        // of the session state, at the head of the menu.
+        $('phase').title = state.cwd || '';
         $('detail').hidden = !state.detail;
         $('detail').textContent = String(state.detail || '').slice(0, 700);
         $('status').title = state.pid ? t('Check agent status · PID ') + state.pid : t('Check agent status');
@@ -2486,7 +2486,8 @@
     // zero means "off" and every other value is a size. Sections follow what
     // a setting costs: context, memory, speed.
     const dialog=$('tuning-dialog'), discardDialog=$('discard-dialog');
-    const SECTIONS=[['Context',['context','prefill']],['Memory',['streaming','cache']],['Performance',['power','mtp','dspark']]];
+    // Within a section, the setting changed most often comes first.
+    const SECTIONS=[['Context',['context']],['Memory',['streaming','cache']],['Performance',['mtp','dspark','prefill','power']]];
     const HINTS={streaming:'Streaming saves RAM. Disk reads can slow generation.',cache:'Streaming saves RAM. Disk reads can slow generation.',dspark:'DSpark needs a matching support GGUF.'};
     let tuningFields=[], tuningSaved={}, tuningProfile;
     const budgetField=f=>f.key==='streaming'||f.key==='cache';
@@ -2600,7 +2601,8 @@
         const container=$('tuning-fields'); container.replaceChildren();
         for(const [title,keys] of SECTIONS) {
             // A field the list does not know yet goes with the last section.
-            const fields=tuningFields.filter(f=>keys.includes(f.key)||(title==='Performance'&&!SECTIONS.some(([,k])=>k.includes(f.key))));
+            const rank=f=>keys.includes(f.key)?keys.indexOf(f.key):keys.length;
+            const fields=tuningFields.filter(f=>keys.includes(f.key)||(title==='Performance'&&!SECTIONS.some(([,k])=>k.includes(f.key)))).sort((a,b)=>rank(a)-rank(b));
             if(!fields.length) continue;
             const section=el('section','settings-section'), heading=el('h3'), card=el('div','settings-card');
             heading.textContent=t(title); heading.id='tuning-section-'+title.toLowerCase();

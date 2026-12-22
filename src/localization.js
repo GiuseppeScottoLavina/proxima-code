@@ -246,6 +246,8 @@ const italian = {
     "Mistral 5 Nano includes vision and MTP. SSD streaming is optional; lower the context or enable streaming if memory pressure is high.": "Mistral 5 Nano include visione e MTP. Lo streaming SSD è facoltativo: riduci il contesto o attivalo se la memoria è sotto pressione.",
     "Deleted": "Eliminato",
     "Diagnostics": "Diagnostica",
+    "Diagnostics log": "Log diagnostico",
+    "Preferences": "Preferenze",
     "Dictate a message or speak a command": "Dettatura o comando vocale",
     "Dictation": "Dettatura",
     "Dictation interrupted.": "Dettatura interrotta.",

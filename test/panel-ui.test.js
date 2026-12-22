@@ -92,22 +92,25 @@ test('the chat list reads as a session list, in Italian', { skip }, () => {
     assert.equal(reports.list.opened.id, 'chat-two');
     assert.equal(reports.list.closedAfterEnter, true);
 
-    // The options menu is grouped, and its items are quiet rows like the
-    // command menu of the reference.
-    assert.deepEqual(reports.list.menu.headers, ['Contesto', 'Chat', 'Modello', 'Diagnostica']);
+    // The options menu is grouped from what a session uses most to what it
+    // needs once, and its items are quiet rows like a command menu.
+    assert.deepEqual(reports.list.menu.headers, ['Chat', 'Modello', 'Preferenze', 'Diagnostica']);
     assert.equal(reports.list.menu.itemH, 28);
     assert.equal(reports.list.menu.itemBg, 'rgba(0, 0, 0, 0)');
 });
 
-test('the options menu keeps one column and scrolls only down', { skip }, () => {
+test('the options menu keeps one column, fits a usual panel and scrolls only down', { skip }, () => {
     for (const [name, report] of [['wide', reports.menuWide], ['short window', reports.menuShort]]) {
         const menu = report.menu;
         assert.equal(menu.columns, 1, name + ': the groups went into ' + menu.columns + ' columns');
         assert.equal(menu.scrollW, menu.clientW, name + ': the popup scrolls sideways');
         assert.equal(menu.cutSideways, 0, name + ': controls stick out of the popup');
-        assert.ok(menu.scrollH > menu.clientH, name + ': the tall menu does not scroll at all');
         assert.equal(menu.lastAfterScroll, true, name + ': the last control is out of reach');
     }
+    // In a panel of usual height every action is in sight without scrolling.
+    assert.ok(reports.menuWide.menu.scrollH <= reports.menuWide.menu.clientH + 1,
+        'the menu scrolls in a usual panel: ' + reports.menuWide.menu.scrollH + ' of ' + reports.menuWide.menu.clientH);
+    assert.ok(reports.menuShort.menu.scrollH > reports.menuShort.menu.clientH, 'the menu does not scroll in a low window');
     // A low window is where the wrap hurt the most: the menu stops at the
     // height it has and keeps every control behind a vertical scroll.
     assert.ok(reports.menuShort.menu.popupH <= reports.menuShort.menu.clientH + 2);
