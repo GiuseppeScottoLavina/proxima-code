@@ -995,10 +995,10 @@ async function main() {
 }
 main().catch(e => { report.error = String((e && e.stack) || e); finish(); });
 })()</script>`;
-    const bodyClass = theme.startsWith('vscode-') ? ' class="' + theme + '"' : '';
+    const bodyClass = theme.startsWith('vscode-') ? theme : 'vscode-' + theme;
     return panelHtml(vscode, webview, media, language, 'auto')
         .replace(/<meta http-equiv="Content-Security-Policy"[^>]*>/, '')
-        .replace('<body data-look="flow"', '<body' + bodyClass + ' data-look="flow"')
+        .replace('<body ', '<body class="' + bodyClass + '" ')
         .replace(/<script type="module" src="([^"]+)"><\/script>/, () => '<script>' + fs.readFileSync(path.join(root, 'media/panel.js'), 'utf8') + '</script>')
         .replace(/<link rel="stylesheet" href="([^"]+)">/, () => '<style>' + fs.readFileSync(path.join(root, 'media/panel.css'), 'utf8') + '</style>')
         .replace('</head>', tokens + (width && width < 500 ? narrow(width) : '') + mock + '</head>')

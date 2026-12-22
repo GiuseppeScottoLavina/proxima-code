@@ -725,7 +725,7 @@ test('the flow rail keeps its marks, labels and geometry', { skip }, () => {
         assert.ok(report.flow, name + ': the flow report is missing');
         const flow = report.flow;
         assert.equal(flow.turnFlow, true, name + ': the turn was not marked as flow');
-        assert.equal(flow.bodyClass, report.theme.startsWith('vscode-high-contrast') ? report.theme : '', name + ': theme class');
+        assert.equal(flow.bodyClass, report.theme.startsWith('vscode-') ? report.theme : 'vscode-' + report.theme, name + ': theme class');
         assert.equal(flow.groups, 0, name + ': steps were folded into a group');
         assert.deepEqual(flow.steps.map(step => step.state), ['done', 'ignored', 'done', 'error', 'interrupted'], name + ': step states');
         assert.deepEqual(flow.steps.map(step => step.mark), report.language === 'it'

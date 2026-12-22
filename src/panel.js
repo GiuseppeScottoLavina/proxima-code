@@ -28,7 +28,7 @@ function panelHtml(vscode, webview, mediaUri, language = 'en', preference = 'aut
 <link rel="stylesheet" href="${resource('panel.css')}">
 <title>Proxima</title>
 </head>
-<body data-look="flow" data-translations="${attribute(JSON.stringify(translations(language)))}">
+<body data-look="nova" data-translations="${attribute(JSON.stringify(translations(language)))}">
 <header>
     <div class="toolbar"><strong id="thread-title">${attribute(t("New chat"))}</strong>
     <button id="thread-lines" type="button" hidden><span class="a"></span><span class="d"></span></button>

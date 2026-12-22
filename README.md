@@ -52,7 +52,7 @@ For DeepSeek V4 Flash 0731, run `./download_model.sh ds4f-dspark` in the DwarfSt
 
 **Conversation.** Replies stream with the prompt pinned above them and syntax-highlighted code. File references such as `src/app.js:42` open in the editor. Type `@` to reference project files. Prompt recall, chat search and history are kept per project. Copy a reply without its tool output, or send the last prompt again. Paste a screenshot or drag files in: they ride along with the message, and Qwen opens the images it is given.
 
-**Live status at a glance.** One row of icons, numbers and word-sized graphics shows what the agent is doing, the time in the step and the turn, and generation speed with a sparkline. Details appear on hover. Steps form a timeline with a dot for each, commands and diffs in boxes of their own, and a context ring shows how much of the window is in use.
+**Live status at a glance.** One row of icons, numbers and word-sized graphics shows what the agent is doing, the time in the step and the turn, and generation speed with a sparkline. Details appear on hover. A star follows the active step along the timeline. Commands and diffs have their own boxes, and a context ring shows how much of the window is in use.
 
 **Engine health, when it matters.** Memory, swap, throttling and heat stay out of sight until they explain a slowdown, then appear as yellow gauges. SSD reads show while DeepSeek streams its experts.
 

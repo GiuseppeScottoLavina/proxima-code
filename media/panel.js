@@ -479,6 +479,12 @@
         if (turnKey !== speedTurn) { speedTurn = turnKey; speedSamples = []; prefill = undefined; }
         const generating = busy && m?.stage==='generation' && m.generationTps>0;
         if (generating) { speedSamples.push(m.generationTps); if (speedSamples.length > 30) speedSamples.shift(); }
+        // Keep the accent tied to the latest native sample. A stale sample from
+        // a previous turn must not light the composer when generation stops.
+        const composer = document.querySelector('footer');
+        if (generating && Number.isFinite(m.generationTps))
+            composer.style.setProperty('--nova-energy', String(Math.min(1, m.generationTps / 40)));
+        else composer.style.removeProperty('--nova-energy');
         const speedChip = () => chip('zap', pair(decimal(m.generationTps), unit('tok/s'), ...(speedSamples.length > 1 ? [sparkline(speedSamples)] : [])), t('Generation') + ' ' + decimal(m.generationTps) + ' tok/s' + (details.length ? '\n' + details.join('\n') : ''));
         if (live) {
             const now = el('span','stat now');
@@ -835,7 +841,10 @@
         if (empty.dataset.key === key) return;
         empty.dataset.key = key;
         const hero = el('div','empty-hero' + (key === 'loading' ? ' loading' : ''));
-        hero.innerHTML = BRAND_MARK;
+        hero.innerHTML = '<svg class="constellation" aria-hidden="true" viewBox="0 0 200 70">'
+            + '<path d="M9 49 34 22 58 31 74 9M128 54 149 31 176 38 191 14"/>'
+            + '<circle cx="9" cy="49" r="1"/><circle cx="34" cy="22" r="2"/><circle cx="58" cy="31" r="1.5"/><circle cx="74" cy="9" r="1"/>'
+            + '<circle cx="128" cy="54" r="1"/><circle cx="149" cy="31" r="1.5"/><circle cx="176" cy="38" r="2"/><circle cx="191" cy="14" r="1"/></svg>' + BRAND_MARK;
         if (!setup) {
             const text = el('div'); text.textContent = key === 'loading' ? t('Loading model…') : t('What are we working on?');
             hero.append(text); empty.replaceChildren(hero); return;
@@ -1240,6 +1249,29 @@
         interrupted: 'interrupted', ignored: 'Ignored', neutral: 'State unavailable'
     };
     function stepStateText(state) { return t(STEP_STATE_TEXT[state] || STEP_STATE_TEXT.neutral); }
+    // Motion belongs only to live appends. Replaying a chat or restoring a
+    // cached block must never replay a tool's success or scroll its contents.
+    const motion = matchMedia('(prefers-reduced-motion: no-preference) and (forced-colors: none)');
+    function canAnimate() {
+        return motion.matches && !document.hidden &&
+            !document.body.matches('.vscode-reduce-motion,.vscode-high-contrast,.vscode-high-contrast-light');
+    }
+    const travel = new WeakMap();
+    function startStep(record, details) {
+        setStepState(details,'running');
+        const previous = record.lastStep;
+        record.lastStep = details;
+        if (!record.streaming || !previous || !canAnimate()) return;
+        // A batch can finish several steps in one frame. Only the step still
+        // running needs geometry, and even a long diff gets a short trail.
+        requestAnimationFrame(() => {
+            if (!details.isConnected || details.dataset.state !== 'running' || !canAnimate()) return;
+            const mark = details.querySelector('.step-mark');
+            const distance = mark.getBoundingClientRect().top - previous.querySelector('.step-mark').getBoundingClientRect().top;
+            if (distance > 0) travel.set(mark, mark.animate([{translate:'0 -' + Math.min(distance,96) + 'px'}, {translate:'0 0'}],
+                {duration:260, easing:'ease-out', id:'nova-travel'}));
+        });
+    }
     function makeStepMark(state = 'neutral') {
         const mark = el('span','step-mark');
         mark.dataset.state = state;
@@ -1253,6 +1285,10 @@
         node.dataset.state = next;
         const mark = node.querySelector('.step-mark');
         if (mark) {
+            if (next !== 'running' && travel.has(mark)) {
+                travel.get(mark).cancel();
+                travel.delete(mark);
+            }
             mark.dataset.state = next;
             mark.dataset.label = stepStateText(next);
             mark.setAttribute('aria-label',stepStateText(next));
@@ -1393,13 +1429,19 @@
         // A change is what an edit is for: its diff is open from the start.
         if (info.kind === 'edit') details.open = true;
         record.article.append(details);
-        const tool = {details, summary, name, body, status, time, card, command, preview, output:'', previewFrame:0, started: Date.now(),
+        const tool = {details, summary, head, name, body, status, time, card, command, preview, output:'', previewFrame:0, started: Date.now(),
             commandText: info.command || '', lang: languageOf(info.path), wantsPath: !!info.wantsPath, pathNext: !!info.wantsPath && /path=\s*$/.test(label), ran: false};
         if (command) drawCommand(tool);
         record.tools.set(index || record.tools.size + 1, tool);
         record.activeTool = tool;
         toolPreviewObserver.observe(preview);
+        // An edit restored open from history fires a toggle on insertion too.
+        let restoredOpen = details.open && !record.streaming;
         details.addEventListener('toggle', () => {
+            if (details.open && !restoredOpen && canAnimate())
+                body.animate([{opacity:.5, translate:'0 -2px'}, {opacity:1, translate:'0 0'}],
+                    {duration:160, easing:'ease-out', id:'nova-open'});
+            restoredOpen = false;
             measureToolPreview(preview);
             requestAnimationFrame(() => measureToolPreview(preview));
         });
@@ -1476,7 +1518,7 @@
             details.dataset.started = String(Date.now());
             record.article.append(details);
             record.thinking = details;
-            setStepState(details,'running');
+            startStep(record,details);
             flowTurn(record);
             record.mode = 'text';
             moveBody(record, details);
@@ -1496,7 +1538,7 @@
             record.activeTool = tool;
             record.lastRun = record.running = index;
             tool.details.classList.add('running');
-            setStepState(tool.details,'running');
+            startStep(record,tool.details);
             tool.started = Date.now();
             tool.status.setAttribute('aria-label', t('Running'));
             record.mode = 'tool';
@@ -1521,6 +1563,9 @@
             markEmpty(tool.details);
             tool.status.setAttribute('aria-label', interrupted ? t('interrupted') : failed ? t('Error') : t('Done'));
             setStepState(tool.details,interrupted ? 'interrupted' : failed ? 'error' : 'done');
+            if (record.streaming && !failed && !interrupted && canAnimate())
+                tool.head.animate([{backgroundColor:'color-mix(in srgb, var(--px-mark-ok) 20%, transparent)'}, {backgroundColor:'transparent'}],
+                    {duration:500, easing:'ease-out', id:'nova-success'});
         }
     }
     // Plain words for the tool errors people meet most.
@@ -1689,7 +1734,7 @@
     const ICON_RESEND = svg('M4 12a8 8 0 1 0 2.4-5.7 M4 4v4.5h4.5');
     const ICON_RESTORE = svg('M9 14 4 9l5-5 M4 9h10.5a5.5 5.5 0 0 1 0 11H11');
     const ICON_CHEVRON = '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 6.25 8 9.75l3.5-3.5"/></svg>';
-    function message(item) {
+    function message(item, streaming = false) {
         if (item.id === null || item.id === undefined || typeof item.text !== 'string') return;
         const id = String(item.id);
         // The paths go to the model, but the chat shows thumbnails in their
@@ -1744,7 +1789,14 @@
         const available = limit ? limit - record.displayed : shown.length;
         let text = shown.slice(0, available);
         if (text.length < shown.length && /[\uD800-\uDBFF]$/.test(text)) text = text.slice(0,-1);
+        record.streaming = streaming;
+        const previousLine = record.preview;
         append(record, text);
+        // Fade in just the new unfinished line. Tokens appended to the same
+        // paragraph do not restart the effect or change the scroll geometry.
+        if (streaming && record.assistant && record.mode === 'text' && !record.thinking &&
+            record.preview !== previousLine && record.preview?.nodeName === 'P' && canAnimate())
+            record.preview.animate([{opacity:.55}, {opacity:1}], {duration:140, id:'nova-line'});
         record.displayed += text.length;
         if (record.actions && text) record.article.append(record.actions);
         if (!record.fileRow && (item.images?.length || item.files?.length)) {
@@ -2365,7 +2417,7 @@
                 if (!['busy','loading'].includes(state.phase)) finishLast();
                 break;
             case 'append':
-                message(data);
+                message(data,true);
                 break;
             case 'changes':
                 setChanges(data.changes,data.partial);
