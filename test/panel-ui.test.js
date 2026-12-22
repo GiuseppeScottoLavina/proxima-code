@@ -980,7 +980,7 @@ test('the composer lists the commands for a prompt that starts with a slash', { 
 // switches (or asks first), so the pill keeps the mode in force until then.
 test('the composer pill shows the session mode and switches it through the host', { skip }, async () => {
     const rows = [];
-    for (const width of [240, 280, 320, 420]) {
+    for (const width of [240, 280, 320, 420, 560]) {
         rows.push(await withPage({ language: 'it', theme: 'dark', width, height: 860 }, async page => {
             await page.waitFor('the pill', `document.getElementById('mode-pill').dataset.mode === 'edit'`, 10000);
             return page.evaluate(`(() => { const row = document.querySelector('.compose-actions'), pill = document.getElementById('mode-pill'),
@@ -997,10 +997,12 @@ test('the composer pill shows the session mode and switches it through the host'
         assert.ok(row.model >= 40, row.width + 'px: the model selector lost its room (' + row.model + ')');
     }
     // Three stages: hidden in the narrowest panel (the menu still has the mode),
-    // then the icon alone, then icon and name.
-    assert.deepEqual(rows.map(row => row.icon), [false, true, true, true], 'the pill is not where the room allows it');
-    assert.deepEqual(rows.slice(1).map(row => row.textColor === 'rgba(0, 0, 0, 0)'), [true, true, false], 'the name shows only where there is room');
-    assert.ok(rows[3].pill > rows[1].pill + 20, 'the wide pill is not wider than the icon alone');
+    // then the icon alone, then icon and name. The model's name has the room
+    // first, so the mode's name waits for a wide panel.
+    assert.deepEqual(rows.map(row => row.icon), [false, true, true, true, true], 'the pill is not where the room allows it');
+    assert.deepEqual(rows.slice(1).map(row => row.textColor === 'rgba(0, 0, 0, 0)'), [true, true, true, false], 'the name shows only where there is room');
+    assert.ok(rows[4].pill > rows[1].pill + 20, 'the wide pill is not wider than the icon alone');
+    assert.ok(rows[3].model >= 110, 'the model name is cut in a 420 px panel (' + rows[3].model + ')');
     const seen = await withPage({ language: 'it', theme: 'dark', width: 420, height: 860 }, async page => {
         await page.waitFor('the pill', `document.getElementById('mode-pill').dataset.mode === 'edit'`, 10000);
         await page.evaluate(`window.dispatchEvent(new MessageEvent('message', { data: { type: 'state', state: { phase: 'ready', model: 'deepseek', selectedMode: 'plan' } } }))`);

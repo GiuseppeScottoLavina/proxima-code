@@ -153,17 +153,17 @@ function panelHtml(vscode, webview, mediaUri, language = 'en', preference = 'aut
     <div id="reference-suggestions" role="listbox" aria-label="${attribute(t('Project file and folder suggestions'))}" data-commands="${attribute(JSON.stringify(SLASH_COMMANDS.map(([name, text]) => [name, t(text)])))}" hidden></div>
     <textarea id="draft" rows="1" placeholder="${attribute(t("Ask Proxima…"))}" maxlength="250000" spellcheck="false" aria-describedby="keys" aria-controls="reference-suggestions" aria-autocomplete="list"></textarea>
     <div class="compose-actions"><button id="files" title="${attribute(t("Attach files from your Mac"))}" aria-label="${attribute(t("Attach files"))}">${icon('M12 5v14 M5 12h14')}</button>
-    <label id="mode-pill" title="${attribute(t('Session mode'))}"><span class="mode-icon" aria-hidden="true"></span><select id="mode-pill-select" aria-label="${attribute(t('Session mode'))}">
+    <label id="mode-pill" class="compose-pill" title="${attribute(t('Session mode'))}"><span class="mode-icon" aria-hidden="true"></span><select id="mode-pill-select" aria-label="${attribute(t('Session mode'))}">
         <option value="read">${attribute(t('Read'))}</option>
         <option value="plan">${attribute(t('Plan'))}</option>
         <option value="edit" selected>${attribute(t('Edit'))}</option>
         <option value="full">${attribute(t('Full access'))}</option>
-    </select></label>
-    <div class="profile-row"><span id="engine-dot" role="img"></span><select id="model" aria-label="${attribute(t("Model"))}">
+    </select><svg class="pill-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></label>
+    <div class="profile-row"><label id="model-pill" class="compose-pill"><span id="engine-dot" role="img"></span><select id="model" aria-label="${attribute(t("Model"))}">
         <option value="qwen">Qwen3.8 Flash Next</option>
         <option value="deepseek">DeepSeek V4 Flash</option>
         <option value="mistral">Mistral 5 Nano</option>
-    </select><button id="start" class="primary" type="button">${icon('M7 4l13 8-13 8z')}</button></div>
+    </select><svg class="pill-chevron" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9l6 6 6-6"/></svg></label><button id="start" class="primary" type="button">${icon('M7 4l13 8-13 8z')}</button></div>
     <button type="button" id="context-meter" aria-label="${attribute(t("Context window"))}"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20"><circle class="track" cx="10" cy="10" r="7.5"/><circle id="context-fill" cx="10" cy="10" r="7.5" pathLength="100" stroke-dasharray="0 100" transform="rotate(-90 10 10)"/></svg></button>
     <button id="voice" title="${attribute(t("Dictate a message or speak a command"))}" aria-label="${attribute(t("Dictation"))}">${icon('M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0z M5 11a7 7 0 0 0 14 0 M12 18v4 M8 22h8')}</button>
 
