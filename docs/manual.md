@@ -33,7 +33,7 @@ Both the chat and the native terminal use the selected project as their working 
 | DeepSeek V4 Flash | Metal, 16,384 tokens, prefill 512, SSD streaming, 24 GiB expert cache |
 | Mistral 5 Nano | Metal, 8,192 tokens, prefill 2,048, embedded vision, MTP disabled, SSD streaming disabled |
 
-Open **Model settings** and choose **Profile to configure**, the profile you want to edit. The selector in the chat composer chooses which profile starts. To apply saved settings in the open chat, stop the profile and start it again. **Restart** starts a fresh chat. **Restore defaults** brings back the profile’s initial values; save to keep them. The settings are grouped as **Context**, **Memory** and **Performance**; every on/off choice is a switch. **Save** is available only when something changed, and closing the dialog with unsaved changes asks before discarding them.
+Open **Model settings** and choose **Profile to configure**, the profile you want to edit. The selector in the chat composer chooses which profile starts. To apply saved settings in the open chat, stop the profile and start it again. **Restart** starts a fresh chat. **Restore defaults** brings back the profile’s initial values; save to keep them. The settings are grouped as **Context** (the context window), **Memory** (SSD streaming and the expert cache) and **Performance** (MTP or DSpark, the prefill chunk and GPU power); every on/off choice is a switch. **Save** is available only when something changed, and closing the dialog with unsaved changes asks before discarding them.
 
 
 **Multi-token prediction (MTP)** in Model settings enables embedded speculation for Qwen3.8 Flash Next and Mistral 5 Nano. The **DSpark speculative decoding** switch for DeepSeek uses a separate, matching support GGUF configured by `proxima.deepseekDsparkModel` (absolute path or relative to Models Directory). Both switches default to disabled and apply at the next launch, including the native terminal. Custom launchers must forward the arguments and use the updated companion for `--no-mtp` and `--no-ssd-streaming`.
@@ -89,6 +89,8 @@ Proxima reads a short instruction file from the project root and sends it with e
 | **… → Export chat** | Save the open transcript as a Markdown file |
 | **… → Choose model file** | Pick the profile's GGUF file with a file picker; start the model again to use it |
 | Dot before the model name | Grey stopped, blue loading, green ready, yellow under memory pressure, throttled or hot |
+
+The **…** menu (**Session options**) shows the model's state as its title; hover it for the project folder. Its actions go from what a session uses most to what it needs once: **Chat** (search, attach, rewind, export, clear), **Model** (stop, restart, choose the file, new native terminal), **Preferences** (session mode and language) and **Diagnostics** (status, the diagnostics log, check setup). In a panel of usual height it fits without scrolling.
 
 The editor command **Attach Selection to Chat** inserts the active selection. A `@` reference is included in the prompt for the agent to read on demand. The search respects VS Code file exclusions and uses a bounded project index.
 
