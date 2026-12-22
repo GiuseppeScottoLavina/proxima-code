@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Reasoning is a soft card on the same column as the tool labels, instead of text behind a thin bar. While the model reasons, its edge takes the colour of the running step. Finished reasoning that runs long shows its first lines and fades, like the output of a tool; **Show more** opens the rest. The answer starts a little apart from the steps above it.
+
 - The composer row has two groups: attachments, session mode and model on the left, the context gauge, dictation and Send on the right. Session mode and model are the same pill, with an icon, the name and a chevron, the height of the buttons around them and the same hover. In a narrower panel the mode shows only its icon, so the model keeps its full name.
 
 - **Model settings** and **Session options** share one look: a title with a close button, settings grouped in sections, and a switch for every on/off choice (MTP, DSpark, SSD streaming). SSD streaming is now a switch with the expert-cache budget under it. **Save** is available only when something changed, **Cancel** and Escape ask before discarding unsaved changes, and the session menu shows the model's state at the top with the session mode and language under it.

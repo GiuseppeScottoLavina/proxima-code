@@ -588,7 +588,17 @@ body.vscode-light .brand-star{fill:#ef5a36}body.vscode-light .brand-planet{fill:
 .message details.tool .tool-state .glyph { width: 12px; height: 12px; color: var(--vscode-testing-iconPassed, var(--vscode-charts-green)); }
 .message details.tool .tool-result.err ~ .tool-state .glyph { color: var(--vscode-errorForeground); }
 .message details.thinking.live .glyph { animation: dot-pulse 1.4s ease-in-out infinite; }
-.message details.thinking > .render-block { border-left: 2px solid var(--vscode-panel-border); padding-left: 8px; margin-left: 6px; }
+.message details.thinking > .think-body { margin: 3px 0 5px 21px; padding: 7px 11px; border: 1px solid color-mix(in srgb, var(--vscode-foreground) 8%, transparent); border-radius: 8px; background: color-mix(in srgb, var(--vscode-foreground) 3.5%, transparent); color: var(--vscode-descriptionForeground); font-size: .94em; line-height: 1.5; transition: border-color .3s; }
+.message details.thinking > .think-body > .render-block > :first-child { margin-top: 0; }
+.message details.thinking > .think-body > .render-block > :last-child { margin-bottom: 0; }
+.message details.thinking > .think-body p:empty { height: .45lh; min-height: 0; margin: 0; }
+.message details.thinking.live > .think-body { border-color: color-mix(in srgb, var(--px-mark-run) 45%, transparent); }
+.message details.thinking:not(.live, .think-open) > .think-body { max-height: calc(8lh + 16px); overflow: hidden; }
+.message details.thinking:not(.live, .think-open) > .think-body[data-long] { mask-image: linear-gradient(#000 calc(100% - 3lh), transparent); }
+.message .think-more { display: none; margin: -2px 0 6px 21px; padding: 1px 6px; min-height: 22px; border: 0; border-radius: 5px; background: transparent; color: var(--vscode-textLink-foreground); font-size: 12px; }
+.message .think-more:hover { background: var(--hover); }
+.message details.thinking:is(.think-open, :has(> .think-body[data-long])) > .think-more { display: inline-flex; align-items: center; }
+body.vscode-high-contrast .message details.thinking > .think-body, body.vscode-high-contrast-light .message details.thinking > .think-body { border-color: var(--vscode-contrastBorder); background: transparent; }
 @media (prefers-reduced-motion: reduce) { .spinner, #engine-dot, .message details.thinking.live .glyph { animation: none; } }
 
 /* Rows of the flow that the extension writes: interruption, compaction, permissions. */
@@ -613,7 +623,8 @@ body.vscode-light .brand-star{fill:#ef5a36}body.vscode-light .brand-planet{fill:
 .message details.tool[open] .tool-command { max-height:none; }
 .message .tool-preview { display:block; max-height:2.96em; overflow:hidden; padding:4px 8px 0; white-space:pre-wrap; overflow-wrap:anywhere; color:var(--vscode-descriptionForeground); font-family:var(--vscode-editor-font-family, monospace); font-size:var(--vscode-editor-font-size); line-height:1.48; }
 .message .tool-command + .tool-preview { margin-top:4px; border-top:1px solid var(--vscode-panel-border); }
-.message details.thinking + .render-block:not(:empty) { margin-top:4px; }
+/* The answer is not one more step: it starts a little apart from them. */
+.message details:is(.thinking, .tool) + .render-block:not(:empty) { margin-top: 14px; }
 .message details.tool[open] > summary .tool-preview { display:none; }
 .message details.tool[open] > summary .tool-card:not(:has(.tool-command)) { display:none; }
 /* The output and the diff of a tool are a box of code too; a diff tints its lines. */
@@ -745,6 +756,8 @@ body.vscode-light .brand-star{fill:#ef5a36}body.vscode-light .brand-planet{fill:
     &.vscode-light { --nova-fire:#a93e11; --nova-rose:#a63470; --nova-surface:color-mix(in srgb,var(--vscode-sideBar-background) 96%,#dccaff); --nova-code:var(--vscode-textCodeBlock-background); }
     & .chat-turn > .message[data-role=user] { --prompt-fill:color-mix(in srgb,var(--nova-rose) 7%,var(--nova-surface)); background:linear-gradient(112deg,color-mix(in srgb,var(--nova-fire) 8%,var(--prompt-fill)),var(--prompt-fill) 85%); box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--nova-fire) 15%,transparent); border-radius:13px; }
     & .message details:is(.thinking,.tool) { margin-block:5px; }
+    & .message details.thinking > .think-body { background:linear-gradient(112deg,color-mix(in srgb,var(--nova-rose) 6%,transparent),color-mix(in srgb,var(--nova-fire) 2%,transparent) 85%); border-color:color-mix(in srgb,var(--nova-rose) 14%,transparent); }
+    & .message details.thinking.live > .think-body { border-color:color-mix(in srgb,var(--nova-fire) 42%,transparent); }
     & .message details:not(.empty) > summary:hover { background:color-mix(in srgb,var(--nova-rose) 7%,transparent); border-radius:5px; text-decoration:none; }
     & .message .step-mark { box-shadow:0 0 0 2px var(--nova-surface); }
     & .step-mark[data-state=done] { background:radial-gradient(circle,var(--px-mark-ok) 3px,var(--nova-surface) 3.5px); }

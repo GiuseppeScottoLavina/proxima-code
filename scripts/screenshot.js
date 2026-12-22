@@ -48,8 +48,9 @@ const reply = [
   'I added a `--json` flag to the export command.',
   '',
   '## Changes',
-  '- `src/commands/export.js:18` parses the flag and selects the formatter',
-  '- `src/format/json.js` is a new formatter that writes one object per record',
+  // The hero's panel is short: one line per change keeps the turn in view.
+  process.env.COMPACT ? '- `src/commands/export.js:18` parses the flag' : '- `src/commands/export.js:18` parses the flag and selects the formatter',
+  process.env.COMPACT ? '- `src/format/json.js` writes one object per record' : '- `src/format/json.js` is a new formatter that writes one object per record',
   '- `docs/cli.md` documents the flag with an example',
   '',
   ...(process.env.COMPACT ? [] : ['```js',

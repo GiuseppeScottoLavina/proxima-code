@@ -1116,3 +1116,47 @@ test('the harness measures only what it waited for', { skip }, () => {
             name + ': a measure was taken on a page that never answered ' + JSON.stringify(report.waits));
     }
 });
+
+// Finished reasoning is a card on the label column. A long one shows its first
+// lines and Show more; a short one shows all of it with no button. The card
+// keeps the blocks of a long reasoning together, and the answer starts apart.
+test('finished reasoning folds when long and opens with Show more', { skip }, async () => {
+    const E = event => '\x1b]7770;' + event + '\x07';
+    const paragraph = 'First I need to see how exportRecords picks a format, then add a branch before the CSV one.\n\n';
+    const seen = await withPage({ language: 'en', theme: 'dark', width: 360, height: 900 }, async page => {
+        await page.waitFor('the panel', `document.getElementById('mode-pill').dataset.mode === 'edit'`, 10000);
+        const reply = text => E('events') + E('think') + text + E('/think') + 'The answer.';
+        const sync = { type: 'sync', configured: true, scrollToEnd: false, dynamicRendering: true, maxResponseCharacters: 0, model: 'deepseek', partial: false,
+            state: { phase: 'ready', model: 'deepseek', mode: 'edit', selectedMode: 'edit', cwd: '/x' }, activity: { kind: 'idle' }, changes: [],
+            messages: [{ id: 1, role: 'user', text: 'Short' }, { id: 2, role: 'assistant', text: reply('One line.\n') },
+                { id: 3, role: 'user', text: 'Long' }, { id: 4, role: 'assistant', text: reply(paragraph.repeat(30)) }] };
+        await page.evaluate(`window.dispatchEvent(new MessageEvent('message', { data: ${JSON.stringify(sync)} }))`);
+        await page.waitFor('the long reasoning', `!!document.querySelector('article[data-message="4"] .think-body[data-long]')`, 5000);
+        const read = () => page.evaluate(`(() => {
+            const card = n => document.querySelector('article[data-message="' + n + '"] details.thinking');
+            const more = d => d.querySelector(':scope > .think-more');
+            const label = d => d.querySelector('summary .tool-label').getBoundingClientRect().left;
+            const body = d => d.querySelector(':scope > .think-body');
+            const answer = document.querySelector('article[data-message="2"] details.thinking + .render-block');
+            return { shortButton: more(card(2)).checkVisibility(), longButton: more(card(4)).checkVisibility(), longText: more(card(4)).textContent,
+                expanded: more(card(4)).getAttribute('aria-expanded'), longH: body(card(4)).getBoundingClientRect().height,
+                full: body(card(4)).scrollHeight, blocks: body(card(4)).querySelectorAll('.render-block').length,
+                column: Math.abs(body(card(2)).getBoundingClientRect().left - label(card(2))) < 2,
+                gap: answer.getBoundingClientRect().top - body(card(2)).getBoundingClientRect().bottom };
+        })()`);
+        const folded = await read();
+        await page.evaluate(`document.querySelector('article[data-message="4"] .think-more').click()`);
+        await page.settled();
+        return { folded, opened: await read() };
+    });
+    assert.equal(seen.folded.shortButton, false, 'a short reasoning offers Show more');
+    assert.equal(seen.folded.longButton, true, 'a long reasoning has no Show more');
+    assert.equal(seen.folded.longText, 'Show more');
+    assert.ok(seen.folded.longH < seen.folded.full - 40, 'the long reasoning is not folded');
+    assert.ok(seen.folded.blocks > 1, 'the long reasoning was not sealed into several blocks');
+    assert.equal(seen.folded.column, true, 'the reasoning card is off the label column');
+    assert.ok(seen.folded.gap >= 14, 'the answer sticks to the reasoning (' + seen.folded.gap + ' px)');
+    assert.equal(seen.opened.longText, 'Show less');
+    assert.equal(seen.opened.expanded, 'true');
+    assert.ok(seen.opened.longH >= seen.opened.full - 1, 'Show more does not open the whole reasoning');
+});

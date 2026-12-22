@@ -1711,14 +1711,17 @@
             const time = el('span','tool-time');
             summary.dataset.stepLabel = t('Reasoning');
             summary.append(makeStepMark('running'),name,time);
-            details.append(summary);
+            // The text goes into a card of its own, so the blocks a long
+            // reasoning is sealed into stay one card, with one fold.
+            const body = el('div','think-body');
+            details.append(summary, body);
             details.dataset.started = String(Date.now());
             record.article.append(details);
             record.thinking = details;
             startStep(record,details);
             flowTurn(record);
             record.mode = 'text';
-            moveBody(record, details);
+            moveBody(record, body);
         } else if (event === '/think') {
             closeThinking(record);
             moveBody(record, record.article);
@@ -1874,12 +1877,40 @@
         stamp(record.ignoredCall.time, Date.now() - record.ignoredCall.started);
         record.ignoredCall = null;
     }
+    // Finished reasoning shows its first lines and fades, like the output of
+    // a tool: the answer stays close to the prompt, and Show more opens the
+    // rest. Rewrapping, a block loaded back and a font change measure again.
+    function measureThinking(body) {
+        const details = body.parentElement;
+        if (!details || details.classList.contains('think-open')) return;
+        body.toggleAttribute('data-long', !details.classList.contains('live') && body.scrollHeight > body.clientHeight + 1);
+    }
+    const thinkingObserver = new ResizeObserver(entries => { for (const entry of entries) measureThinking(entry.target); });
+    function foldThinking(details) {
+        const body = details.querySelector(':scope > .think-body');
+        if (!body || details.querySelector(':scope > .think-more')) return;
+        const more = el('button','think-more');
+        more.type = 'button';
+        more.textContent = t('Show more');
+        more.setAttribute('aria-expanded','false');
+        more.addEventListener('click', () => {
+            const open = !details.classList.contains('think-open');
+            details.classList.toggle('think-open', open);
+            more.textContent = t(open ? 'Show less' : 'Show more');
+            more.setAttribute('aria-expanded', String(open));
+            if (!open) { measureThinking(body); if (body.getBoundingClientRect().top < 0) details.scrollIntoView({block:'nearest'}); }
+        });
+        body.after(more);
+        thinkingObserver.observe(body);
+        measureThinking(body);
+    }
     function closeThinking(record) {
         if (!record.thinking) return;
         stamp(record.thinking.querySelector('.tool-time'), Date.now() - Number(record.thinking.dataset.started));
         record.thinking.classList.remove('live');
         setStepState(record.thinking,'done');
         markEmpty(record.thinking);
+        foldThinking(record.thinking);
         endIgnoredCall(record);
         record.thinking = null;
     }
