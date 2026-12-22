@@ -265,7 +265,7 @@ main{padding:4px 12px;min-height:0;flex:1;scrollbar-width:thin}
     text-decoration: none;
 }
 .message[data-role=user] .prompt-toggle:focus-visible { outline-offset: -2px; }
-.message[data-role=user] .prompt-toggle svg { flex: none; margin-inline: 1px; }
+.message[data-role=user] .prompt-toggle svg { flex: none; margin-inline: 1px; transition: rotate .16s ease; }
 .message[data-role=user].prompt-expanded .prompt-toggle svg { rotate: 180deg; }
 footer{margin:4px 12px 12px;padding:8px;border:1px solid var(--line);border-radius:20px;background:var(--composer-surface);box-shadow:0 2px 8px #0001}
 footer:focus-within{border-color:color-mix(in srgb,currentColor 30%,transparent)}
@@ -647,7 +647,7 @@ body.vscode-high-contrast .message details.thinking > .think-body, body.vscode-h
 #review { container-type: inline-size; }
 .changes-head { display: flex; align-items: center; gap: 6px; min-height: 26px; }
 #changes-toggle { flex: 1; min-width: 0; display: flex; align-items: center; gap: 7px; background: transparent; border: 0; padding: 0 2px; color: var(--vscode-foreground); font-weight: 600; text-align: start; }
-#changes-toggle .chev { width: 6px; height: 6px; flex: none; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: rotate(-45deg); margin-inline: 2px; }
+#changes-toggle .chev { width: 6px; height: 6px; flex: none; box-sizing: border-box; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: rotate(-45deg); margin-inline: 2px; }
 #changes-toggle[aria-expanded="true"] .chev { transform: rotate(45deg); }
 /* The title gives way before the icons do: it ellipsizes instead of
    sliding under the eye, and the words go before the icons. */
@@ -680,13 +680,15 @@ body.vscode-high-contrast .message details.thinking > .think-body, body.vscode-h
 #context-meter[data-level="mid"] #context-fill { stroke: var(--vscode-editorWarning-foreground, #cca700); }
 #context-meter[data-level="high"] #context-fill { stroke: var(--vscode-errorForeground, #f85149); }
 
-.message details.tool > summary::after, .message details.thinking > summary::after { content: ""; width: 5px; height: 5px; flex: none; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); opacity: 0; margin-inline-start: 2px; }
-.message details.tool > summary:hover::after, .message details.thinking > summary:hover::after, .message details[open].tool > summary::after, .message details[open].thinking > summary::after { opacity: .7; }
+.message details.tool > summary::after, .message details.thinking > summary::after { content: ""; width: 6px; height: 6px; flex: none; box-sizing: border-box; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); opacity: .5; margin-inline: 2px 4px; }
+/* Every row that opens shows its chevron, pointing right while closed and
+   down while open, as the list of changes does; hover brings it forward. */
+.message details.tool > summary:hover::after, .message details.thinking > summary:hover::after, .message details[open].tool > summary::after, .message details[open].thinking > summary::after { opacity: .85; }
 .message details[open].tool > summary::after, .message details[open].thinking > summary::after { transform: rotate(45deg); }
 
 /* A block with nothing to show reads as a plain row. */
 .message details.empty > summary { cursor: default; }
-.message details.empty > summary::after { display: none; }
+.message details.empty > summary::after { visibility: hidden; }
 /* Blank lines: one gap at most, none at the edges of a block. */
 .message p:empty + p:empty,
 .message details + .render-block > p:empty:first-child,

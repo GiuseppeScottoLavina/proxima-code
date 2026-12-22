@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Every row that opens shows its chevron, also while closed: commands and reasoning used to show it only under the pointer. It points right while closed and turns down as the row opens, like the list of changes; the chevron of a long prompt now turns as well instead of jumping. Rows that do not open keep the chevron's room, so the check marks line up.
+
 - The whole output of a command can be read: an open row whose output is longer than its box offers **Show more**, which opens the box in place, and **Open in editor**, which puts the full output in an editor tab to search and copy.
 - One 12 px gutter for the whole panel: the header, the conversation, the changes, the statistics and the composer now line up. The composer row sits closer to the text.
 

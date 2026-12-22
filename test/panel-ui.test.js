@@ -841,7 +841,7 @@ test('reasoning is upright, and an empty reasoning is a static row', { skip }, a
             return { empty: d.classList.contains('empty'), open: d.open, fontStyle: block ? getComputedStyle(block).fontStyle : '',
                 heading: !!d.querySelector('p.heading'), link: !!d.querySelector('a.file-ref'), tabIndex: summary.tabIndex,
                 disabled: summary.getAttribute('aria-disabled'), cursor: getComputedStyle(summary).cursor,
-                chevron: getComputedStyle(summary, '::after').display };
+                chevron: getComputedStyle(summary, '::after').visibility };
         })`);
     });
     assert.equal(seen.length, 2);
@@ -855,7 +855,8 @@ test('reasoning is upright, and an empty reasoning is a static row', { skip }, a
     assert.equal(empty.tabIndex, -1, 'an empty reasoning stays in the Tab order');
     assert.equal(empty.disabled, 'true');
     assert.equal(empty.cursor, 'default');
-    assert.equal(empty.chevron, 'none');
+    // No chevron to see, but its room is kept so the marks of the rows line up.
+    assert.equal(empty.chevron, 'hidden');
 });
 
 // Steps stay on the rail as they end: nothing folds them away, while the turn
@@ -1176,6 +1177,9 @@ test('long command output opens in place or in an editor', { skip }, async () =>
             messages: [{ id: 41, role: 'user', text: 'Run' }, { id: 42, role: 'assistant', text }] };
         await page.evaluate(`window.dispatchEvent(new MessageEvent('message', { data: ${JSON.stringify(sync)} }))`);
         await page.waitFor('two tools', `document.querySelectorAll('article[data-message="42"] details.tool').length === 2`, 5000);
+        // Closed, the row already shows that it opens: its chevron points right.
+        const closed = await page.evaluate(`(() => { const s = getComputedStyle(document.querySelectorAll('article[data-message="42"] details.tool')[1].querySelector('summary'), '::after');
+            return { opacity: Number(s.opacity), visibility: s.visibility, transition: s.transitionProperty }; })()`);
         await page.evaluate(`document.querySelectorAll('article[data-message="42"] details.tool').forEach(d => d.open = true)`);
         await page.settled();
         const bars = await page.evaluate(`[...document.querySelectorAll('details.tool > .more-bar')].map(b => b.checkVisibility())`);
@@ -1187,8 +1191,10 @@ test('long command output opens in place or in an editor', { skip }, async () =>
         await page.settled();
         const after = await page.evaluate(`({ h: ${body}.getBoundingClientRect().height, full: ${body}.scrollHeight,
             label: document.querySelectorAll('article[data-message="42"] details.tool')[1].querySelector('.more-bar button').textContent })`);
-        return { bars, posted, before, after };
+        return { closed, bars, posted, before, after };
     });
+    assert.ok(seen.closed.opacity >= .4 && seen.closed.visibility === 'visible', 'a closed command hides its chevron');
+    assert.match(seen.closed.transition, /transform/, 'the chevron does not turn when the row opens');
     assert.deepEqual(seen.bars, [false, true], 'the bar shows under a short output, or not under a long one');
     assert.deepEqual(seen.posted.map(m => [m.id, m.ordinal]), [[42, 1]], 'Open in editor did not ask for the second run of the reply');
     assert.ok(seen.before < seen.after.full - 100, 'the long output was not in a box of limited height');
