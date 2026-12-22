@@ -2,13 +2,13 @@
 const vscode = require('vscode');
 const {loadHistory,checkpoint,recentTranscript,messageText,removeCheckpoint,placeChat,renameCheckpoint,savedContext}=require('./history');
 const path = require('node:path');
-const {directProfile,absolute,visionEncoder,visionArgs,readableFolders} = require('./installation');
+const {directProfile,absolute,dsparkOptions,visionEncoder,visionArgs,readableFolders} = require('./installation');
 const fs = require('node:fs/promises');
 const { stripVTControlCharacters } = require('node:util');
 const {StreamParser,TurnActivity,visibleText,excerptText,answerText}=require('./activity');
 const {checkSetup,isConfigured}=require('./setup');
 const {watchProcess}=require('./monitor');
-const {fieldsFor,overrides,readSaved,tuningArgs}=require('./tuning');
+const {fieldsFor,overrides,readSaved,modelArgs}=require('./tuning');
 const { launchCommand, AgentSession, MODES, PROFILES, resolveLauncher } = require('./runtime');
 const { captureWorkspace, compareWorkspace, lineStats } = require('./diffs');
 const { panelHtml } = require('./panel');
@@ -423,6 +423,8 @@ function activate(context) {
         // has no vision and the engine refuses to start when it gets one.
         const encoder = await visionEncoder(config(),key,profile.modelFile && path.dirname(profile.modelFile));
         if (encoder.error) throw Error(t('Vision encoder: ')+encoder.error);
+        const tuning = readSaved(key,context.workspaceState.get("tuning."+key,{}));
+        const dspark = key === "deepseek" ? await dsparkOptions(config(),profile.modelFile,tuning) : {};
         // The encoder sits with the models and the pasted files sit under the
         // home, so both are hidden by this setting unless named with the rest.
         const readable = config().get('hideHomeFromAgent',false) ? readableFolders({
@@ -430,6 +432,7 @@ function activate(context) {
             launcher: launcherFile && path.dirname(launcherFile),
             model: profile.modelFile && path.dirname(profile.modelFile),
             encoder: encoder.file && path.dirname(encoder.file),
+            support: dspark.file && path.dirname(dspark.file),
             attachments: attachmentsDir
         }) : undefined;
         const instructions = await readInstructions(cwd,{
@@ -437,8 +440,8 @@ function activate(context) {
             maxBytes: config().get('instructionsBytes',8192)
         }).catch(error=>{ throw Error(t('Project instructions: ')+error.message); });
         return { model:key, launcherDir:dir, ...profile,
-            baseArgs:[...profile.baseArgs, ...visionArgs(key,encoder.file)],
-            cwd, protectedRoot, readable, instructions, vision:encoder.file };
+            baseArgs:[...profile.baseArgs, ...visionArgs(key,encoder.file), ...(dspark.args || [])],
+            cwd, protectedRoot, readable, instructions, vision:encoder.file, dspark:dspark.file, tuning };
     }
     function diffUris(index) {
         const { relativePath, before, after } = changes[index];
@@ -709,7 +712,7 @@ function activate(context) {
     }
     async function launch(key, native=false, restart=false, keepChat=false, options={}) {
         if (!key) {
-            const choice=await vscode.window.showQuickPick(Object.entries(PROFILES).map(([id,p])=>({id,label:p.label,description:id==='qwen'?t('Fast Code · MTP · 8K context'):id==='mistral'?t('MTP · Vision · 8K context'):t('SSD · 24 GiB expert cache · 16K context')})),{placeHolder:t('Choose a local model')});
+            const choice=await vscode.window.showQuickPick(Object.entries(PROFILES).map(([id,p])=>({id,label:p.label,description:id==='qwen'?t('Fast Code · 8K context'):id==='mistral'?t('Vision · 8K context'):t('SSD · 24 GiB expert cache · 16K context')})),{placeHolder:t('Choose a local model')});
             key=choice?.id;
             if (!key) return;
         }
@@ -741,13 +744,14 @@ function activate(context) {
         if (opt.readable) log.appendLine('Agent file reads limited to the project (proxima.hideHomeFromAgent).');
         visionCache[key] = key==='mistral' || Boolean(opt.vision);
         if (opt.vision) log.appendLine('Vision encoder: '+opt.vision);
+        if (opt.dspark) log.appendLine('DSpark support: '+opt.dspark);
         if (opt.protectedRoot) showNotice(t("Read-only ds4 checkout · outbound network disabled for this session."));
-        const tuning=context.workspaceState.get('tuning.'+key,{});
+        const tuning=opt.tuning;
         // The last check before a process appears: a Stop that arrived while the
         // old agent was closing must not be answered with a new agent starting.
         if (asked !== stopAsked) return;
         if (native) {
-            const cmd=launchCommand(opt.launcher,[...opt.baseArgs,...tuningArgs(key,tuning)],{protectedRoot:opt.protectedRoot,mode,cwd:opt.cwd,readable:opt.readable});
+            const cmd=launchCommand(opt.launcher,modelArgs(key,opt.baseArgs,tuning),{protectedRoot:opt.protectedRoot,mode,cwd:opt.cwd,readable:opt.readable});
             const nativeTerminal = vscode.window.createTerminal({name:'Proxima · '+PROFILES[key].label,cwd:opt.cwd,shellPath:cmd.executable,shellArgs:cmd.args,env:opt.env,isTransient:true});
             runningVision = key==='mistral' || Boolean(opt.vision);
             terminal=nativeTerminal; termState={phase:'terminal',model:key,cwd:opt.cwd,pid:null,detail:t('Interactive session in the integrated terminal')};

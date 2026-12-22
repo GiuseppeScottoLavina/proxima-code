@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
-const {directProfile, readableFolders} = require('../src/installation');
+const {directProfile, dsparkOptions, readableFolders} = require('../src/installation');
 const {AgentSession} = require('../src/runtime');
 
 test('a configured binary receives the selected GGUF and shader paths in the project cwd', async t => {
@@ -31,8 +31,8 @@ test('a configured binary receives the selected GGUF and shader paths in the pro
     await ready;
     await session.stop();
     const args=output.trim().split('\n');
-    assert.deepEqual(args.slice(0,14),[dir,shader,'--metal','--model',weights,'--ctx','8192','--prefill-chunk','1024','--temp','0','--mtp','--non-interactive','-sys']);
-    assert.match(args[14],/Session mode: Edit/);
+    assert.deepEqual(args.slice(0,13),[dir,shader,'--metal','--model',weights,'--ctx','8192','--prefill-chunk','1024','--temp','0','--non-interactive','-sys']);
+    assert.match(args[13],/Session mode: Edit/);
     settings.qwenModel='missing.gguf';
     await assert.rejects(directProfile(config,'qwen'),/qwenModel/);
 });
@@ -59,4 +59,39 @@ test('a protected session keeps the engine, the models and the copies readable',
     assert.deepEqual(readableFolders({ home, runtime: '/opt/ds4' }), [
         '/opt/ds4', '/Users/you/.ds4', '/Users/you/.gitconfig', '/Users/you/.gitignore_global'
     ]);
+});
+
+test('DSpark resolves a matching support file only when enabled and guards resident memory', async t => {
+    const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'proxima-dspark-')));
+    t.after(()=>fs.rm(dir,{recursive:true,force:true}));
+    const target = path.join(dir,'target.gguf');
+    const draft = path.join(dir,'DeepSeek-V4-Flash-DSpark-support-0731.gguf');
+    const values = {modelsDirectory:dir,deepseekDsparkModel:path.basename(draft)};
+    const config = {get:key=>values[key]};
+    assert.deepEqual(await dsparkOptions(config,target,{}),{});
+    await assert.rejects(dsparkOptions(config,target,{dspark:1,cache:0}),/deepseekDsparkModel/);
+    const gguf = architecture => {
+        const head = Buffer.alloc(24);
+        head.write('GGUF');
+        head.writeUInt32LE(3,4);
+        head.writeBigUInt64LE(1n,16);
+        const str = text => {
+            const bytes = Buffer.from(text);
+            const size = Buffer.alloc(8);
+            size.writeBigUInt64LE(BigInt(bytes.length));
+            return Buffer.concat([size,bytes]);
+        };
+        return Buffer.concat([head,str('general.architecture'),Buffer.from([8,0,0,0]),str(architecture)]);
+    };
+    await fs.writeFile(target,gguf('deepseek4'));
+    await fs.writeFile(draft,gguf('deepseek4-dspark'));
+    await assert.rejects(dsparkOptions(config,target,{dspark:1}),/resident weights/);
+    await assert.rejects(dsparkOptions(config,target,{dspark:1,cache:0},100),/exceed installed RAM/);
+    assert.deepEqual(await dsparkOptions(config,target,{dspark:1,cache:0},1000),{file:draft,args:['--dspark','--mtp-model',draft]});
+    const v41 = path.join(dir,'DeepSeek-V4.1-Flash-DSpark.gguf');
+    await fs.writeFile(v41,gguf('deepseek41-dspark'));
+    values.deepseekDsparkModel = v41;
+    await assert.rejects(dsparkOptions(config,target,{dspark:1,cache:24}),/families differ/);
+    await fs.writeFile(target,gguf('deepseek41'));
+    assert.deepEqual(await dsparkOptions(config,target,{dspark:1,cache:24},70),{file:v41,args:['--dspark','--mtp-model',v41]});
 });

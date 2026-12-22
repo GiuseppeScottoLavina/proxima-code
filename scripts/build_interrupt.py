@@ -188,9 +188,20 @@ replace('            queue.len == 0 && worker_is_idle(&worker))\n            bre
                 agent_panel_save(&worker);
             break;
         }""")
+# Custom launchers may include --mtp before the panel's arguments.
+replace('        } else if (!strcmp(arg, "--mtp")) {',
+        '        } else if (!strcmp(arg, "--no-mtp")) {\n'
+        '            c.engine.glm_mtp = false;\n'
+        '            c.engine.glm_mtp_timing = false;\n'
+        '        } else if (!strcmp(arg, "--mtp")) {')
+# A custom DeepSeek launcher can set the streaming flag before the panel.
+replace('        } else if (!strcmp(arg, "--ssd-streaming")) {',
+        '        } else if (!strcmp(arg, "--no-ssd-streaming")) {\n'
+        '            c.engine.ssd_streaming = false;\n'
+        '        } else if (!strcmp(arg, "--ssd-streaming")) {')
 # Live activity events for the panel, written inline on stdout so they stay
 # ordered with the text: ESC ] 7770 ; <event> BEL. Enabled by PROXIMA_SESSIONS.
-replace('static void renderer_set_grey(agent_token_renderer *r) {',
+replace('static void renderer_reset_color(agent_token_renderer *r) {',
         """static void agent_panel_event(agent_worker *w, const char *event) {
     static int enabled = -1;
     if (enabled < 0) enabled = getenv("PROXIMA_SESSIONS") != NULL;
@@ -292,11 +303,11 @@ static void agent_panel_result(char *event, size_t size, int index, const char *
     }
 }
 
-static void renderer_set_grey(agent_token_renderer *r) {""")
-replace('            sr->in_think = true;\n            sr->renderer->in_think = true;\n',
-        '            sr->in_think = true;\n            sr->renderer->in_think = true;\n            agent_panel_think_open(sr->renderer->worker);\n')
-replace('            sr->in_think = false;\n            sr->renderer->in_think = false;\n',
-        '            sr->in_think = false;\n            sr->renderer->in_think = false;\n            agent_panel_think_close(sr->renderer->worker);\n')
+static void renderer_reset_color(agent_token_renderer *r) {""")
+replace('            sr->in_think = true;\n            i += strlen(think_open);',
+        '            sr->in_think = true;\n            agent_panel_think_open(sr->renderer->worker);\n            i += strlen(think_open);')
+replace('            renderer_end_thinking(sr->renderer);\n            sr->post_think_gap',
+        '            renderer_end_thinking(sr->renderer);\n            agent_panel_think_close(sr->renderer->worker);\n            sr->post_think_gap')
 replace('            .in_think = in_think,\n        };\n        agent_edit_upto_forcer upto_forcer = {0};',
         '            .in_think = in_think,\n        };\n        if (in_think) agent_panel_think_open(w);\n        agent_edit_upto_forcer upto_forcer = {0};')
 # The names go in an OSC record. An unknown tool can have a model-supplied
@@ -405,8 +416,8 @@ static void agent_panel_mistral_header(agent_worker *w, const agent_tool_call *c
         prompt_text = xrealloc(prompt_text, used + sizeof(evidence));
         memcpy(prompt_text + used, evidence, sizeof(evidence));
     }''')
-replace('    if (r->log_only) return;\n    if (!r->format_markdown || r->in_think) {',
-        '    if (r->log_only) return;\n    if (r->in_think) agent_panel_think_char(c);\n    if (!r->format_markdown || r->in_think) {')
+replace('    if (r->log_only) return;\n    if (!r->format_markdown || (r->in_think && !r->use_color)) {',
+        '    if (r->log_only) return;\n    if (r->in_think) agent_panel_think_char(c);\n    if (!r->format_markdown || (r->in_think && !r->use_color)) {')
 # A tool call written inside the reasoning is hidden and not run: say so.
 replace('    if (ignored) sr->dsml_in_think = true;\n    sr->dsml_start_len = 0;',
         '    if (ignored) sr->dsml_in_think = true;\n    if (ignored) agent_panel_event(sr->renderer->worker, "think-tool");\n    sr->dsml_start_len = 0;')

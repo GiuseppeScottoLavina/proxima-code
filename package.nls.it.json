@@ -24,6 +24,7 @@
   "qwenModel.description": "File GGUF di Qwen3.8 Flash Next, assoluto o relativo a modelsDirectory.",
   "qwenVisionModel.description": "Encoder di visione per Qwen3.8 Flash Next, assoluto o relativo a modelsDirectory. Se vuoto viene cercato in modelsDirectory; senza, Qwen risponde solo a testo e non apre le immagini.",
   "deepseekModel.description": "File GGUF di DeepSeek V4 Flash, assoluto o relativo a modelsDirectory.",
+  "deepseekDsparkModel.description": "GGUF di supporto DSpark compatibile con DeepSeek, assoluto o relativo a modelsDirectory. Usato solo quando DSpark è attivo nelle impostazioni del modello.",
   "mistralModel.description": "File GGUF di Mistral 5 Nano, assoluto o relativo a modelsDirectory. Il valore predefinito è la variante bilanciata per 64 GB, con visione integrata.",
   "maxResponseCharacters.markdownDescription": "Numero massimo di caratteri mostrati per ogni risposta. `0` significa nessun limite. Le chat salvate conservano sempre la risposta completa.",
   "language.description": "Lingua del pannello Proxima. «Automatica» segue la lingua di VS Code, se supportata. Ricarica la finestra dopo aver cambiato questa impostazione.",

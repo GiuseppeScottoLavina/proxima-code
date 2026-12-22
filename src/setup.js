@@ -5,7 +5,7 @@ const fs = require('node:fs/promises');
 const {constants} = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const {absolute, visionEncoder} = require('./installation');
+const {absolute, dsparkOptions, visionEncoder} = require('./installation');
 
 const GB = 1024 ** 3;
 const size = bytes => (bytes / GB).toLocaleString('en', {maximumFractionDigits:1}) + ' GB';
@@ -102,6 +102,15 @@ async function checkSetup(config, host = {}) {
     }
     // With no usable model, nothing can start: an unset profile is then an error too.
     if (!anyModel) for (const item of items) if (item.label.endsWith(' model')) item.status = 'error';
+
+    if (config.get('deepseekDsparkModel')) {
+        try {
+            const support = await dsparkOptions(config, undefined, {dspark:1, cache:0});
+            add('ok', 'DeepSeek DSpark support', size((await fs.stat(support.file)).size) + ' · ' + support.file, 'deepseekDsparkModel');
+        } catch {
+            add('warn', 'DeepSeek DSpark support', 'Optional support file missing. Configure a matching GGUF before enabling DSpark.', 'deepseekDsparkModel');
+        }
+    }
 
     // The vision encoder is optional, and the extension never downloads it:
     // without it Qwen answers in text only, so a missing file is a note.

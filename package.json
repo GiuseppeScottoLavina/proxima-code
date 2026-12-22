@@ -270,6 +270,12 @@
           "default": "",
           "description": "%deepseekModel.description%"
         },
+        "proxima.deepseekDsparkModel": {
+          "type": "string",
+          "scope": "machine",
+          "default": "DeepSeek-V4-Flash-DSpark-support-0731.gguf",
+          "description": "%deepseekDsparkModel.description%"
+        },
         "proxima.mistralModel": {
           "type": "string",
           "scope": "machine",

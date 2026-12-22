@@ -8,7 +8,7 @@ The stock agent already provides the first two stderr markers and the stdin fram
 python3 scripts/build_interrupt.py /absolute/path/to/ds4 --patch docs/proxima-protocol.patch
 ```
 
-`docs/proxima-protocol.patch` is that diff for upstream revision `e87db232f5a69b99e62ae00e659d3d18ff6b69d3`. A weekly CI job applies the patch to the latest upstream revision and compiles it (`build_interrupt.py --check`).
+`docs/proxima-protocol.patch` is that diff for upstream revision `dd23541a2df726dae82fbba1cbb4fb233a6e5f02`. A weekly CI job applies the patch to the latest upstream revision and compiles it (`build_interrupt.py --check`).
 
 ## Channels
 
@@ -89,6 +89,8 @@ The panel-enabled agent writes events inline on stdout as `ESC ] 7770 ; <event> 
 Tool calls are announced on stdout by lines starting with `🛠️ `, followed by their arguments, for example `edit` diffs as `- ` and `+ ` lines. The stock agent prints these lines too: the panel shows them as tool rows, but without events it cannot tell where a tool's output ends.
 
 Mistral 5 Nano announces validated tool batches before execution. The panel also creates tool cards from run events alone, including older saved conversations. Copy, export and resumed excerpts exclude tool output. Image calls emit the same lifecycle events.
+
+The companion accepts `--no-mtp` and `--no-ssd-streaming` to override flags supplied by custom launchers. DSpark uses the native `--dspark --mtp-model FILE` arguments.
 
 ### Trace lines
 

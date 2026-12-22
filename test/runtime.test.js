@@ -133,7 +133,7 @@ test('reading fragmented UTF-8 and marker lines, input and diagnostics are disti
   await stateWhen(session, s => s.phase === 'ready');
   assert.ok(Number.isSafeInteger(session.state.pid));
   assert.equal(session.state.cwd, cwd);
-  assert.match(out.stderr, /args=\["--fast-code","--non-interactive","-sys","[^"]*Session mode: Edit/);
+  assert.match(out.stderr, /args=\["--fast-code","--no-mtp","--non-interactive","-sys","[^"]*Session mode: Edit/);
   assert.ok(out.stderr.includes('info: +DWARFSTAR_WAITING'));
   assert.throws(() => session.send(' '));
   session.send('first\nline');
