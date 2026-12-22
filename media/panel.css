@@ -437,6 +437,12 @@ footer { position: relative; }
 /* A compact rail derived from the steps already present in the transcript. */
 .chat-turn.flow .message[data-role=assistant]{position:relative;padding-left:20px}
 .chat-turn.flow .message[data-role=assistant]::before{content:"";position:absolute;left:8px;top:0;bottom:0;width:1px;background:var(--px-rail);pointer-events:none}
+/* The rail fades in above the first mark and fades out under the last step
+   instead of stopping on a cut; while the turn runs, it trails off longer, as
+   a line that goes on. The mask works with any colour of the rail. */
+.chat-turn.flow .message[data-role=assistant]::before{--rail-tail:32px;mask-image:linear-gradient(transparent,#000 14px,#000 calc(100% - var(--rail-tail)),transparent);transition:--rail-tail .4s ease}
+#conversation[aria-busy=true] .chat-turn:last-child .message[data-role=assistant]:last-child::before{--rail-tail:72px}
+@property --rail-tail{syntax:"<length>";inherits:false;initial-value:32px}
 .message details>summary,.message .ignored-call,.message .tool-call,.message .meta-row{position:relative}
 .message .step-mark{position:absolute;left:-16px;top:6.5px;width:9px;height:9px;border-radius:50%;box-sizing:border-box;background:var(--px-step-color,var(--px-mark-rest));box-shadow:0 0 0 2px var(--vscode-editor-background);z-index:1}
 /* Every mark sits on the first line of its row, whatever the row wraps into: rows are 22 px, a plain tool-call line is one line high. */
@@ -450,9 +456,9 @@ footer { position: relative; }
 .message .step-mark[data-state=ignored]{--px-step-color:var(--px-mark-rest)}
 .message .step-mark[data-state=neutral]{--px-step-color:var(--px-mark-rest)}
 body.vscode-high-contrast,body.vscode-high-contrast-light{--px-rail:var(--vscode-contrastBorder,var(--vscode-foreground,CanvasText));--px-mark-run:var(--vscode-foreground,CanvasText);--px-mark-pending:var(--vscode-descriptionForeground,CanvasText);--px-mark-ok:var(--vscode-foreground,CanvasText);--px-mark-warn:var(--vscode-editorWarning-foreground,CanvasText);--px-mark-err:var(--vscode-errorForeground,CanvasText);--px-mark-rest:var(--vscode-descriptionForeground,CanvasText)}
-body.vscode-high-contrast .chat-turn.flow .message[data-role=assistant]::before,body.vscode-high-contrast-light .chat-turn.flow .message[data-role=assistant]::before{background:var(--vscode-contrastBorder,var(--vscode-foreground,CanvasText))}
+body.vscode-high-contrast .chat-turn.flow .message[data-role=assistant]::before,body.vscode-high-contrast-light .chat-turn.flow .message[data-role=assistant]::before{background:var(--vscode-contrastBorder,var(--vscode-foreground,CanvasText));mask-image:none}
 body.vscode-high-contrast .message .step-mark,body.vscode-high-contrast-light .message .step-mark{background:var(--vscode-foreground,CanvasText);border:1px solid var(--vscode-contrastBorder,CanvasText);box-shadow:0 0 0 2px var(--vscode-editor-background,Canvas)}
-@media(forced-colors:active){.chat-turn.flow .message[data-role=assistant]::before,.message .step-mark{background:CanvasText;border-color:CanvasText}}
+@media(forced-colors:active){.chat-turn.flow .message[data-role=assistant]::before,.message .step-mark{background:CanvasText;border-color:CanvasText}.chat-turn.flow .message[data-role=assistant]::before{mask-image:none}}
 
 /* Syntax highlighting with theme debug-token colours, which every theme defines. */
 .message :is(.tool-command, .diff-text) .tok-k { color: var(--vscode-debugTokenExpression-boolean, #569cd6); }
