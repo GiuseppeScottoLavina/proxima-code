@@ -1,6 +1,6 @@
 <h1 align="center"><img src="media/icon.png" alt="" width="72"><br>Proxima</h1>
 
-<p align="center"><img src="media/hero.png" alt="Proxima in VS Code: the multi-diff editor shows the three files changed in one turn, and the Proxima panel shows the reply, the list of changes and the engine status" width="880"></p>
+<p align="center"><img src="media/hero.png" alt="Proxima in VS Code: the multi-diff editor shows the three files changed in one turn, and the Proxima panel shows the steps of the turn, the reply, the changed files and the engine status" width="880"></p>
 
 <p align="center"><strong>Run a coding agent entirely on your Mac.</strong><br>
 Proxima is a local AI coding agent for VS Code. It runs DeepSeek V4 Flash, Qwen3.8 Flash Next and Mistral 5 Nano offline on Apple silicon through DwarfStar. You get a sandboxed agent, changes you can review and live engine metrics. You need no account and no API key, and your code never leaves the machine.</p>
@@ -41,11 +41,11 @@ The [security model](SECURITY.md) lists every limit. Read and Plan need the [com
 | **Qwen3.8 Flash Next** | The faster one | Embedded multi-token prediction, fully in memory. 8K context |
 | **Mistral 5 Nano** | Vision and agentic coding | Embedded vision and multi-token prediction. 8K context; balanced 64 GB GGUF |
 
-Context, prefill, expert cache and the other settings are kept per project in **Model settings**.
+Context, prefill, expert cache and the other settings are kept per project in **Model settings**, grouped as **Context**, **Memory** and **Performance**, with a switch for every on/off choice. Closing the dialog with unsaved changes asks before discarding them.
 
 **Multi-token prediction (MTP)** in Model settings enables embedded speculation for Qwen3.8 Flash Next and Mistral 5 Nano. The **DSpark speculative decoding** switch for DeepSeek uses a separate, matching support GGUF configured by `proxima.deepseekDsparkModel` (absolute path or relative to Models Directory). Both switches default to disabled and apply at the next launch, including the native terminal. Custom launchers must forward the arguments and use the updated companion for `--no-mtp` and `--no-ssd-streaming`.
 
-For DeepSeek V4 Flash 0731, run `./download_model.sh ds4f-dspark` in the DwarfStar checkout. The default support filename is `DeepSeek-V4-Flash-DSpark-support-0731.gguf`. This model requires fully resident target weights when DSpark is enabled. Choose Disabled for the expert cache only on a Mac with enough RAM for both GGUF files and runtime state. DeepSeek V4.1 Flash supports DSpark with SSD streaming and requires its own compatible support GGUF. See [DwarfStar speculative decoding](https://github.com/antirez/ds4/blob/dd23541a2df726dae82fbba1cbb4fb233a6e5f02/docs/SPECULATIVE_DECODING.md).
+For DeepSeek V4 Flash 0731, run `./download_model.sh ds4f-dspark` in the DwarfStar checkout. The default support filename is `DeepSeek-V4-Flash-DSpark-support-0731.gguf`. This model requires fully resident target weights when DSpark is enabled. Turn off **SSD streaming** only on a Mac with enough RAM for both GGUF files and runtime state. DeepSeek V4.1 Flash supports DSpark with SSD streaming and requires its own compatible support GGUF. See [DwarfStar speculative decoding](https://github.com/antirez/ds4/blob/dd23541a2df726dae82fbba1cbb4fb233a6e5f02/docs/SPECULATIVE_DECODING.md).
 
 
 ## Features

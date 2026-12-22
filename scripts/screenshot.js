@@ -37,9 +37,12 @@ const theme = {
 
 const E = event => '\x1b]7770;' + event + '\x07';
 const live = ['live', 'pressure', 'hot'].includes(process.env.SCENARIO);
-const work = E('events') + E('think') + 'The flag belongs in src/commands/export.js. I will read it, add the branch, then run the tests.\n'.repeat(process.env.LONG_THINK ? 80 : 1) + E('/think') +
+const work = E('events') + E('think') + (process.env.COMPACT ? 'Read export.js, add the branch, run the tests.\n' : 'The flag belongs in src/commands/export.js. I will read it, add the branch, then run the tests.\n').repeat(process.env.LONG_THINK ? 80 : 1) + E('/think') +
   '🛠️ Reading src/commands/export.js 1:200...\n' + E('run 1 read') + E('done 1') +
-  '🛠️ edit src/commands/export.js\n- if (options.csv) {\n+ if (options.json) {\n+   return writeJson(records, output);\n+ }\n+ if (options.csv) {\n' + E('run 1 edit') + E('done 1') +
+  // COMPACT (the README hero) keeps the edit to one change, so the whole turn
+  // fits under the pinned prompt.
+  '🛠️ edit src/commands/export.js\n' + (process.env.COMPACT ? '- // TODO: support more formats\n+ if (options.json) return writeJson();\n'
+    : '- if (options.csv) {\n+ if (options.json) {\n+   return writeJson(records, output);\n+ }\n+ if (options.csv) {\n') + E('run 1 edit') + E('done 1') +
   '🛠️ $ npm test\n' + E('run 1 bash') + 'ok 42 tests passed\n' + (live ? '' : E('done 1'));
 const reply = [
   'I added a `--json` flag to the export command.',
@@ -89,7 +92,7 @@ let html = panelHtml(vscode, webview, media, 'en', 'auto').replace(/<meta http-e
 const css = ':root{' + Object.entries(theme).map(([k, v]) => '--vscode-' + k + ':' + v).join(';') + '}';
 const mock = `<style>${css}</style><script>
 window.acquireVsCodeApi = () => ({
-  getState: () => ({ review: true }), setState() {},
+  getState: () => ({ review: ${!process.env.COMPACT} }), setState() {},
   postMessage(m) { (window.__posted ||= []).push(m.type); if (m.type === 'ready') setTimeout(() => window.postMessage(${JSON.stringify(sync)}, '*'), 0);${process.env.OPEN_TOOLS ? " setTimeout(() => document.querySelectorAll('details').forEach(d => d.open = true), 200);" : ''} }
 });</script>`;
 html = html.replace('</head>', mock + '</head>');
