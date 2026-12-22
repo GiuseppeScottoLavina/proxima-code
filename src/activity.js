@@ -88,6 +88,24 @@ function answerText(text) {
     return excerptText(text).replace(/\n{3,}/g, '\n\n').trim();
 }
 
+// The output of a reply's tool run, counted from 0 in the order the runs
+// start: the text between its run event and its done, without the events the
+// panel draws. A run still going ends at the end of the text so far.
+function toolOutput(text, ordinal) {
+    if (typeof text !== 'string' || !Number.isSafeInteger(ordinal) || ordinal < 0) return undefined;
+    const clean = part => part.replace(EVENT, '').replace(/^\n+/, '').trimEnd();
+    let seen = -1, start = -1, id = '';
+    for (const match of text.matchAll(EVENT)) {
+        const [kind, n] = match[1].split(' ', 2);
+        if (start < 0) {
+            if (kind === 'run' && ++seen === ordinal) { start = match.index + match[0].length; id = n; }
+        } else if ((kind === 'done' && n === id) || kind === 'run' || kind === 'think') {
+            return clean(text.slice(start, match.index));
+        }
+    }
+    return start < 0 ? undefined : clean(text.slice(start));
+}
+
 function toolLabel(line) {
     let label = line.slice(TOOL_PREFIX.length).trim().replace(/\.\.\.$/, '').trim();
     if (label.length > MAX_LABEL) label = label.slice(0, MAX_LABEL - 1) + '…';
@@ -210,4 +228,4 @@ class TurnActivity {
     }
 }
 
-module.exports = { StreamParser, TurnActivity, visibleText, excerptText, answerText, EVENT_PREFIX };
+module.exports = { StreamParser, TurnActivity, visibleText, excerptText, answerText, toolOutput, EVENT_PREFIX };

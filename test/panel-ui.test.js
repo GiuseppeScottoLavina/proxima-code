@@ -1160,3 +1160,38 @@ test('finished reasoning folds when long and opens with Show more', { skip }, as
     assert.equal(seen.opened.expanded, 'true');
     assert.ok(seen.opened.longH >= seen.opened.full - 1, 'Show more does not open the whole reasoning');
 });
+
+// The output of a command lives in a box of limited height. When there is
+// more, the open row says so: Show more opens the box in place and Open in
+// editor asks the host for the whole output of that run, by its order.
+test('long command output opens in place or in an editor', { skip }, async () => {
+    const E = event => '\x1b]7770;' + event + '\x07';
+    const lines = Array.from({ length: 200 }, (_, i) => 'line ' + (i + 1)).join('\n') + '\n';
+    const seen = await withPage({ language: 'en', theme: 'dark', width: 360, height: 900 }, async page => {
+        await page.waitFor('the panel', `document.getElementById('mode-pill').dataset.mode === 'edit'`, 10000);
+        // As the agent writes a round: the calls first, then each run in order.
+        const text = E('events') + '🛠️ $ ls\n🛠️ $ npm test\n' + E('run 1 bash') + 'a.js\n' + E('done 1') + E('run 2 bash') + lines + E('done 2') + 'Done.';
+        const sync = { type: 'sync', configured: true, scrollToEnd: false, dynamicRendering: true, maxResponseCharacters: 0, model: 'deepseek', partial: false,
+            state: { phase: 'ready', model: 'deepseek', mode: 'edit', selectedMode: 'edit', cwd: '/x' }, activity: { kind: 'idle' }, changes: [],
+            messages: [{ id: 41, role: 'user', text: 'Run' }, { id: 42, role: 'assistant', text }] };
+        await page.evaluate(`window.dispatchEvent(new MessageEvent('message', { data: ${JSON.stringify(sync)} }))`);
+        await page.waitFor('two tools', `document.querySelectorAll('article[data-message="42"] details.tool').length === 2`, 5000);
+        await page.evaluate(`document.querySelectorAll('article[data-message="42"] details.tool').forEach(d => d.open = true)`);
+        await page.settled();
+        const bars = await page.evaluate(`[...document.querySelectorAll('details.tool > .more-bar')].map(b => b.checkVisibility())`);
+        await page.evaluate(`(() => { window.__posted = []; document.querySelectorAll('article[data-message="42"] details.tool')[1].querySelectorAll('.more-bar button')[1].click(); })()`);
+        const posted = await page.evaluate(`window.__posted.filter(m => m.type === 'openToolOutput')`);
+        const body = `document.querySelectorAll('article[data-message="42"] details.tool')[1].querySelector('.tool-body')`;
+        const before = await page.evaluate(`${body}.getBoundingClientRect().height`);
+        await page.evaluate(`document.querySelectorAll('article[data-message="42"] details.tool')[1].querySelector('.more-bar button').click()`);
+        await page.settled();
+        const after = await page.evaluate(`({ h: ${body}.getBoundingClientRect().height, full: ${body}.scrollHeight,
+            label: document.querySelectorAll('article[data-message="42"] details.tool')[1].querySelector('.more-bar button').textContent })`);
+        return { bars, posted, before, after };
+    });
+    assert.deepEqual(seen.bars, [false, true], 'the bar shows under a short output, or not under a long one');
+    assert.deepEqual(seen.posted.map(m => [m.id, m.ordinal]), [[42, 1]], 'Open in editor did not ask for the second run of the reply');
+    assert.ok(seen.before < seen.after.full - 100, 'the long output was not in a box of limited height');
+    assert.ok(seen.after.h >= seen.after.full - 1, 'Show more did not open the whole output');
+    assert.equal(seen.after.label, 'Show less');
+});

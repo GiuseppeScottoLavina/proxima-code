@@ -5,7 +5,7 @@ const path = require('node:path');
 const {directProfile,absolute,dsparkOptions,visionEncoder,visionArgs,readableFolders} = require('./installation');
 const fs = require('node:fs/promises');
 const { stripVTControlCharacters } = require('node:util');
-const {StreamParser,TurnActivity,visibleText,excerptText,answerText}=require('./activity');
+const {StreamParser,TurnActivity,visibleText,excerptText,answerText,toolOutput}=require('./activity');
 const {checkSetup,isConfigured}=require('./setup');
 const {watchProcess}=require('./monitor');
 const {fieldsFor,overrides,readSaved,modelArgs}=require('./tuning');
@@ -1230,6 +1230,16 @@ function activate(context) {
         await vscode.env.clipboard.writeText(text);
         post({type:'replyCopied', id});
     }
+    // The whole output of one command or tool, in an editor tab where it can be
+    // searched and copied: the panel shows it in a box of limited height.
+    async function openToolOutput(id, ordinal, kind) {
+        const message=messages.find(item=>item.id===id && item.role==='assistant');
+        if (!message) return;
+        const text=toolOutput(readMessage(message), ordinal);
+        if (text===undefined) return;
+        const document=await vscode.workspace.openTextDocument({content:text, language:kind==='edit'?'diff':'log'});
+        await vscode.window.showTextDocument(document,{preview:true});
+    }
     async function resendLast() {
         const last=[...messages].reverse().find(item=>item.role==='user');
         if (!last) return;
@@ -1592,6 +1602,7 @@ function activate(context) {
                 case 'deleteChat': await actions.deleteChat(m.id);break;
                 case 'exportChat': await actions.exportChat();break;
                 case 'copyMessage': if(Number.isSafeInteger(m.id)) await copyMessage(m.id);break;
+                case 'openToolOutput': if(Number.isSafeInteger(m.id)) await openToolOutput(m.id, m.ordinal, m.kind);break;
                 case 'resend': await queue(()=>resendLast());break;
                 case 'implementPlan': await implementPlan();break;
                 case 'checkSetup': await setupCheck();break;

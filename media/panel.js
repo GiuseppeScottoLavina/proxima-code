@@ -321,6 +321,7 @@
     // Icons in the codicon style, 24 px grid.
     const PATHS = {
         check: 'M4 12l5 5L20 6',
+        open: 'M14 4h6v6 M20 4l-8 8 M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4',
         clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 7.5V12l3 2',
         first: 'M3 12h11 M10 7.5l4.5 4.5-4.5 4.5 M19.5 5v14',
         zap: 'M13 2.5 4.5 14H11l-1 7.5L19.5 10H13z',
@@ -1580,6 +1581,43 @@
         tool.summary.setAttribute('aria-label', tool.summary.dataset.stepLabel);
         return true;
     }
+    // An open tool shows its output in a box of limited height. When there is
+    // more, Show more opens the box in place and Open in editor puts the whole
+    // output in a tab of its own, where it can be searched and copied.
+    function measureTool(body) {
+        const details = body.parentElement;
+        if (!details?.open || details.classList.contains('output-open')) return;
+        body.toggleAttribute('data-long', body.scrollHeight > body.clientHeight + 1);
+    }
+    const toolBodyObserver = new ResizeObserver(entries => { for (const entry of entries) measureTool(entry.target); });
+    function foldTool(tool, record) {
+        const {details, body} = tool;
+        const bar = el('div','more-bar');
+        const more = el('button','more-button');
+        more.type = 'button';
+        more.textContent = t('Show more');
+        more.setAttribute('aria-expanded','false');
+        more.addEventListener('click', () => {
+            const open = !details.classList.contains('output-open');
+            details.classList.toggle('output-open', open);
+            more.textContent = t(open ? 'Show less' : 'Show more');
+            more.setAttribute('aria-expanded', String(open));
+            if (!open) { measureTool(body); if (details.getBoundingClientRect().top < 0) details.scrollIntoView({block:'nearest'}); }
+        });
+        bar.append(more);
+        if (record.events) {
+            const editor = el('button','more-button');
+            editor.type = 'button';
+            editor.innerHTML = glyph('open');
+            editor.append(t('Open in editor'));
+            editor.addEventListener('click', () => {
+                if (tool.ordinal !== undefined) post('openToolOutput', {id: record.id, ordinal: tool.ordinal, kind: details.dataset.kind});
+            });
+            bar.append(editor);
+        }
+        body.after(bar);
+        toolBodyObserver.observe(body);
+    }
     function startTool(record, label, index) {
         flowTurn(record);
         if (!record.events) {
@@ -1634,7 +1672,9 @@
         toolPreviewObserver.observe(preview);
         // An edit restored open from history fires a toggle on insertion too.
         let restoredOpen = details.open && !record.streaming;
+        foldTool(tool, record);
         details.addEventListener('toggle', () => {
+            measureTool(body);
             if (details.open && !restoredOpen && canAnimate())
                 body.animate([{opacity:.5, translate:'0 -2px'}, {opacity:1, translate:'0 0'}],
                     {duration:160, easing:'ease-out', id:'nova-open'});
@@ -1735,6 +1775,8 @@
             if (!record.tools.has(index)) startTool(record, match[2], index);
             const tool = record.tools.get(index);
             tool.ran = true;
+            // The host finds this run's output in the reply by the same count.
+            tool.ordinal = record.runCount = (record.runCount ?? -1) + 1;
             record.activeTool = tool;
             record.lastRun = record.running = index;
             tool.details.classList.add('running');
@@ -1751,6 +1793,7 @@
             // while the record still knows which tool owns that line.
             moveBody(record, record.article);
             updateToolPreview(tool);
+            measureTool(tool.body);
             record.running = 0;
             record.mode = 'text';
             record.activeTool = null;
@@ -1889,7 +1932,7 @@
     function foldThinking(details) {
         const body = details.querySelector(':scope > .think-body');
         if (!body || details.querySelector(':scope > .think-more')) return;
-        const more = el('button','think-more');
+        const more = el('button','more-button think-more');
         more.type = 'button';
         more.textContent = t('Show more');
         more.setAttribute('aria-expanded','false');

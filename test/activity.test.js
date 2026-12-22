@@ -65,3 +65,19 @@ test('Mistral transcripts without headers keep tool output out of copied and res
   assert.equal(answerText(reply), 'Checking.');
   assert.equal(excerptText(reply).trim(), 'Checking.');
 });
+
+test('the output of one tool run comes back from the reply by its order', () => {
+  const { toolOutput } = require('../src/activity');
+  const E = event => '\x1b]7770;' + event + '\x07';
+  const reply = E('events') + E('think') + 'Plan.\n' + E('/think') +
+    '🛠️ $ npm test\n' + E('run 1 bash') + 'ok 1\nok 2\n' + E('done 1 b=10') +
+    '🛠️ $ ls\n' + E('run 2 bash') + 'a.js\n' + E('done 2 b=5') + 'Text.\n' +
+    '🛠️ $ git log\n' + E('run 1 bash') + 'abc\nde';
+  assert.equal(toolOutput(reply, 0), 'ok 1\nok 2');
+  assert.equal(toolOutput(reply, 1), 'a.js');
+  // A new round numbers its runs from 1 again; a run still going ends with the text so far.
+  assert.equal(toolOutput(reply, 2), 'abc\nde');
+  assert.equal(toolOutput(reply, 3), undefined);
+  assert.equal(toolOutput(reply, -1), undefined);
+  assert.equal(toolOutput(undefined, 0), undefined);
+});

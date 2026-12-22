@@ -144,7 +144,9 @@ button.icon:active:enabled,.toolbar button:active:enabled,.compose-actions butto
 .history-row[data-active] .history-actions button:hover{color:var(--vscode-list-activeSelectionForeground,var(--vscode-foreground))}
 .history-actions .glyph{width:16px;height:16px}
 .history-edit{flex:1;min-width:0;box-sizing:border-box;height:28px;padding:0 2px;border:0;border-radius:3px;background:var(--vscode-input-background);color:var(--vscode-input-foreground);font:inherit;outline:1px solid var(--vscode-focusBorder);outline-offset:1px;cursor:text}
-main{padding:4px 14px;min-height:0;flex:1;scrollbar-width:thin}
+/* One gutter for the whole panel: the header title, the conversation, the
+   changes, the statistics and the composer all start 12 px from the edges. */
+main{padding:4px 12px;min-height:0;flex:1;scrollbar-width:thin}
 #empty{height:100%;display:grid;place-items:center;text-align:center;color:var(--vscode-foreground);font-size:clamp(17px,5vw,24px);font-weight:550;letter-spacing:-.035em}
 .message{border:0;padding:10px 0}.message[data-role=user]{background:color-mix(in srgb,currentColor 8%,transparent);width:fit-content;max-width:90%;margin:10px 0 10px auto;padding:8px 12px;border-radius:16px}.message .author{display:none}
 /* A sticky prompt leaves the viewport with its own reply. The cap is a part of
@@ -265,10 +267,10 @@ main{padding:4px 14px;min-height:0;flex:1;scrollbar-width:thin}
 .message[data-role=user] .prompt-toggle:focus-visible { outline-offset: -2px; }
 .message[data-role=user] .prompt-toggle svg { flex: none; margin-inline: 1px; }
 .message[data-role=user].prompt-expanded .prompt-toggle svg { rotate: 180deg; }
-footer{margin:4px 10px 10px;padding:8px;border:1px solid var(--line);border-radius:20px;background:var(--composer-surface);box-shadow:0 2px 8px #0001}
+footer{margin:4px 12px 12px;padding:8px;border:1px solid var(--line);border-radius:20px;background:var(--composer-surface);box-shadow:0 2px 8px #0001}
 footer:focus-within{border-color:color-mix(in srgb,currentColor 30%,transparent)}
 footer textarea{display:block;resize:none;margin:0;width:100%;min-height:33px;max-height:min(180px,32vh);overflow-y:auto;padding:5px 6px 8px;border:0;outline:0;background:transparent;line-height:1.4}
-.compose-actions{justify-content:flex-start;gap:2px;margin-block-start:10px}
+.compose-actions{justify-content:flex-start;gap:2px;margin-block-start:6px}
 #start.primary{color:var(--muted);background:transparent}
 #start:disabled{display:none}
 #send.primary{background:var(--vscode-foreground);color:var(--vscode-sideBar-background);border-radius:50%;min-width:26px;height:26px;min-height:26px}
@@ -563,7 +565,7 @@ body.vscode-light .brand-star{fill:#ef5a36}body.vscode-light .brand-planet{fill:
    which keeps its colour and names the mode in its tooltip. */
 @container compose (max-width: 440px) { #mode-pill select { width: 28px; padding: 0; color: transparent; } #mode-pill .pill-chevron { display: none; } }
 @container compose (max-width: 280px) { #model-pill select { padding-inline-end: 8px; } #model-pill .pill-chevron { display: none; } }
-@container compose (max-width: 240px) { #mode-pill { display: none; } }
+@container compose (max-width: 220px) { #mode-pill { display: none; } }
 #engine-dot[data-state="ready"], #engine-dot[data-state="busy"] { background: var(--vscode-testing-iconPassed, #73c991); }
 #engine-dot[data-state="warn"] { background: var(--vscode-editorWarning-foreground, #cca700); }
 #engine-dot[data-state="loading"] { background: var(--vscode-progressBar-background, #0078d4); animation: dot-pulse 1.2s ease-in-out infinite; }
@@ -595,9 +597,15 @@ body.vscode-light .brand-star{fill:#ef5a36}body.vscode-light .brand-planet{fill:
 .message details.thinking.live > .think-body { border-color: color-mix(in srgb, var(--px-mark-run) 45%, transparent); }
 .message details.thinking:not(.live, .think-open) > .think-body { max-height: calc(8lh + 16px); overflow: hidden; }
 .message details.thinking:not(.live, .think-open) > .think-body[data-long] { mask-image: linear-gradient(#000 calc(100% - 3lh), transparent); }
-.message .think-more { display: none; margin: -2px 0 6px 21px; padding: 1px 6px; min-height: 22px; border: 0; border-radius: 5px; background: transparent; color: var(--vscode-textLink-foreground); font-size: 12px; }
-.message .think-more:hover { background: var(--hover); }
-.message details.thinking:is(.think-open, :has(> .think-body[data-long])) > .think-more { display: inline-flex; align-items: center; }
+.message .more-button { display: inline-flex; align-items: center; gap: 5px; padding: 1px 6px; min-height: 22px; border: 0; border-radius: 5px; background: transparent; color: var(--vscode-textLink-foreground); font-size: 12px; }
+.message .more-button:hover { background: var(--hover); }
+.message .more-button .glyph { width: 13px; height: 13px; }
+.message .think-more { display: none; margin: -2px 0 6px 21px; }
+.message details.thinking:is(.think-open, :has(> .think-body[data-long])) > .think-more { display: inline-flex; }
+/* Under an open tool whose output is longer than its box. */
+.message details.tool > .more-bar { display: none; gap: 2px; margin: -2px 0 6px 21px; }
+.message details.tool[open]:is(.output-open, :has(> .tool-body[data-long])) > .more-bar { display: flex; }
+.message details.tool.output-open > .tool-body { max-height: none; }
 body.vscode-high-contrast .message details.thinking > .think-body, body.vscode-high-contrast-light .message details.thinking > .think-body { border-color: var(--vscode-contrastBorder); background: transparent; }
 @media (prefers-reduced-motion: reduce) { .spinner, #engine-dot, .message details.thinking.live .glyph { animation: none; } }
 
