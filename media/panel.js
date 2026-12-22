@@ -55,6 +55,7 @@
         return Object.hasOwn(map, key) ? Boolean(map[key]) : state.vision;
     };
     const blindModel = () => visionFor() === false;
+    const drawnAttachments = new WeakSet(attachments);
     function drawAttachments() {
         const box = $('attachments');
         box.replaceChildren();
@@ -105,6 +106,11 @@
             };
             chip.append(remove);
             box.append(chip);
+            if (!drawnAttachments.has(item)) {
+                drawnAttachments.add(item);
+                if (canAnimate()) chip.animate([{opacity:.4,translate:'0 3px'},{opacity:1,translate:'0 0'}],
+                    {id:'nova-attachment', duration:160, easing:'ease-out'});
+            }
         }
     }
     /**
@@ -247,12 +253,37 @@
     function setActivity(next) {
         const wasLive = activity && LIVE.has(activity.kind) && activity.kind !== 'loading';
         if (wasLive && next?.kind === 'idle' && next.summary)
-            announce(t('Reply complete') + ' · ' + duration(next.summary.duration) + (next.summary.tools ? ' · ' + next.summary.tools + ' ' + (next.summary.tools === 1 ? t('tool') : t('tools')) : ''));
+            announce((next.summary.interrupted ? t('Turn interrupted') : t('Reply complete')) + ' · ' + duration(next.summary.duration) + (next.summary.tools ? ' · ' + next.summary.tools + ' ' + (next.summary.tools === 1 ? t('tool') : t('tools')) : ''));
         activity = next || undefined;
         const live = activity && LIVE.has(activity.kind);
         if (live && !ticker) ticker = setInterval(() => { renderUsage(); renderProgress(); }, 1000);
         if (!live && ticker) { clearInterval(ticker); ticker = undefined; }
         refreshControls();
+        if (next?.kind === 'idle') showRecap(next.summary, wasLive);
+    }
+    function showRecap(summary, live) {
+        if (summary?.replyId == null || state.phase !== 'ready') return;
+        const record = records.get(String(summary.replyId));
+        if (!record?.assistant || record.recap) return;
+        const stopped = summary.interrupted || record.article.querySelector('[data-meta=interrupted]');
+        const row = el('div','turn-recap');
+        row.dataset.outcome = stopped ? 'interrupted' : 'complete';
+        row.innerHTML = glyph(stopped ? 'stop' : 'check');
+        const text = el('span');
+        text.textContent = (stopped ? t('Turn interrupted') + ' · ' : t('Completed in') + ' ') + duration(summary.duration);
+        row.append(text);
+        const diff = summary.diff;
+        if (diff?.files) {
+            const files = el('span');
+            files.textContent = '· ' + (diff.files === 1 ? t('1 file') : num(diff.files) + ' ' + t('files'));
+            row.append(files, lineCounts(diff.added,diff.removed));
+        }
+        if (diff?.partial) row.append('· ' + t('partial'));
+        record.recap = row;
+        if (record.actions) record.actions.before(row); else record.article.append(row);
+        if (live && canAnimate()) row.animate([{opacity:0,translate:'0 3px'},{opacity:1,translate:'0 0'}],
+            {duration:220, easing:'ease-out', id:'nova-recap'});
+        if (live) requestFollow();
     }
     function renderProgress() {
         const progress = $('launch-progress');
@@ -289,6 +320,7 @@
     const gigabytes = bytes => (bytes / 2**30).toLocaleString(language, {maximumFractionDigits:1, minimumFractionDigits:1}) + ' GB';
     // Icons in the codicon style, 24 px grid.
     const PATHS = {
+        check: 'M4 12l5 5L20 6',
         clock: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 7.5V12l3 2',
         first: 'M3 12h11 M10 7.5l4.5 4.5-4.5 4.5 M19.5 5v14',
         zap: 'M13 2.5 4.5 14H11l-1 7.5L19.5 10H13z',
@@ -755,7 +787,7 @@
         const atEnd = nearEnd();
         draft.style.height='auto';
         draft.style.height=Math.ceil(draft.scrollHeight)+'px';
-        if (atEnd) conversation.scrollTop = conversation.scrollHeight;
+        if (atEnd) requestFollow();
     }
     new ResizeObserver(()=>resizeDraft()).observe(document.documentElement);
     let requestedModel;
@@ -793,7 +825,15 @@
         drawModePill();
         const processing = state.phase === 'busy' ||
             (state.phase === 'ready' && (state.pending || sentDraft !== null));
-        $('turn-spinner').hidden = !processing;
+        const spinner = $('turn-spinner');
+        if (!processing && !spinner.hidden && state.phase === 'ready' && canAnimate()) {
+            const star = el('span','settling-star');
+            star.setAttribute('aria-hidden','true');
+            $('history').append(star);
+            star.animate([{transform:'scale(1)'},{transform:'scale(.15)',opacity:0}],
+                {duration:280,easing:'ease-in',id:'nova-settle'}).finished.then(() => star.remove(), () => star.remove());
+        }
+        spinner.hidden = !processing;
         $('history').hidden = processing;
         if (processing && !$('history-pop').hidden) closeHistory();
         const hasDraft = Boolean(draft.value.trim() || attachments.some(item => item.path));
@@ -823,6 +863,8 @@
         $('status').title = state.pid ? t('Check agent status · PID ') + state.pid : t('Check agent status');
         drawEmpty();
         conversation.setAttribute('aria-busy', String(processing));
+        conversation.toggleAttribute('data-writing', state.phase === 'busy' && activity?.kind === 'writing');
+        updateReturnButton();
         const lastRecord = records.get(lastId);
         const idle = state.phase === 'ready' && !processing && !requestedModel;
         for (const resend of document.querySelectorAll('.message-actions .resend')) resend.disabled = !idle;
@@ -881,19 +923,50 @@
         if (preferred === configured) preferred = null;
         refreshControls();
     }
+    // A scroll event may arrive after another chunk or the review bar has
+    // changed the height. Do not mistake our own scroll for the reader's.
+    let followedTop;
+    function scrollToLatest() {
+        conversation.scrollTop = conversation.scrollHeight;
+        followedTop = conversation.scrollTop;
+    }
     function requestFollow() {
         if (!followScroll || scrollTicket) return;
         scrollTicket = requestAnimationFrame(() => {
             scrollTicket = 0;
-            if (followScroll) conversation.scrollTop = conversation.scrollHeight;
+            if (followScroll) scrollToLatest();
         });
     }
     function nearEnd() {
         return conversation.scrollHeight - conversation.scrollTop - conversation.clientHeight < 40;
     }
+    function updateReturnButton() {
+        const button = $('return-live');
+        const show = state.phase === 'busy' && !followScroll;
+        if (button.hidden === !show) return;
+        button.hidden = !show;
+        if (show && canAnimate()) button.animate([{opacity:0,translate:'0 5px'},{opacity:1,translate:'0 0'}],
+            {duration:160, easing:'ease-out', id:'nova-return'});
+    }
+    // Opening review or an attachment can shorten the visible chat.
+    new ResizeObserver(() => {
+        if (followScroll) requestFollow();
+        else if (nearEnd()) { followScroll = true; updateReturnButton(); }
+    }).observe(conversation);
     conversation.addEventListener('scroll', () => {
-        followScroll = nearEnd();
+        if (!followScroll || conversation.scrollTop !== followedTop) followScroll = nearEnd();
+        followedTop = undefined;
+        updateReturnButton();
     }, {passive:true});
+    button('return-live', event => {
+        followScroll = true;
+        scrollToLatest();
+        if (event.detail === 0) conversation.focus({preventScroll:true});
+        updateReturnButton();
+        const mark = records.get(lastId)?.lastStep?.querySelector('.step-mark[data-state=running]');
+        if (mark && canAnimate()) mark.animate([{translate:'0 16px',opacity:.25},{translate:'0 0',opacity:1}],
+            {duration:220, easing:'ease-out', id:'nova-return-star'});
+    });
 
     // Store only completed render blocks. Keep a measured shell so unloading
     // a block does not move the viewport or the parent turn's sticky prompt.
@@ -945,8 +1018,8 @@
         }
     }
 
-    const cachedTags = new Set(['P','CODE','STRONG','EM','A','DIV','PRE','BUTTON','SPAN']);
-    const cachedClasses = new Set(['tool-line','tool-line add','tool-line del','diff-mark','diff-text','tool-call','heading','codeblock','codehead','list-item','list-item nested','marker','quote','rule','table-row','table-rule','file-ref','tok-c','tok-s','tok-n','tok-k','tok-f','tok-add','tok-del']);
+    const cachedTags = new Set(['P','CODE','STRONG','EM','A','DIV','PRE','SPAN']);
+    const cachedClasses = new Set(['tool-line','tool-line add','tool-line del','diff-mark','diff-text','word-change','code-line','tool-call','heading','codeblock','codehead','list-item','list-item nested','marker','quote','rule','table-row','table-rule','file-ref','tok-c','tok-s','tok-n','tok-k','tok-f','tok-add','tok-del']);
     function restoreBlock(html, element) {
         // Rebuild only nodes the renderer emits. Never insert cached HTML into
         // the live document or restore arbitrary attributes from disk.
@@ -960,6 +1033,10 @@
                 parent.append(makeStepMark(STEP_STATE_TEXT[node.dataset.state] ? node.dataset.state : 'neutral'));
                 return;
             }
+            if (node.tagName==='DIV' && node.className==='codehead') {
+                parent.append(codeHeader(node.dataset.info || '',node.querySelector('[data-numbers]')?.getAttribute('aria-pressed') === 'true'));
+                return;
+            }
             const clean = el(node.localName);
             if (cachedClasses.has(node.className)) clean.className = node.className;
             if (node.tagName==='A') {
@@ -968,11 +1045,6 @@
                     if (/^\d{1,7}$/.test(node.dataset.line || '')) clean.dataset.line = node.dataset.line;
                     clean.title = t('Open in editor');
                 } else if (/^https?:\/\//.test(node.getAttribute('href') || '')) clean.href = node.getAttribute('href');
-            }
-            if (node.tagName==='BUTTON' && node.dataset.copy==='1') {
-                clean.type = 'button';
-                clean.dataset.copy = '1';
-                clean.setAttribute('aria-label',t('Copy code block'));
             }
             parent.append(clean);
             for (const child of node.childNodes) copy(child,clean);
@@ -1080,20 +1152,76 @@
         }
         node.append(line.slice(start));
     }
-    function codeBlock(parent, lang) {
-        const block = el('div','codeblock');
+    function codeHeader(info, numbered) {
         const bar = el('div','codehead');
-        const language = el('span');
-        language.textContent = lang.slice(0, 32) || t('Code');
-        const copy = el('button');
+        bar.dataset.info = info.slice(0,512);
+        const first = bar.dataset.info.split(/\s+/)[0];
+        const explicit = /(?:^|\s)(?:filename|file|title|path)=(?:"([^"]+)"|'([^']+)'|(\S+))/.exec(bar.dataset.info);
+        const path = explicit ? explicit[1] || explicit[2] || explicit[3] :
+            bar.dataset.info.split(/\s+/).find(part => FILE_REF.test(part));
+        const lang = first && first !== path && !first.includes('=') ? first : languageOf(path);
+        const badge = el('span','code-language');
+        const badges = {javascript:'JS',typescript:'TS',python:'PY',rust:'RS',shell:'SH',bash:'SH',html:'<>',json:'{}'};
+        badge.textContent = Object.hasOwn(badges,lang.toLowerCase()) ? badges[lang.toLowerCase()] :
+            (lang ? lang.slice(0,4).toUpperCase() : '</>');
+        badge.setAttribute('aria-hidden','true');
+        const name = el('span','code-name');
+        name.textContent = path ? baseName(path) : lang || t('Code');
+        name.title = bar.dataset.info || t('Code');
+        const numbers = el('button','icon');
+        numbers.type = 'button';
+        numbers.dataset.numbers = '1';
+        numbers.setAttribute('aria-label',t('Toggle line numbers'));
+        numbers.setAttribute('aria-pressed',String(numbered));
+        numbers.title = t('Toggle line numbers');
+        numbers.innerHTML = svg('M4 4h1v5M4 9h2M4 15a1 1 0 0 1 2 0l-2 4h2M10 6h10M10 12h10M10 18h10');
+        const copy = el('button','icon');
         copy.type = 'button';
         copy.dataset.copy = '1';
-        copy.textContent = t('Copy');
-        copy.setAttribute('aria-label', t('Copy code block'));
+        copy.title = t('Copy code block');
+        copy.innerHTML = ICON_COPY;
+        copy.setAttribute('aria-label',copy.title);
+        bar.append(badge,name,numbers,copy);
+        return bar;
+    }
+    // Split token spans only on demand. Newlines remain literal text and
+    // CSS counters never enter the clipboard, even with wrapped lines.
+    function numberCode(code) {
+        if (code.querySelector('.code-line')) return;
+        const fragment = document.createDocumentFragment();
+        let row = el('span','code-line');
+        for (const token of code.childNodes) {
+            const lines = token.textContent.split('\n');
+            for (let i=0;i<lines.length;i++) {
+                if (i) {
+                    fragment.append(row,'\n');
+                    row = el('span','code-line');
+                }
+                if (!lines[i]) continue;
+                if (token.nodeType === Node.TEXT_NODE) row.append(lines[i]);
+                else {
+                    const part = token.cloneNode(false);
+                    part.textContent = lines[i];
+                    row.append(part);
+                }
+            }
+        }
+        if (row.hasChildNodes()) fragment.append(row);
+        code.replaceChildren(fragment);
+    }
+    function finishCode(record) {
+        if (!record.code) return;
+        window.highlightCodeBlock?.(record.code, record.lang);
+        record.code.closest('.codeblock').querySelector('[data-numbers]').disabled = false;
+        record.code = null;
+    }
+    function codeBlock(parent, info) {
+        const block = el('div','codeblock');
+        const bar = codeHeader(info,false);
+        bar.querySelector('[data-numbers]').disabled = true;
         const pre = el('pre');
         const code = el('code');
         pre.append(code);
-        bar.append(language, copy);
         block.append(bar, pre);
         parent.append(block);
         return code;
@@ -1114,6 +1242,74 @@
             }
         }
         (record.previewText || record.preview).appendData(text);
+    }
+    function lineCounts(added, removed) {
+        const node = el('span','line-counts');
+        const plus = el('span','added'), minus = el('span','removed');
+        plus.textContent = '+' + compactCount(added);
+        minus.textContent = '−' + compactCount(removed);
+        node.append(plus,' ',minus);
+        node.title = '+' + num(added) + ' −' + num(removed);
+        return node;
+    }
+    // Compare adjacent minus/plus runs by line. Keep whole-line tints for
+    // large or unrelated lines and wrap only text inside the syntax spans.
+    function wordDiff(before, after) {
+        const split = text => text.match(/[\p{L}\p{M}\p{N}_]+|\s+|[^\s]/gu) || [];
+        if (before.textContent.length > 1200 || after.textContent.length > 1200) return;
+        const a = split(before.textContent), b = split(after.textContent);
+        if (!a.length || !b.length || a.length * b.length > 16000) return;
+        const width = b.length + 1;
+        const lengths = new Uint16Array((a.length + 1) * width);
+        for (let i=a.length-1;i>=0;i--) for (let j=b.length-1;j>=0;j--) {
+            const k = i*width+j;
+            lengths[k] = a[i] === b[j] ? 1 + lengths[k+width+1] : Math.max(lengths[k+width],lengths[k+1]);
+        }
+        if (!lengths[0]) return;
+        const sharedA = new Set(), sharedB = new Set();
+        let i=0, j=0;
+        while (i<a.length && j<b.length) {
+            if (a[i] === b[j]) { sharedA.add(i++); sharedB.add(j++); }
+            else if (lengths[(i+1)*width+j] >= lengths[i*width+j+1]) i++;
+            else j++;
+        }
+        function mark(root, words, shared) {
+            const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+            let word=0, offset=0, node;
+            const nodes = [];
+            while ((node=walker.nextNode())) nodes.push(node);
+            for (const text of nodes) {
+                let start=0, plain=0;
+                const parts = [];
+                while (start < text.length) {
+                    const end = Math.min(text.length, start + words[word].length - offset);
+                    if (!shared.has(word) && words[word].trim()) {
+                        const change = el('span','word-change');
+                        change.textContent = text.data.slice(start,end);
+                        parts.push(text.data.slice(plain,start), change);
+                        plain = end;
+                    }
+                    offset += end-start;
+                    if (offset === words[word].length) { word++; offset=0; }
+                    start = end;
+                }
+                if (parts.length) text.replaceWith(...parts, text.data.slice(plain));
+            }
+        }
+        mark(before,a,sharedA);
+        mark(after,b,sharedB);
+    }
+    function trackEdit(tool, sign, text) {
+        if (sign === '-') {
+            if (tool.previousSign !== '-') tool.minus = [];
+            tool.removed++;
+            if (tool.minus.length < 80) tool.minus.push(text);
+        } else if (sign === '+') {
+            tool.added++;
+            const prior = tool.minus?.shift();
+            if (prior) wordDiff(prior,text);
+        } else tool.minus = undefined;
+        tool.previousSign = sign;
     }
     function finishLine(record, newline) {
         const line = (record.preview ? record.preview.textContent : '').replace(/\r$/, '');
@@ -1143,6 +1339,7 @@
                 if (tool.lang) window.highlightCodeBlock?.(text, tool.lang);
                 row.replaceChildren(mark, text);
             } else row.textContent = line;
+            if (tool?.details.dataset.kind === 'edit') trackEdit(tool, sign, row.lastElementChild);
             if (tool && tool.output.length < PREVIEW_CHARS) {
                 tool.output = (tool.output + (tool.output ? '\n' : '') + line).slice(0, PREVIEW_CHARS);
                 scheduleToolPreview(tool);
@@ -1155,10 +1352,10 @@
                                       fence[1].length >= record.fence.length && !fence[2].trim()))) {
             if (record.preview) record.preview.remove();
             if (record.code) {
-                window.highlightCodeBlock?.(record.code, record.lang);
-                record.code = null;
+                finishCode(record);
             } else {
                 record.lang = fence[2].trim().split(/\s/)[0];
+                if (FILE_REF.test(record.lang)) record.lang = languageOf(record.lang);
                 record.code = codeBlock(record.body, fence[2].trim());
                 record.fence = fence[1];
             }
@@ -1236,7 +1433,7 @@
     // Finish the current line and continue the reply inside another container.
     function moveBody(record, container) {
         if (record.preview) finishLine(record, false);
-        record.code = null;
+        finishCode(record);
         const old = record.body;
         if (old.hasChildNodes()) {
             sealBlock(record);
@@ -1429,7 +1626,7 @@
         // A change is what an edit is for: its diff is open from the start.
         if (info.kind === 'edit') details.open = true;
         record.article.append(details);
-        const tool = {details, summary, head, name, body, status, time, card, command, preview, output:'', previewFrame:0, started: Date.now(),
+        const tool = {details, summary, head, name, body, status, time, card, command, preview, added:0, removed:0, output:'', previewFrame:0, started: Date.now(),
             commandText: info.command || '', lang: languageOf(info.path), wantsPath: !!info.wantsPath, pathNext: !!info.wantsPath && /path=\s*$/.test(label), ran: false};
         if (command) drawCommand(tool);
         record.tools.set(index || record.tools.size + 1, tool);
@@ -1554,6 +1751,12 @@
             record.running = 0;
             record.mode = 'text';
             record.activeTool = null;
+            if (tool.added || tool.removed) {
+                const counts = lineCounts(tool.added,tool.removed);
+                tool.time.before(counts);
+                tool.summary.dataset.stepLabel += ', ' + counts.title;
+                tool.minus = undefined;
+            }
             const result = showResult(tool, match[2] || '');
             const failed = !!tool.details.querySelector('.tool-result.err');
             const interrupted = result?.why === 'interrupted' || tool.details.dataset.state === 'interrupted';
@@ -1656,7 +1859,9 @@
     $('messages').addEventListener('click', event => {
         const summary = event.target instanceof Element && event.target.closest('summary');
         const details = summary?.parentElement;
-        if (details?.matches('details.tool, details.thinking') && !details.open && blockEmpty(details)) event.preventDefault();
+        if (!details?.matches('details.tool, details.thinking')) return;
+        if (!details.open && blockEmpty(details)) event.preventDefault();
+        else details.classList.add('interactive');
     }, true);
     // Durations under 0.1 s come from replayed history and say nothing.
     function stamp(node, ms) {
@@ -1694,7 +1899,7 @@
         const last = records.get(lastId);
         if (!last) return;
         if (last.preview) finishLine(last, false);
-        last.code = null;
+        finishCode(last);
         if (last.thinking) { closeThinking(last); }
         endIgnoredCall(last);
         last.running = 0;
@@ -1940,7 +2145,7 @@
             restore.title = t('Restore file');
             restore.setAttribute('aria-label',t('Restore file')+' '+change.relativePath);
             restore.addEventListener('click',()=>post('revertChange',{path:change.relativePath}));
-            li.append(open, stats, restore);
+            li.append(open, lineCounts(change.added || 0,change.removed || 0), stats, restore);
             files.append(li);
         }
         if (changes.length > 120) {
@@ -1978,6 +2183,18 @@
         node.setAttribute('aria-label', '+' + added + ' −' + removed);
         node.setAttribute('role', 'img');
     }
+    const copyTimers = new WeakMap();
+    function copied(button, text) {
+        announce(text);
+        clearTimeout(copyTimers.get(button));
+        button.dataset.copied = 'true';
+        button.innerHTML = glyph('check');
+        copyTimers.set(button, setTimeout(() => {
+            delete button.dataset.copied;
+            button.innerHTML = ICON_COPY;
+            copyTimers.delete(button);
+        }, 1300));
+    }
     async function copyCode(text) {
         try {
             if (navigator.clipboard) {
@@ -2009,10 +2226,21 @@
             if (action.dataset.resend) post('resend'); else post('copyMessage', {id: Number(action.dataset.copyMessage)});
             return;
         }
+        const numbers = event.target instanceof Element && event.target.closest('button[data-numbers]');
+        if (numbers) {
+            const on = numbers.getAttribute('aria-pressed') !== 'true';
+            if (on) numberCode(numbers.closest('.codeblock').querySelector('code'));
+            numbers.setAttribute('aria-pressed',String(on));
+            // The previous cache entry may predate this choice.
+            const block = blockByElement.get(numbers.closest('.render-block'));
+            if (block) block.saved = false;
+            return;
+        }
         const target = event.target instanceof Element && event.target.closest('button[data-copy]');
         if (!target) return;
         const code = target.closest('.codeblock').querySelector('code');
-        notice(await copyCode(code.textContent) ? t('Code copied.') : t('Select and copy the code block.'));
+        if (await copyCode(code.textContent)) copied(target, t('Code copied.'));
+        else notice(t('Select and copy the code block.'));
     });
     function send(followUp) {
         if (!followUp && state.phase==='busy' && !$('queue-follow-up').hidden) followUp='queue';
@@ -2403,10 +2631,13 @@
                 // with one prompt, where the header would otherwise show the folder.
                 if (data.named) { const head = $('thread-title'); head.dataset.full = String(data.named).slice(0, 80); head.dataset.custom = '1'; drawTitle(); }
                 if (state.phase !== 'busy') finishLast();
+                if (activity?.kind === 'idle') showRecap(activity.summary, false);
                 setChanges(data.changes, data.partial);
                 drawLines(data.lines);
                 followScroll = atEnd;
-                conversation.scrollTop = atEnd ? conversation.scrollHeight : previousTop;
+                updateReturnButton();
+                if (atEnd) scrollToLatest();
+                else conversation.scrollTop = previousTop;
                 break;
             }
             case 'tuning': populateTuning(data);break;
@@ -2414,7 +2645,7 @@
             case 'launchSettled': requestedModel=undefined;refreshControls();break;
             case 'state':
                 applyState(data.state,data.model);
-                if (!['busy','loading'].includes(state.phase)) finishLast();
+                if (!['busy','loading'].includes(state.phase)) { finishLast(); requestFollow(); }
                 break;
             case 'append':
                 message(data,true);
@@ -2445,6 +2676,11 @@
             case 'prefill': prefill = data.progress; renderUsage(); break;
             case 'voice': $('voice').setAttribute('aria-pressed',String(data.active)); $('voice').title=data.active?t('Finish dictation'):t('Start dictation'); refreshControls(); break;
             case 'issue': sentDraft=null;presentIssue(data.text,state.phase==='error');refreshControls();break;
+            case 'replyCopied': {
+                const copy = records.get(String(data.id))?.actions?.querySelector('[data-copy-message]');
+                if (copy) copied(copy, t('Reply copied.'));
+                break;
+            }
             case 'notice':
                 if (!state.followUpPending) sentDraft = null;
                 notice(data.text);

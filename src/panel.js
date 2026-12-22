@@ -96,6 +96,7 @@ function panelHtml(vscode, webview, mediaUri, language = 'en', preference = 'aut
         <div class="issue-actions"><button id="issue-retry" hidden>${attribute(t("Retry"))}</button><button id="issue-logs">${attribute(t("Open Diagnostics"))}</button></div>
     </section>
 </main>
+<div class="return-anchor"><button id="return-live" type="button" aria-controls="conversation" hidden><span aria-hidden="true"></span>${attribute(t("Back to activity"))}${icon('M12 4v16m-6-6 6 6 6-6')}</button></div>
 <section id="review" hidden>
     <div class="changes-head">
         <button id="changes-toggle" type="button" aria-expanded="false" aria-controls="change-list"><span class="chev" aria-hidden="true"></span><span id="change-title"></span><span id="change-stats" class="diffbar"></span></button>

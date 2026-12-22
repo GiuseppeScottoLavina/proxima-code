@@ -53,7 +53,9 @@ test('Nova follows live steps, keeps native speed and does not replay effects fr
         assert.deepEqual(await page.evaluate('starts'), ['nova-travel', 'nova-success', 'nova-line']);
         await send({ type: 'state', state: { phase: 'ready', model: 'deepseek' } });
         assert.equal(await page.evaluate(energy), '');
-        assert.equal(await page.evaluate('getComputedStyle(document.querySelector("footer"),"::before").content'), 'none');
+        await page.waitFor('the composer glow to fade', 'getComputedStyle(document.querySelector("footer"),"::before").opacity === "0"');
+        assert.equal(await page.evaluate('getComputedStyle(document.querySelector("footer"),"::before").animationName'), 'none');
+        assert.ok((await page.evaluate('starts')).includes('nova-settle'));
         await page.evaluate('starts.length=0');
         await send({ type: 'sync', configured: true, state: { phase: 'ready', model: 'deepseek' },
             messages: [{ id: 3, role: 'assistant', text: event('events') + run + 'ok\n' + done +
@@ -89,5 +91,104 @@ test('Nova keeps a static star with reduced motion and retains high-contrast mar
             assert.equal(await page.evaluate('getComputedStyle(' + mark + ',"::before").content'), 'none');
             assert.equal(await page.evaluate('getComputedStyle(' + mark + ').borderStyle'), 'solid');
         }
+    });
+});
+
+test('Return to activity follows new output and keeps the recap visible with review open', { skip }, async () => {
+    await withPage({ ...options, width: 240, height: 640 }, async page => {
+        const { send, append } = await setup(page);
+        const atEnd = '(() => {const c=document.querySelector("main"); return Math.abs(c.scrollTop+c.clientHeight-c.scrollHeight)<2})()';
+        await append(event('events') + 'Line\n'.repeat(120) + run);
+        await page.waitFor('live output at the bottom', atEnd);
+        await page.evaluate('document.querySelector("main").scrollTop=0');
+        await page.waitFor('the floating star', '!document.getElementById("return-live").hidden');
+        await append('ok\n' + done + 'Sintesi');
+        await send({ type:'activity', activity:{ kind:'writing', since:Date.now() } });
+        await page.settled();
+        assert.equal(await page.evaluate('document.querySelector("main").scrollTop'), 0);
+        await page.waitFor('quiet tool row', 'Number(getComputedStyle(document.querySelector("details.tool.done")).opacity)<1');
+        await page.evaluate('document.querySelector("details.tool.done summary").focus({preventScroll:true})');
+        await page.waitFor('focused tool fully legible', 'getComputedStyle(document.querySelector("details.tool.done")).opacity==="1"');
+        const point = await page.rect('document.getElementById("return-live")');
+        await page.click(point.x,point.y);
+        await page.waitFor('live again', atEnd);
+        await append(' completa.\n');
+        await send({ type:'state', state:{ phase:'ready', model:'deepseek' } });
+        const summary = { replyId:3,duration:23000,diff:{files:2, added:128,removed:32,partial:true} };
+        await send({ type:'activity', activity:{kind:'idle',summary} });
+        await send({ type:'activity', activity:{kind:'idle',summary} });
+        await page.evaluate('document.getElementById("changes-toggle").click()');
+        await page.settled();
+        await page.waitFor('review above the composer', atEnd);
+        assert.equal(await page.evaluate('document.getElementById("return-live").hidden'),true);
+        assert.equal(await page.evaluate('document.querySelectorAll(".turn-recap").length'),1);
+        assert.match(await page.evaluate('document.querySelector(".turn-recap").innerText.replace(/\\s+/g," ")'), /Completato in 23 s.*2 file.*\+128 −32.*parziale/);
+        await send({ type:'sync', configured:true,state:{ phase:'ready', model:'deepseek' },
+            activity:{kind:'idle',summary:{replyId:5,duration:1200,interrupted:true}},
+            messages:[{id:5,role:'assistant',text:event('events')+event('interrupted')}] });
+        assert.equal(await page.evaluate('document.querySelector(".turn-recap").dataset.outcome'), 'interrupted');
+        assert.equal(await page.evaluate('document.querySelector(".turn-recap .line-counts")'),null);
+    });
+});
+
+test('edit counts and changed words preserve highlighted text and ignore terminal output', { skip }, async () => {
+    const reply = event('events') + '🛠️ edit src/example.js...\n- const score = price * 2;\n+ const score = cost * 3;\n+ log(score);\n' +
+        event('run 1 edit') + done + run + '- text\n+ text\n' + done;
+    await withPage({ ...options, theme:'light', width:240, reply }, async page => {
+        await page.waitFor('two finished tools', 'document.querySelectorAll("details.tool.done").length===2');
+        const edit = 'document.querySelector("details[data-kind=edit]")';
+        assert.deepEqual(await page.evaluate('[...'+edit+'.querySelectorAll(".word-change")].map(s=>s.textContent)'), ['price','2','cost','3']);
+        assert.deepEqual(await page.evaluate('[...'+edit+'.querySelectorAll(".diff-text")].map(s=>s.textContent)'), ['const score = price * 2;','const score = cost * 3;','log(score);']);
+        assert.equal(await page.evaluate(edit+'.querySelector(".tok-n .word-change").textContent'), '2');
+        assert.equal(await page.evaluate(edit+'.querySelector(".line-counts").innerText'), '+2 −1');
+        assert.equal(await page.evaluate('document.querySelectorAll("details[data-kind=term] .line-counts").length'),0);
+        assert.equal(await page.evaluate('document.querySelector("main").scrollWidth <= document.querySelector("main").clientWidth'), true);
+        await page.evaluate(edit+'.querySelector("summary").click()');
+        await page.waitFor('folded diff', '!'+edit+'.open && '+edit+'.offsetHeight<='+edit+'.querySelector("summary").offsetHeight+1');
+        await page.evaluate(edit+'.querySelector("summary").click()');
+        await page.waitFor('open diff', edit+'.open && '+edit+'.offsetHeight>'+edit+'.querySelector("summary").offsetHeight+1');
+    });
+});
+
+test('code controls survive cache restoration and copy the original code without line numbers', { skip }, async () => {
+    const source = 'const città = "Forlì";\n\n/* a\n   b */\n';
+    const reply = '```js filename="src/example.js"\n' + source + '```\n' + 'Long output.\n'.repeat(260);
+    await withPage({ ...options, width:240, reply }, async page => {
+        await page.waitFor('cached code', 'window.__cacheStores>0 && !document.querySelector(".codeblock")');
+        await page.evaluate('document.querySelector("main").scrollTop=0');
+        await page.waitFor('restored code controls','window.__cacheReads>0 && !!document.querySelector("[data-numbers]")');
+        assert.equal(await page.evaluate('document.querySelector(".code-name").textContent'), 'example.js');
+        await page.evaluate('document.querySelector("[data-numbers]").click()');
+        assert.equal(await page.evaluate('document.querySelectorAll(".code-line").length'), 4);
+        await page.evaluate('document.querySelector("main").scrollTop=document.querySelector("main").scrollHeight');
+        await page.waitFor('numbered block evicted','!document.querySelector(".codeblock")');
+        await page.evaluate('document.querySelector("main").scrollTop=0');
+        await page.waitFor('numbering restored', 'document.querySelector("[data-numbers]")?.getAttribute("aria-pressed")==="true"');
+        assert.equal(await page.evaluate('document.querySelector(".codeblock code").textContent'),source);
+        await page.evaluate('Object.defineProperty(navigator,"clipboard",{value:{writeText:async text=>{window.copiedText=text}}})');
+        await page.evaluate('document.querySelector("[data-copy]").click()');
+        await page.waitFor('successful copy','!!document.querySelector("[data-copy][data-copied]")');
+        assert.equal(await page.evaluate('window.copiedText'),source);
+        await page.evaluate('document.querySelector("[data-numbers]").click()');
+        assert.equal(await page.evaluate('document.querySelector("[data-numbers]").getAttribute("aria-pressed")'),'false');
+        await page.evaluate('document.querySelector("[data-copy-message]").click()');
+        assert.equal(await page.evaluate('!!document.querySelector("[data-copy-message][data-copied]")'),false);
+        await page.evaluate('window.dispatchEvent(new MessageEvent("message",{data:{type:"replyCopied",id:2}}))');
+        assert.equal(await page.evaluate('document.querySelector("[data-copy-message]").dataset.copied'),'true');
+    });
+});
+
+test('only new attachment chips animate and reduced motion keeps them still', { skip }, async () => {
+    await withPage(options, async page => {
+        await page.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'no-preference'}]});
+        const { send } = await setup(page);
+        await send({type:'files',paths:['/tmp/a.js']});
+        await send({type:'files',paths:['/tmp/b.js']});
+        await send({type:'attachmentsGone',paths:['/tmp/a.js']});
+        assert.deepEqual(await page.evaluate('starts'), ['nova-attachment','nova-attachment']);
+        await page.send('Emulation.setEmulatedMedia',{features:[{name:'prefers-reduced-motion',value:'reduce'}]});
+        await send({type:'files',paths:['/tmp/c.js']});
+        assert.equal(await page.evaluate('document.querySelectorAll("#attachments .chip").length'),2);
+        assert.equal(await page.evaluate('starts.length'),2);
     });
 });

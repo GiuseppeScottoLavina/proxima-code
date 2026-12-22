@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Scroll up while Proxima works and use **Back to activity** to follow the reply again. Finished steps dim slightly while the agent writes. The reply ends with its duration and, when available, file and line counts for that turn. Interrupted turns are labelled separately.
+- Edit rows show added and removed line counts and highlight changed words in matching lines. Code blocks show the language and any supplied file name, with optional line numbers that stay out of copies. A check mark confirms a successful copy.
+
 - **Nova** marks the current step with a warm star that moves down the timeline. Successful tools flash green once, and failures leave a red diamond. The composer glows during a turn and brightens with generation speed. Reduce Motion keeps the indicators still, and high-contrast themes keep their own colours and marks.
 
 - DeepSeek Model settings now offer optional DSpark speculation and resident execution. Configure the matching support GGUF with `proxima.deepseekDsparkModel`. DSpark is disabled by default, and Proxima checks resident memory requirements before launch. The 0731 checkpoint requires resident weights, while V4.1 can use SSD streaming with its own support file.

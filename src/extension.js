@@ -497,6 +497,8 @@ function activate(context) {
         if (!turn || turn.finishing) return diffTask;
         const current = turn; current.finishing = true; current.finalizingAt = performance.now(); current.finalizingWall = Date.now();
         lastSummary = activity.summary();
+        // Keep the measurements tied to this reply, even after Keep or Undo.
+        if (lastSummary) Object.assign(lastSummary, { replyId:assistantId, interrupted:!!current.cancelRequested });
         const cpu = turnSystem && system && system.cpu > turnSystem.cpu ? (system.throttledCpu-turnSystem.throttledCpu)/(system.cpu-turnSystem.cpu) : 0;
         const io = turnSystem && system ? ', SSD read '+((system.read-turnSystem.read)/1e9).toFixed(1)+' GB, peak memory '+(turnSystem.peak/1e9).toFixed(1)+' GB, CPU at background priority '+Math.round(cpu*100)+'%' : '';
         if (cpu > 0.05) showNotice(t('macOS ran the agent at background priority for part of this turn, which slows generation. Keep VS Code in the foreground or check Low Power Mode.'));
@@ -511,6 +513,9 @@ function activate(context) {
                 changes = result.changes; partial = result.partial; changesRoot=current.uri.fsPath; liveLines=undefined;
                 lastTurnPrompt = current.prompt || lastTurnPrompt;
                 for (const change of changes) Object.assign(change, lineStats(change.before, change.after));
+                if (lastSummary && current.snapshot) lastSummary.diff = {
+                    files:changes.length, partial, ...changes.reduce(addLines, {added:0, removed:0})
+                };
                 // Keep the turn so the files can go back to before it later, with
                 // only the fields a restore needs: the paths and the two texts.
                 turnStack = pushTurn(turnStack, {
@@ -1221,8 +1226,9 @@ function activate(context) {
         const message=messages.find(item=>item.id===id);
         if (!message) return;
         const text=answerText(readMessage(message));
+        if (!text) return showNotice(t('This reply has no text to copy.'));
         await vscode.env.clipboard.writeText(text);
-        showNotice(text ? t('Reply copied.') : t('This reply has no text to copy.'));
+        post({type:'replyCopied', id});
     }
     async function resendLast() {
         const last=[...messages].reverse().find(item=>item.role==='user');
