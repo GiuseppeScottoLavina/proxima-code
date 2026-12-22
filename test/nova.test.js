@@ -30,6 +30,7 @@ async function setup(page) {
 
 test('Nova follows live steps, keeps native speed and does not replay effects from history', { skip }, async () => {
     await withPage(options, async page => {
+        await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
         const { send, append } = await setup(page);
         await append(event('events') + event('think') + 'Controllo');
         const animation = selector => page.evaluate('getComputedStyle(document.querySelector("' + selector + '")).animationName');

@@ -322,11 +322,18 @@ async function flowMain() {
             })
         };
     };
-    const flat = measure();
+    // Follow the same visible block through both transitions. A closed tool
+    // can also have an empty render block, even at the top of the transcript.
+    const first = article.querySelector(':scope > .render-block');
     const conversation = $('conversation');
-    conversation.scrollTop = conversation.scrollHeight; await wait(120);
-    conversation.scrollTop = 0; await wait(120);
-    article.scrollIntoView({ block: 'start' }); await wait(120);
+    await until('the first line visible', () => first.textContent.includes('Before'), 4000);
+    const flat = measure();
+    conversation.scrollTop = conversation.scrollHeight;
+    await until('the first block unloaded', () => !first.hasChildNodes() && first.style.height, 4000);
+    const reads = window.__cacheReads;
+    conversation.scrollTop = 0;
+    await until('the first block restored', () => window.__cacheReads > reads && first.textContent.includes('Before'), 4000);
+    article.scrollIntoView({ block: 'start' });
     const afterScroll = measure();
     const steps = [...article.querySelectorAll('details.tool, details.thinking, div.ignored-call')];
     report.flow = {
@@ -348,7 +355,6 @@ async function toolRowsMain() {
         const preview = document.querySelector('article[data-message="3"] details.tool .tool-preview');
         return !!preview && preview.textContent.includes('line 6');
     }, 3000);
-    await wait(60);
     const article = document.querySelector('article[data-message="3"]');
     const tool = article.querySelector('details.tool');
     const summary = tool.querySelector(':scope > summary');
@@ -383,10 +389,14 @@ async function toolRowsMain() {
             bodyText: tool.querySelector('.tool-body').textContent
         };
     };
+    const measured = () => preview.clientHeight > 0 && preview.hasAttribute('data-long');
+    await until('the long preview measured', measured, 3000);
     const closed = measure();
-    tool.open = true; await wait(60);
+    tool.open = true;
+    await until('the preview hidden on expansion', () => !preview.clientHeight && !preview.hasAttribute('data-long'), 3000);
     const expanded = measure();
-    tool.open = false; await wait(60);
+    tool.open = false;
+    await until('the long preview measured again', measured, 3000);
     const afterClose = measure();
     report.toolRows = { closed, expanded, afterClose };
     return finish();

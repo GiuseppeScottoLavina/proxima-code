@@ -46,14 +46,22 @@ const reports = skip ? {} : {
     bars850: at('folds', { language: 'en', theme: 'dark', width: 850, height: 300, scrollbars: true }),
     flow: [240, 280, 320].flatMap(width => [
         ['it', 'dark'], ['en', 'light'], ['it', 'vscode-high-contrast'], ['en', 'vscode-high-contrast-light']
-    ].map(([language, theme]) => Object.assign({ width, language, theme },
-        run({ language, theme, width, flow: true })))),
+    ].map(([language, theme]) => ({ width, language, theme, flow: true }))),
     toolRows: [
         [240, 'it', 'dark'], [280, 'en', 'light'],
         [320, 'it', 'vscode-high-contrast'], [240, 'en', 'vscode-high-contrast-light']
-    ].map(([width, language, theme]) => Object.assign({ width, language, theme },
-        run({ language, theme, width, toolRows: true })))
+    ].map(([width, language, theme]) => ({ width, language, theme, toolRows: true }))
 };
+
+// IntersectionObserver and ResizeObserver run on rendered frames. A virtual
+// clock can exhaust the driver's whole budget between two of those frames.
+function renderedReport(options) {
+    return withPage({ ...options, driver: true }, async page => {
+        await page.waitFor('the rendered panel report', '!!document.getElementById("report")', 15000);
+        const result = await page.evaluate('JSON.parse(document.getElementById("report").textContent)');
+        return { ...options, ...result };
+    });
+}
 
 test('the chat list reads as a session list, in Italian', { skip }, () => {
     const list = reports.list.history;
@@ -702,7 +710,7 @@ test('a file the limit throws away is not lost in silence', { skip }, () => {
 // The flow rail is measured with real events, not with a mock DOM. The same
 // fixture covers the flat flow and a scroll through the render cache in both
 // languages and in the high-contrast themes.
-test('the flow rail keeps its marks, labels and geometry', { skip }, () => {
+test('the flow rail keeps its marks, labels and geometry', { skip }, async () => {
     const checkGeometry = (measure, name, width) => {
         assert.deepEqual(measure.outside, [], name + ': a mark or label left the message');
         assert.equal(measure.overlaps, 0, name + ': marks or labels overlap');
@@ -719,7 +727,8 @@ test('the flow rail keeps its marks, labels and geometry', { skip }, () => {
         assert.deepEqual(measure.centers, [8.5], name + ': the marks are not on one vertical line');
         for (const offset of measure.firstLine) assert.ok(Math.abs(offset) <= 1, name + ': a mark is not on the first line of its row: ' + measure.firstLine);
     };
-    for (const report of reports.flow) {
+    for (const options of reports.flow) {
+        const report = await renderedReport(options);
         const name = report.language + ' ' + report.theme + ' ' + report.width + 'px';
         assert.equal(report.error, undefined, String(report.error));
         assert.ok(report.flow, name + ': the flow report is missing');
@@ -853,6 +862,7 @@ test('reasoning is upright, and an empty reasoning is a static row', { skip }, a
 // runs or after it. From a row, the arrows walk the rows that are on screen.
 test('steps stay on the rail as they end, and the arrows walk the rows', { skip }, async () => {
     const seen = await withPage({ language: 'en', theme: 'dark', width: 320, height: 860 }, async page => {
+        await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
         await page.waitFor('the chat', `!!document.querySelector('article[data-message="2"]')`, 10000);
         const append = text => page.evaluate(`window.dispatchEvent(new MessageEvent('message', { data: { type: 'append', id: 4, role: 'assistant', text: ${JSON.stringify(text)} } }))`);
         const read = `(() => { const a = document.querySelector('article[data-message="4"]'); return {
@@ -1052,10 +1062,11 @@ test('interruption, compaction and permissions are rows of the flow', { skip }, 
     assert.equal(seen.next, 'tool', 'the arrows do not go from a meta row to the next step');
 });
 
-test('tool rows keep long paths and clamp the raw output', { skip }, () => {
+test('tool rows keep long paths and clamp the raw output', { skip }, async () => {
     const richPath = '/Users/you/projects/exporter/src/a very long directory with a file name that will wrap.js';
     const output = Array.from({ length: 6 }, (_, i) => 'line ' + (i + 1)).join('\n');
-    for (const report of reports.toolRows) {
+    for (const options of reports.toolRows) {
+        const report = await renderedReport(options);
         const name = report.language + ' ' + report.theme + ' ' + report.width + 'px';
         assert.equal(report.error, undefined, String(report.error));
         assert.ok(report.toolRows, name + ': the tool row report is missing');
