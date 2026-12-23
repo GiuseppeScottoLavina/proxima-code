@@ -1006,6 +1006,8 @@ test('long command output opens in place or in an editor', { skip }, async () =>
     const lines = Array.from({ length: 200 }, (_, i) => 'line ' + (i + 1)).join('\n') + '\n';
     const seen = await withPage({ language: 'en', theme: 'dark', width: 360, height: 900 }, async page => {
         await page.waitFor('the panel', `document.getElementById('mode-pill').dataset.mode === 'edit'`, 10000);
+        // The chevron turns only where motion is allowed, and a CI machine reduces it.
+        await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
         // As the agent writes a round: the calls first, then each run in order.
         const text = E('events') + '🛠️ $ ls\n🛠️ $ npm test\n' + E('run 1 bash') + 'a.js\n' + E('done 1') + E('run 2 bash') + lines + E('done 2') + 'Done.';
         const sync = { type: 'sync', configured: true, scrollToEnd: false, dynamicRendering: true, maxResponseCharacters: 0, model: 'deepseek', partial: false,
