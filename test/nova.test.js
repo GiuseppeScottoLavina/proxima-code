@@ -34,7 +34,11 @@ test('Nova follows live steps, keeps native speed and does not replay effects fr
         const { send, append } = await setup(page);
         await append(event('events') + event('think') + 'Controllo');
         const animation = selector => page.evaluate('getComputedStyle(document.querySelector("' + selector + '")).animationName');
-        assert.equal(await animation('.thinking.live .tool-label'), 'nova-shine');
+        await send({ type:'activity', activity:{ kind:'thinking', since:Date.now() } });
+        assert.equal(await animation('.stat.now .doing'), 'nova-shine');
+        assert.equal(await animation('.thinking.live .tool-label'), 'none', 'one light at a time');
+        await send({ type:'activity' });
+        await page.evaluate('starts.length=0');
         await append(event('/think') + run);
         await page.settled();
         assert.equal(await animation('.running .step-mark'), 'px-halo');
@@ -282,5 +286,37 @@ test('a long finished turn folds its steps, and never what the reader is on or a
         assert.deepEqual(await page.evaluate('starts'), []);
         await send({ type:'revealMatch', id:20, offset:text.indexOf('Penso') });
         assert.equal(await of(20, 'row.getAttribute("aria-expanded")'), 'true');
+    });
+});
+
+test('the chat glides to a new line and leaves the reader where the wheel took them', { skip }, async () => {
+    await withPage(options, async page => {
+        await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+        const { append } = await setup(page);
+        await append(event('events') + 'Una riga.\n\n'.repeat(60));
+        const gap = '(c => c.scrollHeight - c.clientHeight - c.scrollTop)(document.getElementById("conversation"))';
+        await page.waitFor('the end of the chat', gap + ' <= 1.5');
+        // Scroll positions are read as they are set, so a slow machine counts the same steps.
+        const steps = await page.evaluate(`(async () => {
+            const c = document.getElementById('conversation'), tops = [c.scrollTop];
+            c.addEventListener('scroll', () => tops.push(c.scrollTop));
+            window.dispatchEvent(new MessageEvent('message', {data:{type:'append', id:3, role:'assistant', text:'Altra riga.\\n\\n'.repeat(4)}}));
+            for (let i = 0; i < 200 && (tops.length < 2 || ${gap} > 1.5); i++) await new Promise(requestAnimationFrame);
+            return tops.slice(1).map((top, i) => top - tops[i]);
+        })()`);
+        assert.ok(steps.length > 3, 'several small steps, not one jump: ' + steps);
+        assert.ok(steps.every(step => step >= 0), 'never backwards: ' + steps);
+        assert.ok(await page.evaluate(gap) <= 1.5, 'it arrives');
+        const moved = await page.evaluate(`(async () => {
+            const c = document.getElementById('conversation');
+            window.dispatchEvent(new MessageEvent('message', {data:{type:'append', id:3, role:'assistant', text:'Ancora.\\n\\n'.repeat(4)}}));
+            await new Promise(requestAnimationFrame);
+            c.dispatchEvent(new WheelEvent('wheel', {deltaY:-200}));
+            c.scrollTop -= 200;
+            const top = c.scrollTop;
+            for (let i = 0; i < 20; i++) await new Promise(requestAnimationFrame);
+            return c.scrollTop - top;
+        })()`);
+        assert.ok(Math.abs(moved) < 1, 'the reader stays put: ' + moved);
     });
 });

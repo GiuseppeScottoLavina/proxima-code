@@ -197,7 +197,7 @@ A stock engine can run the chat. For in-process cancellation, queued follow-ups,
 python3 scripts/build_interrupt.py /absolute/path/to/ds4
 ```
 
-Set `agentPath` to the resulting `native/proxima-agent` and `engineDirectory` to the DwarfStar checkout. The builder reads the upstream sources and links the local engine objects without modifying the checkout. A different upstream revision may need an updated patch. The agent reports its capabilities at launch and the panel enables the matching controls. The [panel protocol](protocol.md) describes the exchange. When you update the agent, delete `~/.ds4/kvcache/sysprompt.kv`: the engine looks that checkpoint up by the text of the system prompt, so a new agent that renders the same text with different tokens would still report the old ones. The file rebuilds itself on the next start.
+Set `agentPath` to the resulting `native/proxima-agent` and `engineDirectory` to the DwarfStar checkout. The builder reads the upstream sources and links the local engine objects without modifying the checkout. A different upstream revision may need an updated patch. The agent reports its capabilities at launch and the panel enables the matching controls. The [panel protocol](protocol.md) describes the exchange. When you update the agent, delete `~/.ds4/kvcache/sysprompt.kv` and the `sysprompt.proxima-*.kv` files beside it: the engine looks these checkpoints up by the text of the system prompt, so a new agent that renders the same text with different tokens would still report the old ones. Each file rebuilds itself on the next start.
 
 ## History and storage
 

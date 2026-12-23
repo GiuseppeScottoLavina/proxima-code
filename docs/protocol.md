@@ -92,6 +92,10 @@ Mistral 5 Nano announces validated tool batches before execution. The panel also
 
 The companion accepts `--no-mtp` and `--no-ssd-streaming` to override flags supplied by custom launchers. DSpark uses the native `--dspark --mtp-model FILE` arguments.
 
+### System prompt checkpoints
+
+The stock agent keeps the system prompt it has read in one file, `~/.ds4/kvcache/sysprompt.kv`, and rewrites it whenever the model or the prompt changes. When `PROXIMA_SESSIONS` is set, the companion uses `sysprompt.proxima-<16 hex digits>.kv` instead, one for each model path and prompt text. A hit updates the file's time, and the extension keeps the six used last.
+
 ### Trace lines
 
 `src/context-usage.js` reads only the first 160 characters of each trace line. It matches the timestamp plus these events: `agent worker start ctx=`, `tokens label=initial_system_prompt|compacted_transcript`, `prefill tool_round=`, `prefill sync done`, `token index=`, `generation finished` and `compaction summary prefix=`. The trace is a debug format. If upstream changes it, the context ring and speed display stop updating. Chat is not affected.

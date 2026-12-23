@@ -290,7 +290,42 @@
          snprintf(err, err_len,
                   "visible Chrome browser startup requires interactive approval");
          return 0;
-@@ -7420,8 +7595,11 @@
+@@ -5768,6 +5943,18 @@
+     return rc;
+ }
+ 
++static void agent_panel_sysprompt_path(agent_worker *w, const char *model,
++                                       const char *text, size_t len) {
++    uint64_t h = 1469598103934665603ULL;
++    for (const char *p = model ? model : ""; *p; p++) h = (h ^ (uint8_t)*p) * 1099511628211ULL;
++    h *= 1099511628211ULL;
++    for (size_t i = 0; i < len; i++) h = (h ^ (uint8_t)text[i]) * 1099511628211ULL;
++    char name[48];
++    snprintf(name, sizeof(name), "sysprompt.proxima-%016llx.kv", (unsigned long long)h);
++    free(w->sysprompt_path);
++    w->sysprompt_path = ds4_kvstore_path_join(w->cache_dir, name);
++}
++
+ /* Start a new session at the system/tool prompt.  A fixed sysprompt.kv
+  * checkpoint avoids paying this prefill cost repeatedly, but only when the
+  * rendered prompt text still matches the file.  The same fixed path is shared
+@@ -5788,12 +5975,15 @@
+ 
+     bool loaded = false;
+     char load_err[160] = {0};
++    if (w->sysprompt_path && getenv("PROXIMA_SESSIONS"))
++        agent_panel_sysprompt_path(w, w->cfg->engine.model_path, text, text_len);
+     if (w->sysprompt_path) {
+         loaded = agent_kv_load_path(w, w->sysprompt_path, NULL,
+                                     text, text_len, &w->transcript,
+                                     NULL,
+                                     load_err, sizeof(load_err));
+         if (loaded) {
++            if (getenv("PROXIMA_SESSIONS")) utimes(w->sysprompt_path, NULL); /* Recently used. */
+             agent_trace(w, "sysprompt kv hit file=%s tokens=%d",
+                         w->sysprompt_path, w->transcript.len);
+         }
+@@ -7420,8 +7610,11 @@
      bool whole = agent_parse_bool_default(agent_tool_arg_value(call, "whole"), false);
      int start = agent_parse_int_default(agent_tool_arg_value(call, "start_line"),
                                          1, 1, INT_MAX);
@@ -303,7 +338,7 @@
      bool raw = agent_parse_bool_default(agent_tool_arg_value(call, "raw"), false);
      return agent_read_range(w, path, start, count, whole, raw, true);
  }
-@@ -9925,7 +10103,9 @@
+@@ -9925,7 +10118,9 @@
  
      char shown[PATH_MAX + 80];
      snprintf(shown, sizeof(shown), "\n[tool:view_image] %s\n", path);
@@ -314,7 +349,7 @@
      agent_tool_observation_add_image(obs, &embedding);
      char meta[192];
      snprintf(meta, sizeof(meta),
-@@ -9939,9 +10119,23 @@
+@@ -9939,9 +10134,23 @@
  /* Execute one parsed DSML tool call and return the text that will be appended as
   * the tool-role result.  UI visualization already happened while streaming; this
   * function is only about side effects and the model-visible observation. */
@@ -338,7 +373,7 @@
  
      if (!strcmp(call->name, "read")) return agent_tool_read(w, call);
      if (!strcmp(call->name, "more")) return agent_tool_more(w, call);
-@@ -9991,7 +10185,7 @@
+@@ -9991,7 +10200,7 @@
  
      {
          char header[256];
@@ -347,7 +382,7 @@
          agent_publish(w, header, strlen(header));
          agent_buf_puts(&result, "Tool error: unknown tool: ");
          agent_buf_puts(&result, call->name);
-@@ -10027,22 +10221,71 @@
+@@ -10027,22 +10236,71 @@
      free(msg.ptr);
  }
  
@@ -419,7 +454,7 @@
          chatlog_tool(&w->chatlog, &calls->v[i], res);
          agent_tool_observation_puts(&obs, res);
          if (res[0] && res[strlen(res) - 1] != '\n')
-@@ -10420,6 +10663,14 @@
+@@ -10420,6 +10678,14 @@
          reason && reason[0] ? reason : "context");
  
      char *prompt_text = agent_compact_make_prompt(reason);
@@ -434,7 +469,7 @@
      ds4_tokens summary_suffix = {0};
      ds4_chat_append_message(w->engine, &summary_suffix, "user", prompt_text);
      free(prompt_text);
-@@ -10841,6 +11092,25 @@
+@@ -10841,6 +11107,25 @@
      return 0;
  }
  
@@ -460,7 +495,7 @@
  /* ============================================================================
   * Model Worker Thread
   * ============================================================================
-@@ -10910,7 +11180,6 @@
+@@ -10910,7 +11195,6 @@
      const bool sample_tool_syntax = ds4_engine_is_qwen4_35b(w->engine) ||
                                      ds4_engine_is_mistral5(w->engine);
      pthread_mutex_lock(&w->mu);
@@ -468,7 +503,7 @@
      w->status.error[0] = '\0';
      agent_wake_locked(w);
      pthread_mutex_unlock(&w->mu);
-@@ -11083,7 +11352,9 @@
+@@ -11083,7 +11367,9 @@
              .syntax = tool_syntax,
              .in_think = in_think,
          };
@@ -478,7 +513,7 @@
          bool got_tool = false;
          bool malformed_tool = false;
          bool early_tool_error = false;
-@@ -11108,6 +11379,13 @@
+@@ -11108,6 +11394,13 @@
              }
              int token = worker_sample_with_mode(w, cfg, greedy_sampling, &rng);
              if (ds4_token_is_stop_for_think_mode(w->engine, token, think_mode)) {
@@ -492,7 +527,7 @@
                  model_stopped = true;
                  if (tool_syntax == AGENT_TOOL_SYNTAX_GLM &&
                      token != ds4_token_eos(w->engine)) {
-@@ -11157,8 +11435,23 @@
+@@ -11157,8 +11450,23 @@
                  if (ds4_token_is_stop_for_think_mode(w->engine,
                                                       token,
                                                       think_mode)) {
@@ -517,7 +552,7 @@
                      stop_block = true;
                      break;
                  }
-@@ -11911,6 +12204,7 @@
+@@ -11911,6 +12219,7 @@
      bool ok = w->initialized && w->status.state == AGENT_WORKER_IDLE &&
                !w->cmd_text && !w->think_requested;
      if (ok) {
@@ -525,7 +560,7 @@
          w->cmd_text = xstrdup(text);
          /* A submitted turn is no longer idle, even if the worker thread has
           * not yet reached its real prefill accounting.  Non-interactive mode
-@@ -13520,6 +13814,22 @@
+@@ -13520,6 +13829,22 @@
      write_all(STDERR_FILENO, "\n", 1);
  }
  
@@ -548,7 +583,7 @@
  static int agent_read_stdin_available(agent_input_buf *in, bool *eof) {
      char buf[4096];
      for (;;) {
-@@ -13544,11 +13854,40 @@
+@@ -13544,11 +13869,40 @@
   * stdin protocol: announce readiness on stderr, collect bytes until stdin has
   * been quiet for 200 ms, submit that buffer as one prompt, and keep reading so
   * later input can be queued while the model is still working. */
@@ -589,7 +624,7 @@
      bool one_shot_submitted = false;
      bool stdin_eof = false;
      bool waiting_announced = false;
-@@ -13572,6 +13911,20 @@
+@@ -13572,6 +13926,20 @@
          bool initialized = worker_is_initialized(&worker, NULL);
          bool idle = worker_is_idle(&worker);
  
@@ -610,7 +645,7 @@
          if (one_shot && !one_shot_submitted && initialized) {
              if (worker_submit(&worker, cfg->gen.prompt))
                  one_shot_submitted = true;
-@@ -13593,6 +13946,17 @@
+@@ -13593,6 +13961,17 @@
              input.len == 0 && !stdin_eof && !waiting_announced)
          {
              agent_noninteractive_marker("+DWARFSTAR_WAITING");
@@ -628,7 +663,7 @@
              waiting_announced = true;
          }
  
-@@ -13626,10 +13990,41 @@
+@@ -13626,10 +14005,41 @@
                  rc = 1;
                  break;
              }
@@ -670,7 +705,7 @@
          }
  
          char *out = NULL;
-@@ -13642,6 +14037,23 @@
+@@ -13642,6 +14052,23 @@
          }
          free(out);
  
@@ -694,7 +729,7 @@
          if (worker_take_queued_user_drain_request(&worker)) {
              char *queued = agent_prompt_queue_take_all(&queue);
              worker_answer_queued_user_drain(&worker, queued);
-@@ -13659,7 +14071,9 @@
+@@ -13659,7 +14086,9 @@
          {
              char *prompt = agent_input_buf_take(&input);
              if (worker_is_idle(&worker) && queue.len == 0) {
@@ -705,7 +740,7 @@
                      agent_prompt_queue_push(&queue, prompt);
                      agent_noninteractive_marker("+DWARFSTAR_QUEUED");
                  }
-@@ -13673,8 +14087,11 @@
+@@ -13673,8 +14102,11 @@
  
          if (one_shot && one_shot_submitted && worker_is_idle(&worker)) break;
          if (!one_shot && stdin_eof && input.len == 0 &&

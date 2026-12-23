@@ -492,3 +492,18 @@ test('the sandbox still reads a project whose name contains a quote', {skip: pro
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.stdout.trim(), 'ok');
 });
+
+test('system prompt caches keep the most recent and touch no other file', async () => {
+  const fs = require('node:fs'), path = require('node:path');
+  const { pruneSystemCaches } = require('../src/runtime');
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'proxima-caches-'));
+  try {
+    const name = n => 'sysprompt.proxima-' + String(n).padStart(16, '0') + '.kv';
+    const others = ['sysprompt.kv', 'a'.repeat(40) + '.kv', 'sysprompt.exact.0123456789abcdef.kv'];
+    for (const file of others) { fs.writeFileSync(path.join(dir, file), ''); fs.utimesSync(path.join(dir, file), 1, 1); }
+    for (let n = 1; n <= 5; n++) { fs.writeFileSync(path.join(dir, name(n)), ''); fs.utimesSync(path.join(dir, name(n)), 100 + n, 100 + n); }
+    await pruneSystemCaches(dir, 2);
+    assert.deepEqual(fs.readdirSync(dir).sort(), [...others, name(4), name(5)].sort());
+    await pruneSystemCaches(path.join(dir, 'missing'));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

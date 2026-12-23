@@ -57,7 +57,22 @@ static void check_read(agent_worker *w, const char *json, const char *expected) 
     agent_tool_call_free(&call);
 }
 
+/* Each model and prompt has a file of its own, and the same pair the same one. */
+static void check_sysprompt_path(void) {
+    agent_worker w = {0};
+    w.cache_dir = "/tmp";
+    char *first, *model, *text;
+    agent_panel_sysprompt_path(&w, "a.gguf", "prompt", 6); first = xstrdup(w.sysprompt_path);
+    agent_panel_sysprompt_path(&w, "b.gguf", "prompt", 6); model = xstrdup(w.sysprompt_path);
+    agent_panel_sysprompt_path(&w, "a.gguf", "prompt2", 7); text = xstrdup(w.sysprompt_path);
+    AGENT_TEST_ASSERT(strcmp(first, model) && strcmp(first, text) && strcmp(model, text));
+    agent_panel_sysprompt_path(&w, "a.gguf", "prompt", 6);
+    AGENT_TEST_ASSERT(!strcmp(first, w.sysprompt_path) && strstr(first, "/sysprompt.proxima-"));
+    free(first); free(model); free(text); free(w.sysprompt_path);
+}
+
 int main(void) {
+    check_sysprompt_path();
     setenv("PROXIMA_SESSIONS", "1", 1);
     setenv("PROXIMA_MODE", "edit", 1);
     ds4_agent_unit_tests_run();

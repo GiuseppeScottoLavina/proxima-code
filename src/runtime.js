@@ -256,6 +256,21 @@ function launchCommand(executable, args, { protectedRoot, mode = 'full', cwd, ho
   return prioritized('/usr/bin/sandbox-exec', ['-p', profile, executable, ...args]);
 }
 
+// The agent keeps the system prompt it has read, one file for each model, mode
+// and set of instructions. The ones not used for longest go first.
+const SYSTEM_CACHE = /^sysprompt\.proxima-[0-9a-f]{16}\.kv$/;
+async function pruneSystemCaches(dir = path.join(os.homedir(), '.ds4', 'kvcache'), keep = 6) {
+  const fs = require('node:fs/promises');
+  const files = [];
+  for (const name of await fs.readdir(dir).catch(() => [])) {
+    if (!SYSTEM_CACHE.test(name)) continue;
+    const info = await fs.lstat(path.join(dir, name)).catch(() => undefined);
+    if (info?.isFile()) files.push({ name, used: info.mtimeMs });
+  }
+  files.sort((a, b) => b.used - a.used);
+  for (const { name } of files.slice(keep)) await fs.unlink(path.join(dir, name)).catch(() => {});
+}
+
 class AgentSession extends EventEmitter {
   constructor() {
     super();
@@ -506,4 +521,4 @@ class AgentSession extends EventEmitter {
   }
 }
 
-module.exports = { launchCommand, AgentSession, MODES, PROFILES, resolveLauncher, sessionBrief, readProtocol };
+module.exports = { pruneSystemCaches, launchCommand, AgentSession, MODES, PROFILES, resolveLauncher, sessionBrief, readProtocol };

@@ -587,6 +587,38 @@ static int worker_close_think(agent_worker *w, int max_tokens, int *generated, d
 /* ============================================================================
  * Model Worker Thread
 """)
+# One file for the checkpoint of the system prompt is rewritten each time the
+# model, the session mode or the project instructions change, and the launch
+# after that reads the prompt again. Panel sessions keep one file for each; the
+# extension removes the old ones.
+replace("""/* Start a new session at the system/tool prompt.  A fixed sysprompt.kv
+""", """static void agent_panel_sysprompt_path(agent_worker *w, const char *model,
+                                       const char *text, size_t len) {
+    uint64_t h = 1469598103934665603ULL;
+    for (const char *p = model ? model : ""; *p; p++) h = (h ^ (uint8_t)*p) * 1099511628211ULL;
+    h *= 1099511628211ULL;
+    for (size_t i = 0; i < len; i++) h = (h ^ (uint8_t)text[i]) * 1099511628211ULL;
+    char name[48];
+    snprintf(name, sizeof(name), "sysprompt.proxima-%016llx.kv", (unsigned long long)h);
+    free(w->sysprompt_path);
+    w->sysprompt_path = ds4_kvstore_path_join(w->cache_dir, name);
+}
+
+/* Start a new session at the system/tool prompt.  A fixed sysprompt.kv
+""")
+replace("""    bool loaded = false;
+    char load_err[160] = {0};
+    if (w->sysprompt_path) {
+""", """    bool loaded = false;
+    char load_err[160] = {0};
+    if (w->sysprompt_path && getenv("PROXIMA_SESSIONS"))
+        agent_panel_sysprompt_path(w, w->cfg->engine.model_path, text, text_len);
+    if (w->sysprompt_path) {
+""")
+replace("""            agent_trace(w, "sysprompt kv hit file=%s tokens=%d",
+""", """            if (getenv("PROXIMA_SESSIONS")) utimes(w->sysprompt_path, NULL); /* Recently used. */
+            agent_trace(w, "sysprompt kv hit file=%s tokens=%d",
+""")
 if '--patch' in sys.argv:
     out = Path(sys.argv[sys.argv.index('--patch') + 1])
     out.write_text(''.join(difflib.unified_diff(original.splitlines(True), source.splitlines(True),

@@ -109,7 +109,7 @@
             if (!drawnAttachments.has(item)) {
                 drawnAttachments.add(item);
                 if (canAnimate()) chip.animate([{opacity:.4,translate:'0 3px'},{opacity:1,translate:'0 0'}],
-                    {id:'nova-attachment', duration:160, easing:'ease-out'});
+                    {id:'nova-attachment', duration:160, easing:EASE});
             }
         }
     }
@@ -308,13 +308,13 @@
         record.recap = row;
         if (record.actions) record.actions.before(row); else record.article.append(row);
         if (live && canAnimate()) row.animate([{opacity:0,translate:'0 3px'},{opacity:1,translate:'0 0'}],
-            {duration:220, easing:'ease-out', id:'nova-recap'});
+            {duration:220, easing:EASE, id:'nova-recap'});
         if (live && !stopped && canAnimate()) {
             const path = row.querySelector('.glyph path'), length = path.getTotalLength();
             path.animate([{strokeDasharray:length, strokeDashoffset:length}, {strokeDasharray:length, strokeDashoffset:0}],
-                {duration:380, delay:120, fill:'backwards', easing:'ease-out', id:'nova-check'});
+                {duration:380, delay:120, fill:'backwards', easing:EASE, id:'nova-check'});
             document.querySelector('footer').animate([{boxShadow:'0 0 0 0 color-mix(in srgb, var(--nova-fire, transparent) 45%, transparent)'}, {boxShadow:'0 0 0 7px transparent'}],
-                {duration:700, easing:'ease-out', id:'nova-complete'});
+                {duration:700, easing:EASE, id:'nova-complete'});
         }
         renderUsage();
         if (live) requestFollow();
@@ -600,7 +600,7 @@
                 }
                 step.append(text, unit(''));
                 if (canAnimate()) text.animate([{opacity:0, translate:'0 7px'}, {opacity:1, translate:'0 0'}],
-                    {duration:200, easing:'ease-out', id:'nova-step'});
+                    {duration:200, easing:EASE, id:'nova-step'});
             }
             step.lastElementChild.textContent = elapsed(activity.since);
             step.dataset.tip = activityText(activity) + ' · ' + elapsed(activity.since);
@@ -998,8 +998,8 @@
             // The last star lights when the model is ready, and Proxima with it.
             if (arrived && canAnimate()) {
                 hero.querySelector('.brand-mark').animate([{scale:'1'}, {scale:'1.12', filter:'drop-shadow(0 0 22px rgba(255,140,90,.8))'}, {scale:'1'}],
-                    {duration:620, easing:'ease-out', id:'nova-arrival'});
-                hero.querySelector('.constellation').animate([{opacity:.55}, {opacity:1}], {duration:420, easing:'ease-out', id:'nova-lit'});
+                    {duration:620, easing:EASE, id:'nova-arrival'});
+                hero.querySelector('.constellation').animate([{opacity:.55}, {opacity:1}], {duration:420, easing:EASE, id:'nova-lit'});
             }
             if (focused) (empty.querySelector('button') || draft).focus();
             return;
@@ -1067,11 +1067,35 @@
         conversation.scrollTop = conversation.scrollHeight;
         followedTop = conversation.scrollTop;
     }
+    // While the agent writes, the chat glides to its new line instead of
+    // jumping to it. A gap too tall to follow with the eye is still a jump.
     function requestFollow() {
         if (!followScroll || scrollTicket) return;
         scrollTicket = requestAnimationFrame(() => {
             scrollTicket = 0;
-            if (followScroll) scrollToLatest();
+            if (!followScroll) return;
+            const gap = conversation.scrollHeight - conversation.clientHeight - conversation.scrollTop;
+            if (state.phase !== 'busy' || gap <= 1.5 || gap > conversation.clientHeight * .6 || !canAnimate()) { scrollToLatest(); return; }
+            conversation.scrollTop += Math.max(1, gap * .26);
+            followedTop = conversation.scrollTop;
+            requestFollow();
+        });
+    }
+    // The reader's wheel wins over a glide that is still on its way.
+    conversation.addEventListener('wheel', event => {
+        if (event.deltaY >= 0 || !scrollTicket) return;
+        cancelAnimationFrame(scrollTicket);
+        scrollTicket = 0;
+    }, {passive:true});
+    // Run a change of layout and let what stays in view travel from where it
+    // was, at most a short way: the eye follows it instead of finding it again.
+    function travelWith(nodes, change, id) {
+        const moving = canAnimate() ? nodes.filter(node => node.isConnected) : [];
+        const before = moving.map(node => node.getBoundingClientRect().top);
+        change();
+        moving.map(node => node.getBoundingClientRect().top).forEach((top, index) => {
+            const distance = Math.max(-200, Math.min(200, before[index] - top));
+            if (Math.abs(distance) > 1) moving[index].animate([{translate:'0 ' + distance + 'px'}, {translate:'0 0'}], {duration:320, easing:EASE, id});
         });
     }
     function nearEnd() {
@@ -1083,7 +1107,7 @@
         if (button.hidden === !show) return;
         button.hidden = !show;
         if (show && canAnimate()) button.animate([{opacity:0,translate:'0 5px'},{opacity:1,translate:'0 0'}],
-            {duration:160, easing:'ease-out', id:'nova-return'});
+            {duration:160, easing:EASE, id:'nova-return'});
     }
     // Opening review or an attachment can shorten the visible chat.
     new ResizeObserver(() => {
@@ -1102,7 +1126,7 @@
         updateReturnButton();
         const mark = records.get(lastId)?.lastStep?.querySelector('.step-mark[data-state=running]');
         if (mark && canAnimate()) mark.animate([{translate:'0 16px',opacity:.25},{translate:'0 0',opacity:1}],
-            {duration:220, easing:'ease-out', id:'nova-return-star'});
+            {duration:220, easing:EASE, id:'nova-return-star'});
     });
 
     // Store only completed render blocks. Keep a measured shell so unloading
@@ -1585,6 +1609,8 @@
     function stepStateText(state) { return t(STEP_STATE_TEXT[state] || STEP_STATE_TEXT.neutral); }
     // Motion belongs only to live appends. Replaying a chat or restoring a
     // cached block must never replay a tool's success or scroll its contents.
+    // One curve for everything that arrives: quick to answer, slow to settle.
+    const EASE = 'cubic-bezier(.2,.8,.2,1)';
     const motion = matchMedia('(prefers-reduced-motion: no-preference) and (forced-colors: none)');
     function canAnimate() {
         return motion.matches && !document.hidden &&
@@ -1603,7 +1629,7 @@
             const mark = details.querySelector('.step-mark');
             const distance = mark.getBoundingClientRect().top - previous.querySelector('.step-mark').getBoundingClientRect().top;
             if (distance > 0) travel.set(mark, mark.animate([{translate:'0 -' + Math.min(distance,96) + 'px'}, {translate:'0 0'}],
-                {duration:260, easing:'ease-out', id:'nova-travel'}));
+                {duration:260, easing:EASE, id:'nova-travel'}));
         });
     }
     function makeStepMark(state = 'neutral') {
@@ -1813,7 +1839,7 @@
             measureTool(body);
             if (details.open && !restoredOpen && canAnimate())
                 body.animate([{opacity:.5, translate:'0 -2px'}, {opacity:1, translate:'0 0'}],
-                    {duration:160, easing:'ease-out', id:'nova-open'});
+                    {duration:160, easing:EASE, id:'nova-open'});
             restoredOpen = false;
             measureToolPreview(preview);
             requestAnimationFrame(() => measureToolPreview(preview));
@@ -1950,7 +1976,7 @@
             setStepState(tool.details,interrupted ? 'interrupted' : failed ? 'error' : 'done');
             if (record.streaming && !failed && !interrupted && canAnimate())
                 tool.head.animate([{backgroundColor:'color-mix(in srgb, var(--px-mark-ok) 20%, transparent)'}, {backgroundColor:'transparent'}],
-                    {duration:500, easing:'ease-out', id:'nova-success'});
+                    {duration:500, easing:EASE, id:'nova-success'});
         }
     }
     // Plain words for the tool errors people meet most.
@@ -2194,15 +2220,17 @@
         const reading = record.streaming && (!(followScroll || nearEnd()) || steps.some(node => node.contains(document.activeElement) ||
             node.classList.contains('interactive') || (selection && !selection.isCollapsed && selection.containsNode(node,true))));
         if (reading) openedSteps.add(record.id);
-        setStepsOpen(record, openedSteps.has(record.id));
+        const after = nodes.slice(end), open = openedSteps.has(record.id);
+        if (record.streaming && !open) {
+            travelWith(after, () => { setStepsOpen(record, false); if (followScroll) scrollToLatest(); }, 'nova-fold');
+            if (canAnimate()) button.animate([{opacity:0}, {opacity:1}], {duration:320, easing:EASE, id:'nova-fold'});
+        } else setStepsOpen(record, open);
         button.addEventListener('click', () => {
-            setStepsOpen(record, !record.fold.open);
+            travelWith([...record.article.children].slice([...record.article.children].indexOf(steps.at(-1)) + 1), () => setStepsOpen(record, !record.fold.open), 'nova-unfold');
             if (record.fold.open) openedSteps.add(record.id); else openedSteps.delete(record.id);
             if (record.fold.open && canAnimate()) steps.slice(0,10).forEach((node, index) => node.animate([{opacity:0, translate:'0 -4px'}, {opacity:1, translate:'0 0'}],
-                {duration:180, delay:index * 25, fill:'backwards', easing:'ease-out', id:'nova-unfold'}));
+                {duration:180, delay:index * 25, fill:'backwards', easing:EASE, id:'nova-unfold'}));
         });
-        if (record.streaming && !record.fold.open && canAnimate()) for (const node of [button, ...nodes.slice(end)])
-            node.animate([{opacity:.3, translate:'0 18px'}, {opacity:1, translate:'0 0'}], {duration:280, easing:'ease-out', id:'nova-fold'});
     }
     function setStepsOpen(record, open) {
         record.fold.open = open;
@@ -2275,7 +2303,7 @@
         // paragraph do not restart the effect or change the scroll geometry.
         if (streaming && record.assistant && record.mode === 'text' && !record.thinking &&
             record.preview !== previousLine && record.preview?.nodeName === 'P' && canAnimate())
-            record.preview.animate([{opacity:.55}, {opacity:1}], {duration:140, id:'nova-line'});
+            record.preview.animate([{opacity:.55}, {opacity:1}], {duration:140, easing:EASE, id:'nova-line'});
         record.displayed += text.length;
         if (record.actions && text) record.article.append(record.actions);
         if (!record.fileRow && (item.images?.length || item.files?.length)) {
@@ -2440,7 +2468,7 @@
         // again, or a chat reopened from the history, stays still.
         if (live && changesKey !== shownBefore && canAnimate()) [...files.children].slice(0,8).forEach((row, index) =>
             row.animate([{opacity:0, translate:'-6px 0'}, {opacity:1, translate:'0 0'}],
-                {duration:220, delay:index * 40, fill:'backwards', easing:'ease-out', id:'nova-file'}));
+                {duration:220, delay:index * 40, fill:'backwards', easing:EASE, id:'nova-file'}));
     }
     // Five blocks split between added and removed lines, as GitHub draws a diffstat.
     // Lines this chat added and removed, beside its title.

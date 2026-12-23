@@ -10,7 +10,7 @@ const {LoadStages,LaunchTimes}=require('./load-stages');
 const {checkSetup,isConfigured,setupSteps}=require('./setup');
 const {watchProcess}=require('./monitor');
 const {fieldsFor,overrides,readSaved,modelArgs}=require('./tuning');
-const { launchCommand, AgentSession, MODES, PROFILES, resolveLauncher } = require('./runtime');
+const { launchCommand, AgentSession, MODES, PROFILES, pruneSystemCaches, resolveLauncher } = require('./runtime');
 const { captureWorkspace, compareWorkspace, lineStats } = require('./diffs');
 const { panelHtml } = require('./panel');
 const {RenderCache} = require('./render-cache');
@@ -674,7 +674,7 @@ function activate(context) {
             if (lastNotice===stopNotice) post({type:'notice', text:lastNotice=''});
             stopNotice = '';
         }
-        if (s.phase==='ready' && launchWall) launchTimes.add(s.model, Date.now()-launchWall);
+        if (s.phase==='ready' && launchWall) { launchTimes.add(s.model, Date.now()-launchWall); void pruneSystemCaches(); }
         if (s.phase!=='loading') launchWall = 0;
         if (['stopped','error','stopping'].includes(s.phase)) { savingSince = 0; approvals.clear(); if (!turn) lastSummary = undefined; }
         if (s.phase==='ready' && launchStarted) {

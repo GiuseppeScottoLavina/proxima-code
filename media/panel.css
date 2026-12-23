@@ -6,7 +6,7 @@ body {
   --text-xs: calc(var(--vscode-font-size, 13px) * .85); --text-sm: calc(var(--vscode-font-size, 13px) * .925);
   --text-md: var(--vscode-font-size, 13px); --text-lg: clamp(16px, 5vw, 20px);
   --radius-sm: 4px; --radius-md: 8px; --radius-lg: 12px; --radius-xl: 16px;
-  --dur-fast: .12s; --dur-base: .16s; --dur-slow: .32s;
+  --ease: cubic-bezier(.2,.8,.2,1); --dur-fast: .12s; --dur-base: .16s; --dur-slow: .32s;
   --surface: var(--vscode-sideBar-background, Canvas);
 }
 * { box-sizing: border-box; }
@@ -87,9 +87,9 @@ header{position:relative;padding:4px 8px;border:0;z-index:3}
 .toolbar button,.toolbar summary,.compose-actions button{display:inline-grid;place-items:center;border:0;background:transparent;color:var(--muted);height:28px;min-height:28px;min-width:28px;border-radius:var(--radius-md);padding:4px;transition:background var(--dur-fast),transform var(--dur-base)}
 .toolbar button:hover,.toolbar summary:hover,.compose-actions button:hover:enabled{background:var(--hover);color:var(--vscode-foreground);text-decoration:none}
 button.icon:active:enabled,.toolbar button:active:enabled,.compose-actions button:active:enabled,.change-actions button:active:enabled{transform:scale(.92)}
-#fresh:hover .pencil,#fresh:focus-visible .pencil{animation:write var(--dur-slow) ease-out}
+#fresh:hover .pencil,#fresh:focus-visible .pencil{animation:write var(--dur-slow) var(--ease)}
 @keyframes write{45%{transform:translate(-1px,1px) rotate(-4deg)}}
-#history:hover svg{animation:rewind var(--dur-slow) ease-out}
+#history:hover svg{animation:rewind var(--dur-slow) var(--ease)}
 @keyframes rewind{45%{transform:rotate(-18deg)}}
 #tools{margin:0}summary::-webkit-details-marker{display:none}
 #tools .actions,#history-pop{position:absolute;right:8px;top:100%;background:var(--vscode-menu-background,var(--vscode-editorWidget-background));border:1px solid var(--line);border-radius:var(--radius-lg);box-shadow:0 8px 28px #0003;padding:6px;z-index:3}
@@ -115,8 +115,8 @@ button.icon:active:enabled,.toolbar button:active:enabled,.compose-actions butto
 /* The head of the session menu is the state of the session itself. */
 #tools .settings-head .indicator{flex:none;margin-inline:1px 0}
 #tools .settings-head #phase{padding:0;font-size:var(--text-sm);font-weight:500;color:var(--vscode-foreground)}
-.switch{appearance:none;-webkit-appearance:none;position:relative;flex:none;width:32px;height:18px;margin:0;border-radius:9px;border:1px solid var(--vscode-contrastBorder,transparent);background:color-mix(in srgb,var(--vscode-foreground) 24%,transparent);cursor:pointer;transition:background-color var(--dur-base) ease}
-.switch::before{content:"";position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:var(--vscode-foreground);transition:transform var(--dur-base) ease,background-color var(--dur-base) ease}
+.switch{appearance:none;-webkit-appearance:none;position:relative;flex:none;width:32px;height:18px;margin:0;border-radius:9px;border:1px solid var(--vscode-contrastBorder,transparent);background:color-mix(in srgb,var(--vscode-foreground) 24%,transparent);cursor:pointer;transition:background-color var(--dur-base) var(--ease)}
+.switch::before{content:"";position:absolute;top:2px;left:2px;width:12px;height:12px;border-radius:50%;background:var(--vscode-foreground);transition:transform var(--dur-base) var(--ease),background-color var(--dur-base) var(--ease)}
 .switch:hover:enabled{background:color-mix(in srgb,var(--vscode-foreground) 34%,transparent)}
 .switch:checked{background:var(--vscode-button-background)}
 .switch:checked:hover:enabled{background:var(--vscode-button-hoverBackground,var(--vscode-button-background))}
@@ -295,7 +295,7 @@ main{padding:4px 12px;min-height:0;flex:1;scrollbar-width:thin}
     text-decoration: none;
 }
 .message[data-role=user] .prompt-toggle:focus-visible { outline-offset: -2px; }
-.message[data-role=user] .prompt-toggle svg { flex: none; margin-inline: 1px; transition: rotate var(--dur-base) ease; }
+.message[data-role=user] .prompt-toggle svg { flex: none; margin-inline: 1px; transition: rotate var(--dur-base) var(--ease); }
 .message[data-role=user].prompt-expanded .prompt-toggle svg { rotate: 180deg; }
 footer{margin:4px 12px 12px;padding:8px;border:1px solid var(--line);border-radius:var(--radius-xl);background:var(--composer-surface);box-shadow:0 2px 8px #0001}
 footer:focus-within{border-color:color-mix(in srgb,currentColor 30%,transparent)}
@@ -470,7 +470,7 @@ footer { position: relative; }
 /* The rail fades in above the first mark and fades out under the last step
    instead of stopping on a cut; while the turn runs, it trails off longer, as
    a line that goes on. The mask works with any colour of the rail. */
-.chat-turn.flow .message[data-role=assistant]::before{--rail-tail:32px;mask-image:linear-gradient(transparent,#000 14px,#000 calc(100% - var(--rail-tail)),transparent);transition:--rail-tail var(--dur-slow) ease}
+.chat-turn.flow .message[data-role=assistant]::before{--rail-tail:32px;mask-image:linear-gradient(transparent,#000 14px,#000 calc(100% - var(--rail-tail)),transparent);transition:--rail-tail var(--dur-slow) var(--ease)}
 #conversation[aria-busy=true] .chat-turn:last-child .message[data-role=assistant]:last-child::before{--rail-tail:72px}
 @property --rail-tail{syntax:"<length>";inherits:false;initial-value:32px}
 .message details>summary,.message .ignored-call,.message .tool-call,.message .meta-row{position:relative}
@@ -679,7 +679,7 @@ body.vscode-high-contrast .message details.thinking > .think-body, body.vscode-h
 .message .steps-fold .tool-label { color:var(--vscode-foreground); margin-inline-end:4px; }
 .message .steps-fold .steps-detail, .message .steps-fold .steps-failed { font-size:var(--text-sm); }
 .message .steps-fold .steps-failed { color:var(--vscode-errorForeground); margin-inline-start:4px; white-space:nowrap; }
-.message .steps-fold > svg:last-child { transition:rotate var(--dur-base) ease; }
+.message .steps-fold > svg:last-child { transition:rotate var(--dur-base) var(--ease); }
 .message .steps-fold[aria-expanded=false] > svg:last-child { rotate:-90deg; }
 .message .steps-fold:hover { background:var(--hover); }
 
@@ -820,7 +820,8 @@ body.vscode-high-contrast .message details.thinking > .think-body, body.vscode-h
    text, focus ring, warnings and errors. Keep the original high-contrast UI. */
 .constellation { display:none; }
 @keyframes px-halo { 50% { opacity:.74; transform:scale(.84) rotate(12deg); } }
-@keyframes nova-shine { from { background-position:100% 0; } to { background-position:0 0; } }
+/* One pass of light, then a rest: the word is still most of the time. */
+@keyframes nova-shine { from { background-position:100% 0; } 45%, to { background-position:0 0; } }
 @keyframes nova-twinkle { 50% { opacity:.36; } }
 @keyframes nova-kindle { 50% { opacity:.85; transform:scale(1.5); } }
 @keyframes nova-aurora { 50% { transform:scaleX(.82); } }
@@ -864,22 +865,21 @@ body.vscode-high-contrast .message details.thinking > .think-body, body.vscode-h
     & footer #send.primary:enabled, & footer .compose-actions #interrupt { background:var(--nova-fire); color:var(--nova-surface); }
     /* The main action of a view is made like the composer: a dark surface with
        an edge of ember. Send stays the only one that is filled. */
-    & button.primary:not(#start,#send) { border:1px solid transparent; color:var(--vscode-foreground); transition:box-shadow var(--dur-base) ease-out;
+    & button.primary:not(#start,#send) { border:1px solid transparent; color:var(--vscode-foreground); transition:box-shadow var(--dur-base) var(--ease);
       background:linear-gradient(color-mix(in srgb,var(--surface) 90%,var(--nova-fire)),color-mix(in srgb,var(--surface) 90%,var(--nova-rose))) padding-box,linear-gradient(106deg,var(--nova-fire),var(--nova-rose)) border-box; }
     & button.primary:not(#start,#send):hover:enabled { box-shadow:0 0 0 3px color-mix(in srgb,var(--nova-fire) 14%,transparent),0 4px 18px color-mix(in srgb,var(--nova-rose) 22%,transparent); }
     & .empty-hero { position:relative; }
     & .constellation { display:block; position:absolute; width:min(200px,100%); top:-9px; fill:var(--nova-fire); pointer-events:none; }
     & .constellation path { fill:none; stroke:var(--nova-rose); stroke-width:.7; opacity:.35; }
     & .loading .constellation { width:min(290px,calc(100cqw - 24px)); top:-24px; }
-    & .loading .constellation circle { opacity:.22; transform-box:fill-box; transform-origin:center; transition:opacity var(--dur-slow) ease-out,filter var(--dur-slow) ease-out; }
+    & .loading .constellation circle { opacity:.22; transform-box:fill-box; transform-origin:center; transition:opacity var(--dur-slow) var(--ease),filter var(--dur-slow) var(--ease); }
     & .loading .constellation circle[data-star=lit] { opacity:1; filter:drop-shadow(0 0 2.5px var(--nova-fire)); }
-    & .loading .constellation path { opacity:.1; transition:opacity var(--dur-slow) ease-out; }
+    & .loading .constellation path { opacity:.1; transition:opacity var(--dur-slow) var(--ease); }
     & .loading .constellation path.lit { opacity:.7; }
 
     @media (prefers-reduced-motion:no-preference) {
       &:not(.vscode-reduce-motion) {
         & .step-mark[data-state=running] { animation:px-halo 2.4s ease-in-out infinite; }
-        & .message details.thinking.live .tool-label { background:linear-gradient(105deg,var(--nova-fire) 38%,var(--vscode-foreground) 50%,var(--nova-fire) 62%) 100% 0 / 300% 100%; background-clip:text; color:transparent; animation:nova-shine 3.2s ease-in-out infinite; }
         & .stat.now .doing { background:linear-gradient(105deg,var(--vscode-foreground) 40%,var(--nova-fire) 50%,var(--vscode-foreground) 60%) 100% 0 / 300% 100%; background-clip:text; color:transparent; animation:nova-shine 2.8s ease-in-out infinite; }
         & #conversation[aria-busy=true] ~ footer::before { animation:nova-aurora 5s ease-in-out infinite; transform-origin:left; }
         & .constellation circle { animation:nova-twinkle 4s ease-in-out 2; }
@@ -926,17 +926,17 @@ body:has(#return-live:not([hidden])) #turn-spinner { visibility:hidden; }
 .codeblock:has([data-numbers][aria-pressed=true]) pre { padding-left:5ch; counter-reset:code-line; }
 .codeblock:has([data-numbers][aria-pressed=true]) .code-line { counter-increment:code-line; position:relative; }
 .codeblock:has([data-numbers][aria-pressed=true]) .code-line::before { content:counter(code-line); position:absolute; width:4ch; left:-5ch; color:var(--muted); text-align:right; user-select:none; }
-.message details > summary::after, #changes-toggle .chev { transition:transform var(--dur-base) ease,opacity var(--dur-fast); }
+.message details > summary::after, #changes-toggle .chev { transition:transform var(--dur-base) var(--ease),opacity var(--dur-fast); }
 @supports selector(details::details-content) and (interpolate-size:allow-keywords) {
-  .message details.interactive::details-content { interpolate-size:allow-keywords; height:0; overflow:clip; transition:height var(--dur-base) ease,content-visibility var(--dur-base) allow-discrete; }
+  .message details.interactive::details-content { interpolate-size:allow-keywords; height:0; overflow:clip; transition:height var(--dur-base) var(--ease),content-visibility var(--dur-base) allow-discrete; }
   .message details.interactive[open]::details-content { height:auto; }
 }
 @media (forced-colors:none) {
   body:not(.vscode-high-contrast,.vscode-high-contrast-light) {
     & #conversation[data-writing] .chat-turn:last-child .message[data-role=assistant]:last-child > details[data-state=done]:not(:hover,:focus-within) { opacity:.86; }
-    & .message details { transition:opacity var(--dur-base) ease; }
+    & .message details { transition:opacity var(--dur-base) var(--ease); }
     & :is(.toolbar,.compose-actions,.message-actions,.codehead,.change-actions) button:enabled:hover, & .compose-pill:hover:not(:has(select:disabled)) { box-shadow:0 2px 4px #0001,inset 0 1px 0 color-mix(in srgb,currentColor 9%,transparent); }
-    & #conversation ~ footer::before { content:""; position:absolute; inset:0; border-radius:inherit; pointer-events:none; background:radial-gradient(ellipse at 18% 0,var(--nova-fire),transparent 66%); opacity:0; transition:opacity var(--dur-slow) ease-out; }
+    & #conversation ~ footer::before { content:""; position:absolute; inset:0; border-radius:inherit; pointer-events:none; background:radial-gradient(ellipse at 18% 0,var(--nova-fire),transparent 66%); opacity:0; transition:opacity var(--dur-slow) var(--ease); }
   }
 }
 @media (forced-colors:active) { .word-change { text-decoration:underline; } }
