@@ -1,5 +1,6 @@
 'use strict';
 
+const { execFileSync } = require('node:child_process');
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { mkdtemp, mkdir, writeFile, rm, realpath } = require('node:fs/promises');
@@ -176,7 +177,12 @@ test('stopping finishes when a background command keeps the agent pipes open', a
   await session.start({ model: 'qwen', launcherDir: dir, cwd });
   await stateWhen(session, s => s.phase === 'ready');
   session.send('escape');
+  // Until the agent has reaped the shell, the command is in one of its groups
+  // and is stopped with it: an exited shell stays in the process table a moment.
+  const field = (name, pid) => { try { return execFileSync('/bin/ps', ['-o', name + '=', '-p', String(pid)], { encoding: 'utf8' }).trim(); } catch { return ''; } };
   while (!escaped) await new Promise(resolve => setTimeout(resolve, 20));
+  const shell = field('pgid', escaped);
+  while (field('pid', shell)) await new Promise(resolve => setTimeout(resolve, 20));
   await session.stop();
   assert.equal(session.state.phase, 'stopped');
   process.kill(escaped, 0); // Still running: only Proxima's ends of the pipes were closed.
