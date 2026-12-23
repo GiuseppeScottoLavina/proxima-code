@@ -353,6 +353,7 @@ const italian = {
     "Start the model to send your draft.": "Premi Avvia per poter inviare la bozza.",
     "Start the selected model": "Avvia il modello selezionato",
     "Starting ": "Avvio di ",
+    "usually ": "di solito ",
     "Starting the agent": "Avvio dell’agente",
     "Loading the weights": "Caricamento dei pesi",
     "Preparing the GPU": "Preparazione della GPU",

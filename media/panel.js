@@ -302,7 +302,10 @@
         if (!loadingModel) return;
         const launch = activity?.kind==='loading' ? activity : undefined;
         const stage = Math.min(launch?.stage || 0, LOAD_STEPS.length - 1);
-        const facts = [launch?.since ? elapsed(launch.since) : '',
+        // A wait long enough to look away says how long it usually is, until the
+        // launch outlasts it: then the number would only be wrong.
+        const usual = launch?.usual >= 5000 && Date.now() - launch.since < launch.usual ? t('usually ') + duration(Math.round(launch.usual / 1000) * 1000) : '';
+        const facts = [launch?.since ? elapsed(launch.since) : '', usual,
             system && system.read - system.firstRead > 2**28 ? gigabytes(system.read - system.firstRead) + t(' read from SSD') : ''].filter(Boolean).join(' · ');
         if (hero) {
             const lit = LIT[stage];

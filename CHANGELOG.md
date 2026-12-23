@@ -3,7 +3,7 @@
 ## Unreleased
 
 - The first run is a list of three steps: the agent, the model file and the start. Each is checked off when its file is on the disk, and only the step to do now has buttons. When everything is in place, the empty chat offers to start the selected model.
-- While a model starts, an empty chat shows the stage the engine is at, the elapsed time and what was read from the SSD, and the stars of the constellation light as the stages end. There is no percentage, because the engine gives none. Screen readers hear the start and the end instead of every second.
+- While a model starts, an empty chat shows the stage the engine is at, the elapsed time and what was read from the SSD, and the stars of the constellation light as the stages end. From the second launch of a model it also says how long a launch usually takes, the median of the last five. There is no percentage, because the engine gives none. Screen readers hear the start and the end instead of every second.
 - The main button of a view is made like the composer, a dark surface with an edge of ember, instead of the blue of VS Code; high-contrast themes keep theirs. A button whose label is in full view no longer repeats it in a tooltip.
 - Steps scroll under a band as wide as the panel, which fades out under the pinned prompt. They used to show beside its bubble, cut in half.
 - Finished steps stay above the 4.5:1 contrast while the agent writes, and small buttons are at least 24 px or have room around them.

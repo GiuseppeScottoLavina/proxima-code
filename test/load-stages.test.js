@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { LoadStages } = require('../src/load-stages');
+const { LoadStages, LaunchTimes } = require('../src/load-stages');
 
 const mistral = ['ds4: Mistral 5 built-in vision encoder loaded (30 layers)', 'ds4: Metal device Apple M1 Max, 64.00 GiB RAM',
     'ds4: Metal model views created in 2.2 ms, residency requested in 1784.4 ms', 'ds4: Metal model views created in 0.2 ms, residency requested in 1131.4 ms',
@@ -24,4 +24,18 @@ test('a line cut between two chunks counts once it is whole, and an unknown engi
     assert.equal(load.feed('ds4: Metal device again\n'), 4, 'a stage never goes back');
     load.reset();
     assert.equal(load.feed('loading weights\nmemory: KV\n'), 1);
+});
+
+test('the usual launch is the median of the last five of that model', () => {
+    const saved = {}, store = { get: key => saved[key], update: (key, value) => { saved[key] = value; } };
+    const times = new LaunchTimes(store);
+    assert.equal(times.usual('qwen'), undefined);
+    for (const ms of [90000, 20000, 21000, 600, 19000, 22000]) times.add('qwen', ms);
+    assert.equal(saved.launchTimes.qwen.length, 5);
+    assert.equal(times.usual('qwen'), 20000);
+    assert.equal(times.usual('mistral'), undefined);
+    times.add('qwen', NaN);
+    saved.launchTimes.mistral = 'broken';
+    assert.equal(times.usual('mistral'), undefined);
+    assert.equal(new LaunchTimes({ get: () => 'broken', update() {} }).usual('qwen'), undefined);
 });

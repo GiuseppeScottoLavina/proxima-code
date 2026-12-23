@@ -134,6 +134,11 @@ test('the stars light with the stages of the launch, in one place at a time', { 
         assert.ok(seen.every(s => s.next === 1 && !s.bar));
         assert.equal(seen[1].step, 'Caricamento dei pesi');
         assert.equal(await page.evaluate('document.querySelector(".load-facts").textContent.startsWith("3")'), true);
+        const facts = (ago, usual) => send(page, { type: 'activity', activity: { kind: 'loading', stage: 2, since: Date.now() - ago, usual } })
+            .then(() => page.evaluate('document.querySelector(".load-facts").textContent'));
+        assert.match(await facts(3000, 21000), /di solito 21 s/);
+        assert.doesNotMatch(await facts(30000, 21000), /di solito/, 'a launch that outlasts the usual one drops it');
+        assert.doesNotMatch(await facts(500, 2000), /di solito/, 'a short launch needs no estimate');
         await page.evaluate('window.starts=[]; const a=Element.prototype.animate; Element.prototype.animate=function(f,o){starts.push(o.id);return a.call(this,f,o)}; undefined');
         await send(page, { type: 'state', state: { phase: 'ready', model: 'deepseek' } });
         assert.deepEqual(await page.evaluate('starts.filter(id => /arrival|lit/.test(id))'), ['nova-arrival', 'nova-lit']);
