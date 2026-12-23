@@ -143,7 +143,7 @@ function panelHtml(vscode, webview, mediaUri, language = 'en', preference = 'aut
 <div id="turn-actions" hidden><button id="implement-plan" type="button" class="primary">${attribute(t("Implement plan"))}</button><small>${attribute(t("Switches to Edit mode and asks the agent to proceed."))}</small></div>
 <div id="turn-stats" tabindex="0" aria-label="${attribute(t("Agent statistics"))}" hidden></div>
 <div id="announcer" class="sr-only" role="status" aria-live="polite"></div>
-<div id="launch-progress" role="status" aria-live="polite" hidden></div>
+<div id="launch-progress" hidden></div>
 <footer>
 
     <div id="drop-hint" hidden>${attribute(t("Hold Shift to drop files into Proxima"))}</div>

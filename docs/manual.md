@@ -117,7 +117,7 @@ A single row above the composer shows what the agent is doing, with icons and nu
 
 | Status | Meaning |
 | --- | --- |
-| Starting … | The model is loading. The engine's latest message appears below with the elapsed time |
+| Starting … | The model is loading: the current stage, the elapsed time and what was read from the SSD. In an empty chat a star lights as each stage ends. Hover for the engine's latest message |
 | Reading prompt | Prefill of your prompt. With the companion agent, a progress bar shows the share processed, the rate in tokens per second and the time left; hover for the token counts |
 | Thinking | The model is reasoning. The reasoning appears in a **Reasoning** block that stays open after the turn; click its header to collapse it |
 | Preparing / Running | A tool call is being written, then executed. The row shows the tool's icon and its file or command, for example the terminal icon and `npm test` |

@@ -531,7 +531,11 @@ button.icon:hover:enabled { background: var(--hover); color: var(--vscode-foregr
 #turn-actions small { color: var(--muted); }
 
 
-.empty-start { font-size: var(--text-md); letter-spacing: 0; padding: 5px 14px; border-radius: var(--radius-md); }
+.empty-start { display: inline-flex; align-items: center; gap: 8px; min-height: 34px; margin-top: 4px; padding: 0 16px; border-radius: var(--radius-xl); font-size: var(--text-md); font-weight: 500; letter-spacing: 0; }
+.empty-start::before { content: ""; width: 13px; height: 13px; background: var(--nova-fire, currentColor); clip-path: var(--nova-star, polygon(15% 5%, 95% 50%, 15% 95%)); }
+/* While a model loads the stars light with the stages of the engine. */
+.load-status { display: grid; justify-items: center; gap: 3px; margin-top: -8px; font-size: var(--text-md); font-weight: 400; letter-spacing: 0; }
+.load-facts { min-height: 1.48em; color: var(--muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
 /* First run: the three things a chat needs, in order. Only the step to do now
    has the primary button. */
 .setup-card { width: min(320px, 100%); display: grid; gap: 14px; font-size: var(--text-md); font-weight: 400; letter-spacing: 0; }
@@ -802,6 +806,7 @@ body.vscode-high-contrast .message details.thinking > .think-body, body.vscode-h
 @keyframes px-halo { 50% { opacity:.74; transform:scale(.84) rotate(12deg); } }
 @keyframes nova-shine { from { background-position:100% 0; } to { background-position:0 0; } }
 @keyframes nova-twinkle { 50% { opacity:.36; } }
+@keyframes nova-kindle { 50% { opacity:.85; transform:scale(1.5); } }
 @keyframes nova-aurora { 50% { transform:scaleX(.82); } }
 
 @media (forced-colors:none) {
@@ -841,9 +846,19 @@ body.vscode-high-contrast .message details.thinking > .think-body, body.vscode-h
     & #conversation[aria-busy=true] ~ footer { border-color:transparent; background:linear-gradient(var(--nova-panel),var(--nova-panel)) padding-box,linear-gradient(106deg,var(--nova-fire),var(--nova-rose) 32%,var(--vscode-panel-border) 72%) border-box; }
     & #conversation[aria-busy=true] ~ footer::before { content:""; position:absolute; inset:0; border-radius:inherit; pointer-events:none; background:radial-gradient(ellipse at 18% 0,var(--nova-fire),transparent 66%); opacity:calc(.035 + .075 * var(--nova-energy,0)); transition:opacity var(--dur-slow); }
     & footer #send.primary:enabled, & footer .compose-actions #interrupt { background:var(--nova-fire); color:var(--nova-surface); }
+    /* The main action of a view is made like the composer: a dark surface with
+       an edge of ember. Send stays the only one that is filled. */
+    & button.primary:not(#start,#send) { border:1px solid transparent; color:var(--vscode-foreground); transition:box-shadow var(--dur-base) ease-out;
+      background:linear-gradient(color-mix(in srgb,var(--surface) 90%,var(--nova-fire)),color-mix(in srgb,var(--surface) 90%,var(--nova-rose))) padding-box,linear-gradient(106deg,var(--nova-fire),var(--nova-rose)) border-box; }
+    & button.primary:not(#start,#send):hover:enabled { box-shadow:0 0 0 3px color-mix(in srgb,var(--nova-fire) 14%,transparent),0 4px 18px color-mix(in srgb,var(--nova-rose) 22%,transparent); }
     & .empty-hero { position:relative; }
     & .constellation { display:block; position:absolute; width:min(200px,100%); top:-9px; fill:var(--nova-fire); pointer-events:none; }
     & .constellation path { fill:none; stroke:var(--nova-rose); stroke-width:.7; opacity:.35; }
+    & .loading .constellation { width:min(290px,calc(100cqw - 24px)); top:-24px; }
+    & .loading .constellation circle { opacity:.22; transform-box:fill-box; transform-origin:center; transition:opacity var(--dur-slow) ease-out,filter var(--dur-slow) ease-out; }
+    & .loading .constellation circle[data-star=lit] { opacity:1; filter:drop-shadow(0 0 2.5px var(--nova-fire)); }
+    & .loading .constellation path { opacity:.1; transition:opacity var(--dur-slow) ease-out; }
+    & .loading .constellation path.lit { opacity:.7; }
 
     @media (prefers-reduced-motion:no-preference) {
       &:not(.vscode-reduce-motion) {
@@ -852,6 +867,8 @@ body.vscode-high-contrast .message details.thinking > .think-body, body.vscode-h
         & #conversation[aria-busy=true] ~ footer::before { animation:nova-aurora 5s ease-in-out infinite; transform-origin:left; }
         & .constellation circle { animation:nova-twinkle 4s ease-in-out 2; }
         & .constellation circle:nth-child(odd) { animation-delay:-2s; }
+        & .loading .constellation circle { animation:none; }
+        & .loading .constellation circle[data-star=next] { animation:nova-kindle 1.4s ease-in-out infinite; }
       }
     }
   }

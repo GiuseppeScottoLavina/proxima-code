@@ -205,7 +205,9 @@
     const tip = $('hover-tip');
     let hovered;
     function describe(control) {
-        return control.dataset.tip || control.title || control.getAttribute('aria-label') || control.textContent.trim();
+        const said = control.dataset.tip || control.title || control.getAttribute('aria-label');
+        // A tip that repeats a label already in full view only covers the panel.
+        return said || (control.scrollWidth > control.clientWidth ? control.textContent.trim() : '');
     }
     function showTip(control) {
         if (!control) return hideTip();
@@ -285,20 +287,41 @@
             {duration:220, easing:'ease-out', id:'nova-recap'});
         if (live) requestFollow();
     }
+    // What the engine is doing at each stage of src/load-stages.js, and the
+    // stars that are lit by then. The weights are most of the wait.
+    const LOAD_STEPS = [t('Starting the agent'), t('Starting the agent'), t('Loading the weights'),
+        t('Preparing the GPU'), t('Reserving memory for the context'), t('Preparing the session')];
+    const LIT = [0, 1, 2, 5, 6, 7];
     function renderProgress() {
         const progress = $('launch-progress');
         const loadingModel = requestedModel || (state.phase==='loading' && state.model);
-        progress.hidden = !loadingModel;
+        const hero = $('empty').querySelector('.empty-hero.loading');
+        // One place says it: the empty chat, or the line over the composer.
+        const inHero = !!hero && $('empty').checkVisibility();
+        progress.hidden = !loadingModel || inHero;
         if (!loadingModel) return;
-        const title = t('Starting ') + (names[loadingModel] || loadingModel) + '…' +
-            (activity?.kind==='loading' && activity.since ? ' ' + elapsed(activity.since) : '') +
-            (system && system.read - system.firstRead > 2**28 ? ' · ' + gigabytes(system.read - system.firstRead) + t(' read from SSD') : '');
-        const detail = activity?.kind==='loading' ? activity.label || '' : '';
+        const launch = activity?.kind==='loading' ? activity : undefined;
+        const stage = Math.min(launch?.stage || 0, LOAD_STEPS.length - 1);
+        const facts = [launch?.since ? elapsed(launch.since) : '',
+            system && system.read - system.firstRead > 2**28 ? gigabytes(system.read - system.firstRead) + t(' read from SSD') : ''].filter(Boolean).join(' · ');
+        if (hero) {
+            const lit = LIT[stage];
+            hero.querySelectorAll('.constellation circle').forEach((star, index) => {
+                star.dataset.star = index < lit ? 'lit' : index === lit ? 'next' : 'off';
+            });
+            hero.querySelectorAll('.constellation path').forEach(line => { line.classList.toggle('lit', Number(line.dataset.to) < lit); });
+            hero.querySelector('.load-step').textContent = LOAD_STEPS[stage];
+            hero.querySelector('.load-facts').textContent = facts;
+        }
+        const title = t('Starting ') + (names[loadingModel] || loadingModel) + '…' + (facts ? ' ' + facts : '');
+        const detail = LOAD_STEPS[stage];
+        // The words of the engine stay one hover away.
+        (hero || progress).dataset.tip = progress.title = launch?.label || '';
         if (progress.dataset.title !== title || progress.dataset.detail !== detail) {
             progress.dataset.title = title; progress.dataset.detail = detail;
             const head = el('span'); head.textContent = title;
             const line = el('small'); line.textContent = detail;
-            progress.replaceChildren(head, ...(detail ? [line] : []));
+            progress.replaceChildren(head, line);
         }
     }
     function renderUsage() {
@@ -884,14 +907,17 @@
         const missing = quiet && (!setup.agent || setup.models[model] === false);
         draft.placeholder = missing ? t('Finish the setup to start a chat') : t('Ask Proxima…');
         const key = [missing ? 'setup' : requestedModel || state.phase === 'loading' ? 'loading' : quiet ? 'start' : 'idle',
-            missing || quiet ? model : '', setup.agent, setup.models[model] !== false].join(' ');
+            missing || quiet ? model : requestedModel || (state.phase === 'loading' && state.model) || '', setup.agent, setup.models[model] !== false].join(' ');
         if (empty.dataset.key === key) return;
         const focused = empty.contains(document.activeElement);
+        const arrived = empty.dataset.key?.startsWith('loading') && state.phase === 'ready';
         empty.dataset.key = key;
         const loading = key.startsWith('loading');
         const hero = el('div','empty-hero' + (loading ? ' loading' : ''));
         hero.innerHTML = '<svg class="constellation" aria-hidden="true" viewBox="0 0 200 70">'
-            + '<path d="M9 49 34 22 58 31 74 9M128 54 149 31 176 38 191 14"/>'
+            // One line for each pair of stars, lit when its second star is.
+            + '<path data-to="1" d="M9 49 34 22"/><path data-to="2" d="M34 22 58 31"/><path data-to="3" d="M58 31 74 9"/>'
+            + '<path data-to="5" d="M128 54 149 31"/><path data-to="6" d="M149 31 176 38"/><path data-to="7" d="M176 38 191 14"/>'
             + '<circle cx="9" cy="49" r="1"/><circle cx="34" cy="22" r="2"/><circle cx="58" cy="31" r="1.5"/><circle cx="74" cy="9" r="1"/>'
             + '<circle cx="128" cy="54" r="1"/><circle cx="149" cy="31" r="1.5"/><circle cx="176" cy="38" r="2"/><circle cx="191" cy="14" r="1"/></svg>' + BRAND_MARK;
         const button = (label, primary, act) => {
@@ -900,13 +926,25 @@
             return b;
         };
         if (!missing) {
-            const text = el('div'); text.textContent = loading ? t('Loading model…') : t('What are we working on?');
+            const text = el('div'); text.textContent = loading ? names[requestedModel || state.model] || t('Loading model…') : t('What are we working on?');
             hero.append(text);
+            if (loading) {
+                const status = el('div','load-status');
+                status.append(el('span','load-step'), el('span','load-facts'));
+                hero.append(status);
+            }
             if (quiet) {
                 const start = button(t('Start ') + names[model], true, () => requestStart(model));
                 start.classList.add('empty-start'); hero.append(start);
             }
             empty.replaceChildren(hero);
+            if (loading) renderProgress();
+            // The last star lights when the model is ready, and Proxima with it.
+            if (arrived && canAnimate()) {
+                hero.querySelector('.brand-mark').animate([{scale:'1'}, {scale:'1.12', filter:'drop-shadow(0 0 22px rgba(255,140,90,.8))'}, {scale:'1'}],
+                    {duration:620, easing:'ease-out', id:'nova-arrival'});
+                hero.querySelector('.constellation').animate([{opacity:.55}, {opacity:1}], {duration:420, easing:'ease-out', id:'nova-lit'});
+            }
             if (focused) (empty.querySelector('button') || draft).focus();
             return;
         }
@@ -948,7 +986,10 @@
     function applyState(next, model) {
         if(next?.phase!=='error' && (state.phase==='error' || next?.phase==='loading')) clearIssue();
         const vision = visionFor();
+        const before = state.phase;
         state = next || {phase: 'stopped'};
+        if (before !== 'loading' && state.phase === 'loading') announce(t('Starting ') + (names[state.model] || ''));
+        if (before === 'loading' && state.phase === 'ready') announce((names[state.model] || '') + ' · ' + t('Ready'));
         // Whether the model can see images decides what a chip says, so the
         // chips are drawn again when the answer changes, model to model, and a
         // screen reader hears that the answer changed under it.
@@ -2100,7 +2141,7 @@
             records.set(id,record);
             if (promptToggle) { promptRecords.set(body, record); promptObserver.observe(body); }
             lastId = id;
-            $('empty').hidden = true;
+            if (!$('empty').hidden) { $('empty').hidden = true; renderProgress(); }
         }
         if (record.limitNotice) return;
         const limit = record.assistant && maxResponseCharacters;
@@ -2215,6 +2256,7 @@
         lastId = undefined;
         $('messages').replaceChildren();
         $('empty').hidden = false;
+        renderProgress();
     }
     function setChanges(items, partial) {
         const files = $('change-files');

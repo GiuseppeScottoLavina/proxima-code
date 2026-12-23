@@ -83,6 +83,10 @@ const sync = {
   ]
 };
 
+// SCENARIO=load: a model that starts in an empty chat, at the STAGE (1 to 5).
+if (process.env.SCENARIO === 'load') Object.assign(sync, { messages: [], changes: [], state: { phase: 'loading', model: 'deepseek' },
+  system: { ...sync.system, pressure: 'normal', read: 12.3 * 2 ** 30, firstRead: 0 },
+  activity: { kind: 'loading', stage: Number(process.env.STAGE || 2), label: 'Metal device Apple M1 Max', since: Date.now() - 8000 } });
 // SCENARIO=setup: first launch, before any path is configured. AGENT=1 and
 // MODEL=1 mark those steps of the setup as done.
 if (process.env.SCENARIO === 'setup') Object.assign(sync, { setup: { agent: !!process.env.AGENT, models: { deepseek: !!process.env.MODEL } }, messages: [], changes: [], system: undefined, activity: undefined, state: { phase: 'stopped' } });

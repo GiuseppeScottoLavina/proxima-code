@@ -117,3 +117,50 @@ test('the empty chat walks through the setup and then offers to start', { skip }
         assert.deepEqual((await look()).primary, []);
     });
 });
+
+test('the stars light with the stages of the launch, in one place at a time', { skip }, async () => {
+    await withPage({ language: 'it', theme: 'dark', width: 280, height: 700 }, async page => {
+        await page.waitFor('the chat', '!!document.querySelector("article[data-message]")');
+        await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+        const launch = (stage, messages = []) => send(page, { type: 'sync', model: 'deepseek', setup: { agent: true, models: {} }, messages, changes: [],
+            state: { phase: 'loading', model: 'deepseek' }, activity: { kind: 'loading', stage, label: 'Metal device', since: Date.now() - 3000 } });
+        const look = () => page.evaluate(`(() => { const e = document.getElementById('empty'); return {
+            lit: e.querySelectorAll('[data-star=lit]').length, next: e.querySelectorAll('[data-star=next]').length, lines: e.querySelectorAll('path.lit').length,
+            step: e.querySelector('.load-step')?.textContent, bar: !document.getElementById('launch-progress').hidden }; })()`);
+        const seen = [];
+        for (const stage of [1, 2, 3, 4, 5]) { await launch(stage); seen.push(await look()); }
+        assert.deepEqual(seen.map(s => s.lit), [1, 2, 5, 6, 7]);
+        assert.deepEqual(seen.map(s => s.lines), [0, 1, 3, 4, 5]);
+        assert.ok(seen.every(s => s.next === 1 && !s.bar));
+        assert.equal(seen[1].step, 'Caricamento dei pesi');
+        assert.equal(await page.evaluate('document.querySelector(".load-facts").textContent.startsWith("3")'), true);
+        await page.evaluate('window.starts=[]; const a=Element.prototype.animate; Element.prototype.animate=function(f,o){starts.push(o.id);return a.call(this,f,o)}; undefined');
+        await send(page, { type: 'state', state: { phase: 'ready', model: 'deepseek' } });
+        assert.deepEqual(await page.evaluate('starts.filter(id => /arrival|lit/.test(id))'), ['nova-arrival', 'nova-lit']);
+        assert.equal((await look()).step, undefined);
+        // With a conversation on screen the line over the composer says it.
+        await launch(2, [{ id: 1, role: 'user', text: 'Ciao' }]);
+        const line = await page.evaluate('document.getElementById("launch-progress").textContent');
+        assert.equal((await look()).bar, true);
+        assert.match(line, /DeepSeek V4 Flash.*Caricamento dei pesi/);
+    });
+});
+
+test('a label in full view has no tooltip, and the main button has the colours of the panel', { skip }, async () => {
+    await withPage({ language: 'en', theme: 'dark', width: 400, height: 700 }, async page => {
+        await page.waitFor('the chat', '!!document.querySelector("article[data-message]")');
+        await send(page, { type: 'sync', model: 'deepseek', setup: { agent: true, models: {} }, state: { phase: 'stopped' }, messages: [], changes: [] });
+        const hover = async selector => {
+            const at = await page.evaluate('(() => { const r = document.querySelector("' + selector + '").getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()');
+            await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at });
+            await new Promise(done => setTimeout(done, 900));
+            return page.evaluate('!document.getElementById("hover-tip").hidden');
+        };
+        assert.equal(await hover('.empty-start'), false);
+        assert.equal(await hover('#tune'), true, 'an icon still says its name');
+        const start = 'getComputedStyle(document.querySelector(".empty-start"))';
+        assert.match(await page.evaluate(start + '.backgroundImage'), /gradient/);
+        await page.evaluate('document.body.classList.add("vscode-high-contrast")');
+        assert.equal(await page.evaluate(start + '.backgroundImage'), 'none');
+    });
+});

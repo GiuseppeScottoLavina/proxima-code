@@ -6,6 +6,7 @@ const {directProfile,absolute,dsparkOptions,visionEncoder,visionArgs,readableFol
 const fs = require('node:fs/promises');
 const { stripVTControlCharacters } = require('node:util');
 const {StreamParser,TurnActivity,visibleText,excerptText,answerText,toolOutput}=require('./activity');
+const {LoadStages}=require('./load-stages');
 const {checkSetup,isConfigured,setupSteps}=require('./setup');
 const {watchProcess}=require('./monitor');
 const {fieldsFor,overrides,readSaved,modelArgs}=require('./tuning');
@@ -313,6 +314,7 @@ function activate(context) {
         });
     }
     let lastSummary, savingSince = 0, launchWall = 0, loadLine = '', postedActivity = '', loadTimer;
+    const loadStages = new LoadStages();
     const activityNames = {
         loading:'Loading model', saving:'Saving session', waitingSave:'Waiting for the session save', prefill:'Reading prompt',
         thinking:'Thinking', preparing:'Preparing', tool:'Running', results:'Reading tool results', writing:'Writing',
@@ -320,7 +322,7 @@ function activate(context) {
     };
     function currentActivity() {
         const phase = session.state.phase;
-        if (phase==='loading') return {kind:'loading', label:loadLine, since:launchWall};
+        if (phase==='loading') return {kind:'loading', label:loadLine, stage:loadStages.stage, since:launchWall};
         if (turn && !turn.finishing && activity.current) return {...activity.current, turnStarted:activity.stats.started};
         if (turn?.finishing) return {kind:'finalizing', since:turn.finalizingWall};
         if (savingSince && phase==='ready') return {kind:'saving', since:savingSince, summary:lastSummary};
@@ -590,6 +592,7 @@ function activate(context) {
             const clean = stripVTControlCharacters(text);
             log.append(clean);
             // While the model loads, show the engine's latest progress line.
+            if (session.state.phase==='loading') loadStages.feed(clean);
             const line = session.state.phase==='loading' && clean.split(/[\r\n]/).map(part=>part.trim()).filter(Boolean).pop();
             if (line) {
                 loadLine = line.replace(/^ds4(?:-agent)?:\s*/,'').slice(0,160);
@@ -663,7 +666,7 @@ function activate(context) {
     }));
     session.on('state', s => {
         watchAgent(s);
-        if (s.phase==='loading' && !launchWall) { launchWall = Date.now(); loadLine = ''; stdoutParser = new StreamParser(); }
+        if (s.phase==='loading' && !launchWall) { launchWall = Date.now(); loadLine = ''; loadStages.reset(); stdoutParser = new StreamParser(); }
         if (s.phase!=='loading') launchWall = 0;
         if (['stopped','error','stopping'].includes(s.phase)) { savingSince = 0; approvals.clear(); if (!turn) lastSummary = undefined; }
         if (s.phase==='ready' && launchStarted) {
