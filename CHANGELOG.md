@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- The line above the composer says what the agent is doing in words, with the file or command: **Running npm test**, **Editing export.js**, **Reading your request**. It used to say only **Terminal** for a command. A new step slides in, and the verb catches the light while it lasts.
+- Each thing is said once. An interruption was a notice, a row and a recap: now the line above the composer says the turn is stopping, and the recap says it stopped and when. The time of a finished turn is only in its recap. **Saving session** and **Checking the changed files** show only when they last more than half a second.
+- At the end of a turn the check of the recap draws itself, the composer sends out one ring of light, and the changed files come in one after the other. None of it moves with reduced motion or in a chat reopened from the history.
 - Stopping the model says whether the session was saved. A stop in the middle of a reply, a save that failed and saves turned off each say that the next start continues from the recent text of the chat.
 - Mistral with MTP no longer rereads the whole chat after a reply or a tool call. When the end of the turn arrived as the second token of a pair, the agent dropped a state that was already right; the next prompt, step or session save then paid for reading everything again. Needs the rebuilt agent.
 - The first run is a list of three steps: the agent, the model file and the start. Each is checked off when its file is on the disk, and only the step to do now has buttons. When everything is in place, the empty chat offers to start the selected model.

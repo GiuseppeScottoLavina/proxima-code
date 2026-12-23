@@ -579,6 +579,9 @@ body.vscode-light .brand-star{fill:#ef5a36}body.vscode-light .brand-planet{fill:
 .stat .unit { color: var(--vscode-descriptionForeground); font-size: var(--text-xs); }
 .stat.now { color: var(--vscode-foreground); font-weight: 600; flex: 0 1 auto; }
 .stat.now .label { overflow: hidden; text-overflow: ellipsis; }
+/* The verb leads, the file or the command it works on carries the weight. */
+.stat.now .doing { font-weight: 400; }
+.stat.now .object.mono { font-family: var(--vscode-editor-font-family, monospace); }
 .stat.now .glyph { opacity: 1; }
 .stat.now .unit { font-weight: 400; }
 .mono { font-family: var(--vscode-editor-font-family, monospace); font-weight: 400; }
@@ -864,6 +867,7 @@ body.vscode-high-contrast .message details.thinking > .think-body, body.vscode-h
       &:not(.vscode-reduce-motion) {
         & .step-mark[data-state=running] { animation:px-halo 2.4s ease-in-out infinite; }
         & .message details.thinking.live .tool-label { background:linear-gradient(105deg,var(--nova-fire) 38%,var(--vscode-foreground) 50%,var(--nova-fire) 62%) 100% 0 / 300% 100%; background-clip:text; color:transparent; animation:nova-shine 3.2s ease-in-out infinite; }
+        & .stat.now .doing { background:linear-gradient(105deg,var(--vscode-foreground) 40%,var(--nova-fire) 50%,var(--vscode-foreground) 60%) 100% 0 / 300% 100%; background-clip:text; color:transparent; animation:nova-shine 2.8s ease-in-out infinite; }
         & #conversation[aria-busy=true] ~ footer::before { animation:nova-aurora 5s ease-in-out infinite; transform-origin:left; }
         & .constellation circle { animation:nova-twinkle 4s ease-in-out 2; }
         & .constellation circle:nth-child(odd) { animation-delay:-2s; }

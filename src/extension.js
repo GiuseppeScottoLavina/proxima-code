@@ -317,13 +317,14 @@ function activate(context) {
     let lastSummary, savingSince = 0, launchWall = 0, loadLine = '', postedActivity = '', loadTimer;
     const loadStages = new LoadStages(), launchTimes = new LaunchTimes(context.globalState);
     const activityNames = {
-        loading:'Loading model', saving:'Saving session', waitingSave:'Waiting for the session save', prefill:'Reading prompt',
-        thinking:'Thinking', preparing:'Preparing', tool:'Running', results:'Reading tool results', writing:'Writing',
-        compacting:'Compacting context', finalizing:'Comparing files'
+        stopping:'Stopping the turn', loading:'Loading model', saving:'Saving session', waitingSave:'Waiting for the session save', prefill:'Reading your request',
+        thinking:'Thinking', preparing:'Preparing', tool:'Running', results:'Reading the results', writing:'Writing the reply',
+        compacting:'Making room in the context', finalizing:'Checking the changed files'
     };
     function currentActivity() {
         const phase = session.state.phase;
         if (phase==='loading') return {kind:'loading', label:loadLine, stage:loadStages.stage, since:launchWall, usual:launchTimes.usual(session.state.model)};
+        if (turn && !turn.finishing && turn.stopping && phase==='busy') return {kind:'stopping', since:turn.stopping, turnStarted:activity.stats.started};
         if (turn && !turn.finishing && activity.current) return {...activity.current, turnStarted:activity.stats.started};
         if (turn?.finishing) return {kind:'finalizing', since:turn.finalizingWall};
         if (savingSince && phase==='ready') return {kind:'saving', since:savingSince, summary:lastSummary};
@@ -694,7 +695,6 @@ function activate(context) {
             showNotice(t('The follow-up was not sent. Your draft is still in the composer.'));
         }
         if (s.phase==='ready' && turn?.cancelRequested && !turn.interruptShown) { turn.interruptShown = true; flowEvent('interrupted'); }
-        if (s.phase==='ready' && turn?.cancelRequested && !sendingFollowUp) showNotice(t('Turn interrupted. Model ready.'));
         if (s.phase==='error') log.appendLine(s.detail || 'Process error Proxima.');
         if (!disposed && turn && ['ready','error','stopped'].includes(s.phase)) void finishTurn();
         if (!disposed) updateState();
@@ -737,7 +737,10 @@ function activate(context) {
     // the command palette: the same path, so both answer the same way.
     function interruptTurn() {
         if (capturing) cancelCapture = true;
-        if (session.interrupt()) { if (turn) turn.cancelRequested = true; showNotice(t('Requesting turn interruption…')); }
+        if (session.interrupt()) {
+            if (turn) { turn.cancelRequested = true; turn.stopping = Date.now(); }
+            publishActivity();
+        }
     }
     async function launch(key, native=false, restart=false, keepChat=false, options={}) {
         if (!key) {

@@ -232,11 +232,14 @@
     $('context-meter').onclick=()=>showTip($('context-meter'));
     // Live activity from the extension: kind, optional label and start time.
     let activity, ticker;
-    const LIVE = new Set(['loading','saving','waitingSave','prefill','thinking','preparing','tool','results','writing','compacting','finalizing']);
+    const LIVE = new Set(['loading','saving','waitingSave','prefill','thinking','preparing','tool','results','writing','compacting','finalizing','stopping']);
+    // These usually end within a blink, and a name that flashes by tells nothing.
+    const BRIEF = new Set(['saving','finalizing']);
+    let brief;
     const activityNames = {
-        loading:t('Loading model'), saving:t('Saving session'), waitingSave:t('Waiting for the session save'), prefill:t('Reading prompt'),
-        thinking:t('Thinking'), preparing:t('Preparing'), tool:t('Running'), results:t('Reading tool results'), writing:t('Writing'),
-        compacting:t('Compacting context'), finalizing:t('Comparing files')
+        stopping:t('Stopping the turn'), loading:t('Loading model'), saving:t('Saving session'), waitingSave:t('Waiting for the session save'), prefill:t('Reading your request'),
+        thinking:t('Thinking'), preparing:t('Preparing'), tool:t('Running'), results:t('Reading the results'), writing:t('Writing the reply'),
+        compacting:t('Making room in the context'), finalizing:t('Checking the changed files')
     };
     function activityText(a) {
         return (activityNames[a.kind] || '') + (a.label && a.kind!=='loading' ? ': ' + a.label : '');
@@ -252,7 +255,25 @@
         $('announcer').textContent = '';
         setTimeout(() => { $('announcer').textContent = text; }, 50);
     }
+    // The step in words: the verb, then the file or the command it works on.
+    function doing(a) {
+        const info = a.kind==='tool' || a.kind==='preparing' ? toolInfo(a.label || '') : null;
+        if (!info) return {verb:activityNames[a.kind] || '', what:''};
+        const writing = a.kind==='preparing';
+        if (info.kind==='term') return {info, mono:true, verb:writing ? t('Preparing') : t('Running'), what:info.command ? commandTitle(info.command) || info.command.split('\n')[0] : info.mono ? info.text : t('a command')};
+        if (info.kind==='edit') return {info, verb:t('Editing'), what:info.path ? info.text : t('a file')};
+        if (info.icon==='search') return {info, verb:t('Searching'), what:info.extra};
+        if (info.kind==='web') return {info, verb:t('Consulting'), what:info.text};
+        if (info.kind==='read') return {info, verb:info.more ? info.text : t('Reading'), what:info.path ? info.text : info.more ? '' : t('a file')};
+        return {info, verb:writing ? t('Preparing') : t('Running'), what:info.text};
+    }
     function setActivity(next) {
+        clearTimeout(brief);
+        const left = BRIEF.has(next?.kind) && activity ? 500 - (Date.now() - next.since) : 0;
+        if (left > 0) { brief = setTimeout(applyActivity, left, next); return; }
+        applyActivity(next);
+    }
+    function applyActivity(next) {
         const wasLive = activity && LIVE.has(activity.kind) && activity.kind !== 'loading';
         if (wasLive && next?.kind === 'idle' && next.summary)
             announce((next.summary.interrupted ? t('Turn interrupted') : t('Reply complete')) + ' · ' + duration(next.summary.duration) + (next.summary.tools ? ' · ' + next.summary.tools + ' ' + (next.summary.tools === 1 ? t('tool') : t('tools')) : ''));
@@ -267,7 +288,10 @@
         if (summary?.replyId == null || state.phase !== 'ready') return;
         const record = records.get(String(summary.replyId));
         if (!record?.assistant || record.recap) return;
-        const stopped = summary.interrupted || record.article.querySelector('[data-meta=interrupted]');
+        const cut = [...record.article.querySelectorAll('[data-meta=interrupted]')].pop();
+        const stopped = summary.interrupted || cut;
+        // The recap says the same with the time, so the row of the event goes.
+        if (cut) cut.hidden = true;
         const row = el('div','turn-recap');
         row.dataset.outcome = stopped ? 'interrupted' : 'complete';
         row.innerHTML = glyph(stopped ? 'stop' : 'check');
@@ -285,6 +309,14 @@
         if (record.actions) record.actions.before(row); else record.article.append(row);
         if (live && canAnimate()) row.animate([{opacity:0,translate:'0 3px'},{opacity:1,translate:'0 0'}],
             {duration:220, easing:'ease-out', id:'nova-recap'});
+        if (live && !stopped && canAnimate()) {
+            const path = row.querySelector('.glyph path'), length = path.getTotalLength();
+            path.animate([{strokeDasharray:length, strokeDashoffset:length}, {strokeDasharray:length, strokeDashoffset:0}],
+                {duration:380, delay:120, fill:'backwards', easing:'ease-out', id:'nova-check'});
+            document.querySelector('footer').animate([{boxShadow:'0 0 0 0 color-mix(in srgb, var(--nova-fire, transparent) 45%, transparent)'}, {boxShadow:'0 0 0 7px transparent'}],
+                {duration:700, easing:'ease-out', id:'nova-complete'});
+        }
+        renderUsage();
         if (live) requestFollow();
     }
     // What the engine is doing at each stage of src/load-stages.js, and the
@@ -526,6 +558,7 @@
         const live = activity && LIVE.has(activity.kind) && activity.kind!=='loading';
         const chips = [];
         const details = [];
+        let step;
         if (u) details.push(t('Context ') + num(u.used) + ' / ' + num(u.capacity) + ' (' + percent + '%)');
         if (m && busy) {
             if (m.prompt!==undefined) details.push(t('Prompt ') + num(m.prompt) + t(' tokens · ') + num(m.cached) + t(' cached'));
@@ -546,17 +579,32 @@
         else composer.style.removeProperty('--nova-energy');
         const speedChip = () => chip('zap', pair(decimal(m.generationTps), unit('tok/s'), ...(speedSamples.length > 1 ? [sparkline(speedSamples)] : [])), t('Generation') + ' ' + decimal(m.generationTps) + ' tok/s' + (details.length ? '\n' + details.join('\n') : ''));
         if (live) {
-            const now = el('span','stat now');
-            const spinner = el('span','spinner');
-            const info = activity.kind==='tool' || activity.kind==='preparing' ? toolInfo(activity.label || '') : null;
-            const text = el('span', 'label' + (info?.mono ? ' mono' : ''));
-            text.textContent = info ? info.text : activityNames[activity.kind] || '';
-            now.innerHTML = '';
-            now.append(spinner);
-            if (info) now.insertAdjacentHTML('beforeend', glyph(info.icon, info.kind));
-            now.append(text, unit(elapsed(activity.since)));
-            now.dataset.tip = activityText(activity) + ' · ' + elapsed(activity.since);
-            chips.push(now);
+            const {verb, what, info, mono} = doing(activity);
+            const key = [activity.kind, verb, what].join('\n');
+            // The same step keeps its node, so its light does not start again
+            // at every tick; only a new step comes in moving.
+            if (stats.firstElementChild?.dataset.step === key) step = stats.firstElementChild;
+            else {
+                step = el('span','stat now');
+                step.dataset.step = key;
+                step.append(el('span','spinner'));
+                step.insertAdjacentHTML('beforeend', glyph(info ? info.icon : ({thinking:'think', writing:'edit', compacting:'fold', stopping:'stop', saving:'disk', waitingSave:'disk', finalizing:'file'})[activity.kind] || 'read', info?.kind));
+                const text = el('span','label');
+                const name = el('span','doing');
+                name.textContent = verb;
+                text.append(name);
+                if (what) {
+                    const object = el('span','object' + (mono ? ' mono' : ''));
+                    object.textContent = what;
+                    text.append(' ', object);
+                }
+                step.append(text, unit(''));
+                if (canAnimate()) text.animate([{opacity:0, translate:'0 7px'}, {opacity:1, translate:'0 0'}],
+                    {duration:200, easing:'ease-out', id:'nova-step'});
+            }
+            step.lastElementChild.textContent = elapsed(activity.since);
+            step.dataset.tip = activityText(activity) + ' · ' + elapsed(activity.since);
+            chips.push(step);
             if (activity.turnStarted && activity.turnStarted!==activity.since)
                 chips.push(chip('clock', elapsed(activity.turnStarted), t('Turn') + ' ' + elapsed(activity.turnStarted)));
             const reading = activity.kind==='prefill' || activity.kind==='results';
@@ -575,9 +623,11 @@
             chips.push(ready);
             const sum = activity?.summary;
             if (sum) {
-                chips.push(chip('clock', duration(sum.duration), t('Last turn') + ' ' + duration(sum.duration)));
+                // The recap under the reply has the time, and the steps are above it.
+                const told = records.get(String(sum.replyId))?.recap;
+                if (!told) chips.push(chip('clock', duration(sum.duration), t('Last turn') + ' ' + duration(sum.duration)));
                 if (sum.firstOutput!==undefined) chips.push(chip('first', duration(sum.firstOutput), t('first output') + ' ' + duration(sum.firstOutput)));
-                if (sum.tools) chips.push(chip('tools', sum.tools, sum.tools + ' ' + (sum.tools===1 ? t('tool') : t('tools'))));
+                if (sum.tools && !told) chips.push(chip('tools', sum.tools, sum.tools + ' ' + (sum.tools===1 ? t('tool') : t('tools'))));
                 if (sum.tokens) chips.push(chip('', pair(num(sum.tokens), unit('tok')), num(sum.tokens) + ' ' + t('tokens')));
             }
         } else if (busy) {
@@ -591,7 +641,10 @@
             if (generating) chips.push(speedChip());
         }
         chips.push(...systemChips(busy || state.phase==='loading'));
-        stats.replaceChildren(...chips);
+        if (step?.parentNode === stats) {
+            while (step.nextSibling) step.nextSibling.remove();
+            stats.append(...chips.slice(1));
+        } else stats.replaceChildren(...chips);
         stats.hidden = !chips.length;
         const summary = chips.map(c => c.dataset.tip.split('\n')[0]).join(' · ');
         stats.setAttribute('aria-label', t('Agent statistics') + ': ' + summary);
@@ -2261,8 +2314,11 @@
         $('empty').hidden = false;
         renderProgress();
     }
-    function setChanges(items, partial) {
+    let changesKey = '';
+    function setChanges(items, partial, live = false) {
         const files = $('change-files');
+        const shownBefore = changesKey;
+        changesKey = JSON.stringify((Array.isArray(items) ? items : []).map(change => change.relativePath));
         files.replaceChildren();
         const changes = Array.isArray(items) ? items : [];
         $('review').hidden = !changes.length && !partial;
@@ -2315,6 +2371,11 @@
             li.append(choose);
             files.append(li);
         }
+        // The files of a turn arrive one after the other; the same list drawn
+        // again, or a chat reopened from the history, stays still.
+        if (live && changesKey !== shownBefore && canAnimate()) [...files.children].slice(0,8).forEach((row, index) =>
+            row.animate([{opacity:0, translate:'-6px 0'}, {opacity:1, translate:'0 0'}],
+                {duration:220, delay:index * 40, fill:'backwards', easing:'ease-out', id:'nova-file'}));
     }
     // Five blocks split between added and removed lines, as GitHub draws a diffstat.
     // Lines this chat added and removed, beside its title.
@@ -2909,7 +2970,7 @@
                 message(data,true);
                 break;
             case 'changes':
-                setChanges(data.changes,data.partial);
+                setChanges(data.changes,data.partial,true);
                 drawLines(data.lines);
                 break;
             case 'lines':

@@ -192,3 +192,42 @@ test('only new attachment chips animate and reduced motion keeps them still', { 
         assert.equal(await page.evaluate('starts.length'),2);
     });
 });
+
+test('the live line names the step, moves once per step and leaves nothing said twice', { skip }, async () => {
+    await withPage(options, async page => {
+        await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+        const { send, append } = await setup(page);
+        const act = (kind, label, since = Date.now()) => send({ type:'activity', activity:{ kind, label, since, turnStarted:since } });
+        const says = () => page.evaluate('[...document.querySelectorAll("#turn-stats .stat.now .label")].map(n=>n.innerText.replace(/\\s+/g," ").trim()).join("|")');
+        for (const [kind, label, words] of [['prefill', undefined, 'Legge la tua richiesta'], ['tool', '$ cd app && npm test', 'Esegue npm test'],
+            ['preparing', 'edit src/a.js', 'Modifica a.js'], ['tool', 'Reading src/a.js 1:9', 'Legge a.js'], ['stopping', undefined, 'Interrompe il turno']]) {
+            await act(kind, label);
+            assert.equal(await says(), words);
+        }
+        await page.evaluate('starts.length=0');
+        const since = Date.now();
+        await act('tool', '$ npm test', since);
+        await page.evaluate('window.kept=document.querySelector("#turn-stats .stat.now")');
+        await send({ type:'usage', usage:{ used:9, capacity:99, metrics:{ stage:'prefill' } } });
+        assert.equal(await page.evaluate('window.kept===document.querySelector("#turn-stats .stat.now")'), true, 'a tick keeps the node of the step');
+        assert.deepEqual(await page.evaluate('starts'), ['nova-step']);
+
+        // A step that ends within a blink never shows its name.
+        await act('finalizing');
+        assert.equal(await says(), 'Esegue npm test');
+        await page.waitFor('a comparison that lasts', 'document.querySelector("#turn-stats .label").innerText.includes("Controlla")');
+
+        await append(event('events') + 'Testo\n' + event('interrupted'));
+        await send({ type:'state', state:{ phase:'ready', model:'deepseek' } });
+        await send({ type:'activity', activity:{ kind:'idle', summary:{ replyId:3, duration:23000, tokens:20, interrupted:true } } });
+        assert.equal(await page.evaluate('document.body.innerText.split("Turno interrotto").length-1'), 1, 'one line says the turn was interrupted');
+        assert.equal(await page.evaluate('document.body.innerText.split("23 s").length-1'), 1, 'one line has the time of the turn');
+        assert.equal((await page.evaluate('starts')).includes('nova-complete'), false, 'an interrupted turn is not celebrated');
+
+        const files = [{ relativePath:'a.js', kind:'modified', added:1, removed:0 }, { relativePath:'b.js', kind:'created', added:2, removed:0 }];
+        await page.evaluate('starts.length=0');
+        await send({ type:'changes', changes:files });
+        await send({ type:'changes', changes:files });
+        assert.deepEqual(await page.evaluate('starts'), ['nova-file', 'nova-file'], 'the same list drawn again stays still');
+    });
+});

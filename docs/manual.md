@@ -118,14 +118,15 @@ A single row above the composer shows what the agent is doing, with icons and nu
 | Status | Meaning |
 | --- | --- |
 | Starting … | The model is loading: the current stage, the elapsed time and what was read from the SSD. In an empty chat a star lights as each stage ends. Hover for the engine's latest message |
-| Reading prompt | Prefill of your prompt. With the companion agent, a progress bar shows the share processed, the rate in tokens per second and the time left; hover for the token counts |
+| Reading your request | Prefill of your prompt. With the companion agent, a progress bar shows the share processed, the rate in tokens per second and the time left; hover for the token counts |
 | Thinking | The model is reasoning. The reasoning appears in a **Reasoning** block that stays open after the turn; click its header to collapse it |
-| Preparing / Running | A tool call is being written, then executed. The row shows the tool's icon and its file or command, for example the terminal icon and `npm test` |
-| Reading tool results | The model processes the output of the tools it ran, with the same progress bar, rate and time left |
-| Writing | The answer is streaming, with generation speed |
-| Compacting context | The agent is summarizing older context on its own, to free space |
-| Comparing files | The turn ended and the panel compares the project |
-| Saving session | The native snapshot is being written. The agent is already ready; a prompt sent now starts after the save |
+| Preparing, Running, Editing, Reading, Searching, Consulting | A tool call is being written, then executed. The row names the file, command or page, for example **Running** `npm test` |
+| Reading the results | The model processes the output of the tools it ran, with the same progress bar, rate and time left |
+| Writing the reply | The answer is streaming, with generation speed |
+| Making room in the context | The agent is summarizing older context on its own, to free space |
+| Checking the changed files | The turn ended and the panel compares the project. Shown when it takes more than half a second |
+| Stopping the turn | You interrupted it and the agent is closing the step it was on |
+| Saving session | The native snapshot is being written. Shown when it takes more than half a second. The agent is already ready; a prompt sent now starts after the save |
 
 Proxima starts the agent at the highest disk I/O priority, and sends each prompt with an explicit end so the agent starts at once. If macOS still runs the agent at background priority, for example in Low Power Mode, the status shows **Agent throttled by macOS** and **Diagnostics** reports the share of CPU time affected.
 
