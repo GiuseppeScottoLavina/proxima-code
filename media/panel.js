@@ -953,9 +953,12 @@
     // The Proxima mark: a P whose bowl is an orbit, a star at its centre and a planet on the ring.
     const BRAND_MARK = '<svg class="brand-mark" aria-hidden="true" viewBox="0 0 24 24"><defs>'
         + '<linearGradient id="brand-ink" gradientUnits="userSpaceOnUse" x1="18" y1="3" x2="7" y2="21"><stop offset="0"/><stop offset=".45"/><stop offset="1"/></linearGradient>'
-        + '<mask id="brand-gap" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24"><rect width="24" height="24" fill="#fff"/><circle cx="15.9" cy="5.1" r="2.7" fill="#000"/></mask></defs>'
-        + '<path d="M7 4.2V20.6M12.2 4.2a4.9 4.9 0 1 1 0 9.8a4.9 4.9 0 1 1 0-9.8" fill="none" stroke="url(#brand-ink)" stroke-width="2" stroke-linecap="round" mask="url(#brand-gap)"/>'
-        + '<circle class="brand-star" cx="12.2" cy="9.1" r="1.45"/><circle class="brand-planet" cx="15.9" cy="5.1" r="1.45"/></svg>';
+        + '<mask id="brand-gap" maskUnits="userSpaceOnUse" x="0" y="0" width="24" height="24"><rect width="24" height="24" fill="#fff"/><circle class="brand-orbit" cx="15.9" cy="5.1" r="2.7" fill="#000"/></mask></defs>'
+        // The gap in the ring travels with the planet.
+        + '<g fill="none" stroke="url(#brand-ink)" stroke-width="2" stroke-linecap="round" mask="url(#brand-gap)"><path class="brand-stem" pathLength="1" d="M7 20.6V4.2"/>'
+        + '<path class="brand-ring" pathLength="1" d="M12.2 4.2a4.9 4.9 0 1 1 0 9.8a4.9 4.9 0 1 1 0-9.8"/></g>'
+        + '<circle class="brand-star" cx="12.2" cy="9.1" r="1.45"/><g class="brand-orbit"><circle class="brand-planet" cx="15.9" cy="5.1" r="1.45"/></g></svg>';
+    let emptySince = performance.now();
     function drawEmpty() {
         const empty = $('empty');
         const model = preferred || configured;
@@ -967,13 +970,19 @@
         if (empty.dataset.key === key) return;
         const focused = empty.contains(document.activeElement);
         const arrived = empty.dataset.key?.startsWith('loading') && state.phase === 'ready';
+        // The mark draws itself when an empty chat opens, not when its model
+        // changes, and the planet goes on from where it was.
+        const planet = empty.querySelector('g.brand-orbit');
+        const turn = planet && new DOMMatrix(getComputedStyle(planet).transform);
+        if (performance.now() - emptySince > 1200) empty.classList.add('settled');
+        empty.style.setProperty('--orbit-at', turn ? (Math.atan2(turn.b, turn.a) / (2 * Math.PI) + 1) % 1 : 0);
         empty.dataset.key = key;
         const loading = key.startsWith('loading');
         const hero = el('div','empty-hero' + (loading ? ' loading' : ''));
         hero.innerHTML = '<svg class="constellation" aria-hidden="true" viewBox="0 0 200 70">'
             // One line for each pair of stars, lit when its second star is.
-            + '<path data-to="1" d="M9 49 34 22"/><path data-to="2" d="M34 22 58 31"/><path data-to="3" d="M58 31 74 9"/>'
-            + '<path data-to="5" d="M128 54 149 31"/><path data-to="6" d="M149 31 176 38"/><path data-to="7" d="M176 38 191 14"/>'
+            + '<path pathLength="1" data-to="1" d="M9 49 34 22"/><path pathLength="1" data-to="2" d="M34 22 58 31"/><path pathLength="1" data-to="3" d="M58 31 74 9"/>'
+            + '<path pathLength="1" data-to="5" d="M128 54 149 31"/><path pathLength="1" data-to="6" d="M149 31 176 38"/><path pathLength="1" data-to="7" d="M176 38 191 14"/>'
             + '<circle cx="9" cy="49" r="1"/><circle cx="34" cy="22" r="2"/><circle cx="58" cy="31" r="1.5"/><circle cx="74" cy="9" r="1"/>'
             + '<circle cx="128" cy="54" r="1"/><circle cx="149" cy="31" r="1.5"/><circle cx="176" cy="38" r="2"/><circle cx="191" cy="14" r="1"/></svg>' + BRAND_MARK;
         const button = (label, primary, act) => {
@@ -2289,7 +2298,7 @@
             records.set(id,record);
             if (promptToggle) { promptRecords.set(body, record); promptObserver.observe(body); }
             lastId = id;
-            if (!$('empty').hidden) { $('empty').hidden = true; renderProgress(); }
+            if (!$('empty').hidden) { $('empty').hidden = true; $('empty').classList.remove('settled'); renderProgress(); }
         }
         if (record.limitNotice) return;
         const limit = record.assistant && maxResponseCharacters;
@@ -2404,6 +2413,7 @@
         records.clear(); delete $('thread-title').dataset.named; delete $('thread-title').dataset.full; delete $('thread-title').dataset.custom; $('thread-title').classList.remove('echo'); drawTitle();
         lastId = undefined;
         $('messages').replaceChildren();
+        if ($('empty').hidden) emptySince = performance.now();
         $('empty').hidden = false;
         renderProgress();
     }

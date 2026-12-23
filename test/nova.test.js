@@ -320,3 +320,35 @@ test('the chat glides to a new line and leaves the reader where the wheel took t
         assert.ok(Math.abs(moved) < 1, 'the reader stays put: ' + moved);
     });
 });
+
+test('the planet of an empty chat orbits, goes on across a launch and rests for a draft or reduced motion', { skip }, async () => {
+    await withPage(options, async page => {
+        const { send } = await setup(page);
+        const motion = value => page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value }] });
+        await motion('no-preference');
+        const sync = (phase, messages = []) => send({ type: 'sync', configured: true, model: 'qwen', setup: { agent: true, models: {} },
+            state: { phase, model: 'qwen' }, messages, changes: [] });
+        const style = (selector, name) => page.evaluate('getComputedStyle(document.querySelector("#empty ' + selector + '")).' + name);
+        await sync('ready', [{ id: 1, role: 'user', text: 'Ciao' }]);
+        await sync('ready');
+        assert.equal(await style('.brand-stem', 'animationName'), 'nova-draw', 'an empty chat that opens draws the mark');
+        assert.equal(await style('g.brand-orbit', 'animationName'), 'nova-orbit');
+        assert.equal(await style('mask .brand-orbit', 'animationName'), 'nova-orbit', 'the gap travels with the planet');
+        await page.sleep(1300);
+        await page.evaluate('document.querySelector("#empty g.brand-orbit").getAnimations()[0].currentTime = 7000');
+        assert.equal(await style('g.brand-orbit', 'animationIterationCount'), '4', 'an idle chat comes to rest');
+        await sync('loading');
+        assert.equal(await style('g.brand-orbit', 'animationIterationCount'), 'infinite');
+        assert.equal(await style('.brand-stem', 'animationName'), 'none', 'a launch does not draw it again');
+        const at = Number(await page.evaluate('document.getElementById("empty").style.getPropertyValue("--orbit-at")'));
+        assert.ok(at >= .49 && at < .75, 'the planet goes on from where it was: ' + at);
+        await sync('ready');
+        const draft = text => page.evaluate('(d => { d.value = ' + JSON.stringify(text) + '; d.dispatchEvent(new Event("input", {bubbles:true})); })(document.getElementById("draft"))');
+        await draft('Ciao');
+        assert.equal(await style('g.brand-orbit', 'animationPlayState'), 'paused');
+        await draft('');
+        assert.equal(await style('g.brand-orbit', 'animationPlayState'), 'running');
+        await motion('reduce');
+        assert.equal(await style('g.brand-orbit', 'animationName'), 'none');
+    });
+});

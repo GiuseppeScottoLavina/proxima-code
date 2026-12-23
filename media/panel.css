@@ -823,6 +823,12 @@ body.vscode-high-contrast .message details.thinking > .think-body, body.vscode-h
 /* One pass of light, then a rest: the word is still most of the time. */
 @keyframes nova-shine { from { background-position:100% 0; } 45%, to { background-position:0 0; } }
 @keyframes nova-twinkle { 50% { opacity:.36; } }
+/* The mark draws itself, then its planet keeps to its orbit. */
+@keyframes nova-draw { from { stroke-dasharray:1; stroke-dashoffset:var(--draw-from,1); opacity:0; } 20% { opacity:var(--drawn,1); } to { stroke-dasharray:1; stroke-dashoffset:0; } }
+@keyframes nova-appear { from { opacity:0; scale:0; } }
+@keyframes nova-rise { from { opacity:0; translate:0 6px; } }
+@keyframes nova-orbit { to { transform:rotate(360deg); } }
+@keyframes nova-breathe { 50% { scale:1.22; } }
 @keyframes nova-kindle { 50% { opacity:.85; transform:scale(1.5); } }
 @keyframes nova-aurora { 50% { transform:scaleX(.82); } }
 
@@ -871,6 +877,8 @@ body.vscode-high-contrast .message details.thinking > .think-body, body.vscode-h
     & .empty-hero { position:relative; }
     & .constellation { display:block; position:absolute; width:min(200px,100%); top:-9px; fill:var(--nova-fire); pointer-events:none; }
     & .constellation path { fill:none; stroke:var(--nova-rose); stroke-width:.7; opacity:.35; }
+    & .brand-orbit, & .brand-star { transform-origin:12.2px 9.1px; }
+    & .brand-planet { transform-box:fill-box; transform-origin:center; }
     & .loading .constellation { width:min(290px,calc(100cqw - 24px)); top:-24px; }
     & .loading .constellation circle { opacity:.22; transform-box:fill-box; transform-origin:center; transition:opacity var(--dur-slow) var(--ease),filter var(--dur-slow) var(--ease); }
     & .loading .constellation circle[data-star=lit] { opacity:1; filter:drop-shadow(0 0 2.5px var(--nova-fire)); }
@@ -882,6 +890,28 @@ body.vscode-high-contrast .message details.thinking > .think-body, body.vscode-h
         & .step-mark[data-state=running] { animation:px-halo 2.4s ease-in-out infinite; }
         & .stat.now .doing { background:linear-gradient(105deg,var(--vscode-foreground) 40%,var(--nova-fire) 50%,var(--vscode-foreground) 60%) 100% 0 / 300% 100%; background-clip:text; color:transparent; animation:nova-shine 2.8s ease-in-out infinite; }
         & #conversation[aria-busy=true] ~ footer::before { animation:nova-aurora 5s ease-in-out infinite; transform-origin:left; }
+        /* Four turns, about a minute, then a rest that costs nothing. A launch goes on. */
+        & .brand-orbit { animation:nova-orbit var(--orbit-time) linear 4; animation-delay:calc(var(--orbit-at,0) * -1 * var(--orbit-time)); }
+        & .empty-hero { --orbit-time:14s; }
+        & .empty-hero.loading { --orbit-time:3s; }
+        & .empty-hero .brand-star { animation:nova-breathe calc(var(--orbit-time) / 4) ease-in-out 16; }
+        & .empty-hero.loading .brand-star { animation-duration:calc(var(--orbit-time) / 2); }
+        & .empty-hero.loading :is(.brand-orbit,.brand-star) { animation-iteration-count:infinite; }
+        /* A pointer on the mark sends the planet once around. */
+        & .brand-mark:hover .brand-orbit { rotate:360deg; transition:rotate calc(var(--dur-slow) * 3) var(--ease); }
+        /* It holds still while there is a request to write. */
+        &:has(#draft:not(:placeholder-shown)) .empty-hero:not(.loading) :is(.brand-orbit,.brand-star) { animation-play-state:paused; }
+        & #empty:not(.settled) {
+          --draw:calc(var(--dur-slow) * 2);
+          & .brand-stem { animation:nova-draw var(--draw) var(--ease) backwards; }
+          & .brand-ring { animation:nova-draw var(--draw) var(--ease) var(--dur-base) backwards; }
+          & .brand-planet { animation:nova-appear var(--dur-slow) var(--ease) calc(var(--dur-slow) * 1.5) backwards; }
+          & .constellation path { --drawn:.35; animation:nova-draw var(--draw) var(--ease) calc(var(--dur-slow) * 1.5) backwards; }
+          /* The left side is drawn from the mark outwards too. */
+          & .constellation path:nth-child(-n+3) { --draw-from:-1; }
+          & .loading .constellation path { --drawn:.1; }
+          & .empty-hero > :not(svg) { animation:nova-rise var(--dur-slow) var(--ease) var(--dur-slow) backwards; }
+        }
         & .constellation circle { animation:nova-twinkle 4s ease-in-out 2; }
         & .constellation circle:nth-child(odd) { animation-delay:-2s; }
         & .loading .constellation circle { animation:none; }

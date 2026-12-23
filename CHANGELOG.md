@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- In an empty chat the Proxima mark draws itself and its planet goes round four times, then rests; while a model loads it goes faster and does not stop. It holds still while there is text in the composer, and with reduced motion.
 - Switching model, session mode or project no longer makes the next launch read the system prompt again. The agent kept it in one file that each switch rewrote; it now keeps one for each, and Proxima leaves the six used last. Needs the rebuilt agent.
 - While the agent writes, the chat glides to its new line instead of jumping, and the wheel always wins. When the steps of a turn fold or open, the answer travels from where it was. Everything that arrives follows one curve, and a single light passes over the current step, then rests.
 - A finished turn with four or more tool calls folds its steps into one row that counts them, such as **6 steps, 2 reads · 2 edits · 2 commands, 1 error**, so the answer is the first thing you see. Select the row to open the steps again. They stay open while you are reading one of them, after an interruption, and when the turn ends without an answer.
