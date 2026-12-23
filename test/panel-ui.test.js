@@ -72,7 +72,7 @@ test('the chat list reads as a session list, in Italian', { skip }, () => {
     // A row is 28 px with a 2 px gap, and the actions share the space of the age.
     assert.equal(list.rowH, 28);
     assert.equal(list.gap, 2);
-    assert.equal(list.radius, '6px');
+    assert.equal(list.radius, '8px');
     assert.ok(list.sameCell, 'the actions do not sit in the cell of the age');
     assert.deepEqual(list.atRest, { ageVisible: 'visible', actionsVisible: 'hidden' });
     // The chat on screen is the active row, and says so.

@@ -21,7 +21,7 @@
     const draft = $('draft');
     const conversation = $('conversation');
     let state = {phase: 'stopped'};
-    let system, configuredPaths = true;
+    let system, setup = {agent:true, models:{}};
     let configured = 'qwen';
     let preferred = null;
     let sentDraft = null;
@@ -879,32 +879,71 @@
         + '<circle class="brand-star" cx="12.2" cy="9.1" r="1.45"/><circle class="brand-planet" cx="15.9" cy="5.1" r="1.45"/></svg>';
     function drawEmpty() {
         const empty = $('empty');
-        const setup = !configuredPaths && !active();
-        const key = setup ? 'setup' : state.phase === 'loading' ? 'loading' : 'idle';
+        const model = preferred || configured;
+        const quiet = !active() && !requestedModel && state.phase !== 'terminal';
+        const missing = quiet && (!setup.agent || setup.models[model] === false);
+        draft.placeholder = missing ? t('Finish the setup to start a chat') : t('Ask Proxima…');
+        const key = [missing ? 'setup' : requestedModel || state.phase === 'loading' ? 'loading' : quiet ? 'start' : 'idle',
+            missing || quiet ? model : '', setup.agent, setup.models[model] !== false].join(' ');
         if (empty.dataset.key === key) return;
+        const focused = empty.contains(document.activeElement);
         empty.dataset.key = key;
-        const hero = el('div','empty-hero' + (key === 'loading' ? ' loading' : ''));
+        const loading = key.startsWith('loading');
+        const hero = el('div','empty-hero' + (loading ? ' loading' : ''));
         hero.innerHTML = '<svg class="constellation" aria-hidden="true" viewBox="0 0 200 70">'
             + '<path d="M9 49 34 22 58 31 74 9M128 54 149 31 176 38 191 14"/>'
             + '<circle cx="9" cy="49" r="1"/><circle cx="34" cy="22" r="2"/><circle cx="58" cy="31" r="1.5"/><circle cx="74" cy="9" r="1"/>'
             + '<circle cx="128" cy="54" r="1"/><circle cx="149" cy="31" r="1.5"/><circle cx="176" cy="38" r="2"/><circle cx="191" cy="14" r="1"/></svg>' + BRAND_MARK;
-        if (!setup) {
-            const text = el('div'); text.textContent = key === 'loading' ? t('Loading model…') : t('What are we working on?');
-            hero.append(text); empty.replaceChildren(hero); return;
+        const button = (label, primary, act) => {
+            const b = el('button', primary ? 'primary' : '');
+            b.type = 'button'; b.textContent = label; b.addEventListener('click', act);
+            return b;
+        };
+        if (!missing) {
+            const text = el('div'); text.textContent = loading ? t('Loading model…') : t('What are we working on?');
+            hero.append(text);
+            if (quiet) {
+                const start = button(t('Start ') + names[model], true, () => requestStart(model));
+                start.classList.add('empty-start'); hero.append(start);
+            }
+            empty.replaceChildren(hero);
+            if (focused) (empty.querySelector('button') || draft).focus();
+            return;
         }
         const card = el('div','setup-card');
         const title = el('strong'); title.textContent = t('Set up Proxima');
-        const text = el('p'); text.textContent = t('Proxima needs a DwarfStar agent and a GGUF model on this Mac.');
-        const actions = el('div','setup-actions');
-        for (const [type, label, primary] of [['walkthrough', t('Get started'), true], ['configure', t('Configure paths')], ['checkSetup', t('Check setup')]]) {
-            const b = el('button', primary ? 'primary' : '');
-            b.type = 'button'; b.textContent = label;
-            b.addEventListener('click', () => post(type));
-            actions.append(b);
-        }
-        card.append(title, text, actions);
+        const steps = el('ol','setup-steps');
+        const chosen = setup.models[model] !== false;
+        const list = [
+            [t('DwarfStar agent'), setup.agent, t('The program that runs the model on this Mac.'),
+                [[t('Get started'), 'walkthrough'], [t('Configure paths'), 'configure']]],
+            [t('Model file'), chosen, t('A GGUF file for ') + names[model] + '.', [[t('Choose model file'), 'browseModel']]],
+            [t('Start the model'), false, '', []]
+        ];
+        const now = list.findIndex(step => !step[1]);
+        list.forEach(([name, done, hint, actions], index) => {
+            const step = el('li','setup-step'), mark = el('span','setup-mark'), label = el('span','setup-name');
+            step.dataset.state = done ? 'done' : index === now ? 'now' : 'todo';
+            if (index === now) step.setAttribute('aria-current','step');
+            mark.setAttribute('aria-hidden','true');
+            if (done) mark.innerHTML = glyph('check'); else mark.textContent = String(index + 1);
+            label.textContent = name;
+            if (done) { const said = el('span','sr-only'); said.textContent = ', ' + t('Done'); label.append(said); }
+            step.append(mark, label);
+            if (index === now) {
+                const text = el('p'); text.textContent = hint;
+                const row = el('div','setup-actions');
+                actions.forEach(([caption, type], at) => row.append(button(caption, !at, () => post(type))));
+                step.append(text, row);
+            }
+            steps.append(step);
+        });
+        const check = button(t('Check setup'), false, () => post('checkSetup'));
+        check.className = 'link setup-check';
+        card.append(title, steps, check);
         hero.append(card);
         empty.replaceChildren(hero);
+        if (focused) empty.querySelector('button').focus();
     }
     function applyState(next, model) {
         if(next?.phase!=='error' && (state.phase==='error' || next?.phase==='loading')) clearIssue();
@@ -2792,7 +2831,7 @@
                 }
                 dynamicRendering = data.dynamicRendering !== false;
                 system = data.system || undefined;
-                configuredPaths = data.configured !== false;
+                setup = data.setup || {agent:data.configured !== false, models:{}};
                 maxResponseCharacters = data.maxResponseCharacters || 0;
                 const previousTop = conversation.scrollTop;
                 const atEnd = data.scrollToEnd || nearEnd();
@@ -2846,6 +2885,7 @@
             }
             case 'usage': state={...state,usage:data.usage}; renderUsage();break;
             case 'activity': setActivity(data.activity);break;
+            case 'setup': setup = data.setup; refreshControls(); break;
             case 'system': system = data.system || undefined; renderUsage(); renderProgress(); break;
             case 'prefill': prefill = data.progress; renderUsage(); break;
             case 'voice': $('voice').setAttribute('aria-pressed',String(data.active)); $('voice').title=data.active?t('Finish dictation'):t('Start dictation'); refreshControls(); break;

@@ -83,8 +83,9 @@ const sync = {
   ]
 };
 
-// SCENARIO=setup: first launch, before any path is configured.
-if (process.env.SCENARIO === 'setup') Object.assign(sync, { configured: false, messages: [], changes: [], system: undefined, activity: undefined, state: { phase: 'stopped' } });
+// SCENARIO=setup: first launch, before any path is configured. AGENT=1 and
+// MODEL=1 mark those steps of the setup as done.
+if (process.env.SCENARIO === 'setup') Object.assign(sync, { setup: { agent: !!process.env.AGENT, models: { deepseek: !!process.env.MODEL } }, messages: [], changes: [], system: undefined, activity: undefined, state: { phase: 'stopped' } });
 
 const media = pathToFileURL(path.join(root, 'media')).href;
 const vscode = { Uri: { joinPath: (base, name) => base + '/' + name } };

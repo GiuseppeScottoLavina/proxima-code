@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { checkSetup, isConfigured } = require('../src/setup');
+const { checkSetup, isConfigured, setupSteps } = require('../src/setup');
 const { parseSample } = require('../src/monitor');
 const { lineStats } = require('../src/diffs');
 const { answerText } = require('../src/activity');
@@ -107,4 +107,17 @@ test('setup check warns about a missing vision encoder instead of failing', asyn
   assert.ok(wrong.detail.includes('nope.gguf'), wrong.detail);
 
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('the setup steps are done only when their files are on the disk', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'proxima-steps-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const agent = path.join(dir, 'proxima-agent');
+  fs.writeFileSync(agent, '');
+  fs.writeFileSync(path.join(dir, 'q.gguf'), '');
+  assert.deepEqual(setupSteps(config({})), { agent: false, models: { qwen: false, deepseek: false, mistral: false } });
+  assert.deepEqual(setupSteps(config({ agentPath: agent, modelsDirectory: dir, qwenModel: 'q.gguf', deepseekModel: 'gone.gguf', mistralModel: 'relative/no-dir' })),
+    { agent: true, models: { qwen: true, deepseek: false, mistral: false } });
+  assert.deepEqual(setupSteps(config({ agentPath: path.join(dir, 'gone') })).agent, false);
+  assert.deepEqual(setupSteps(config({ launcherDirectory: dir })), { agent: true, models: {} });
 });

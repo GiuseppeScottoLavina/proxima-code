@@ -2,7 +2,7 @@
 // Setup check: every requirement Proxima needs, with a status and the
 // setting to fix. Reads the configuration only; never starts the agent.
 const fs = require('node:fs/promises');
-const {constants} = require('node:fs');
+const {constants, statSync} = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {absolute, dsparkOptions, visionEncoder} = require('./installation');
@@ -12,6 +12,30 @@ const size = bytes => (bytes / GB).toLocaleString('en', {maximumFractionDigits:1
 
 /** True when a profile can be launched without a launcher directory. */
 const isConfigured = config => Boolean(config.get('agentPath') || config.get('launcherDirectory'));
+
+/**
+ * What the empty chat asks for before a model can start: the agent, and the
+ * file of each profile. It only looks whether the files are there; checkSetup
+ * reads them. Launchers bring their own models.
+ * @param {{get(key: string): any}} config
+ */
+function setupSteps(config) {
+    const present = resolve => { try { return statSync(resolve()).isFile(); } catch { return false; } };
+    if (!config.get('agentPath') && config.get('launcherDirectory')) return {agent:true, models:{}};
+    const model = setting => present(() => modelFile(config, setting));
+    return {
+        agent: present(() => absolute(config.get('agentPath') || '', 'agentPath')),
+        models: {qwen:model('qwenModel'), deepseek:model('deepseekModel'), mistral:model('mistralModel')}
+    };
+}
+
+/** The path of a profile's GGUF: absolute, in ~/ or a name in modelsDirectory. */
+function modelFile(config, setting) {
+    const selected = config.get(setting) || '';
+    return path.isAbsolute(selected) || selected.startsWith('~/')
+        ? absolute(selected, setting)
+        : path.join(absolute(config.get('modelsDirectory') || '', 'modelsDirectory'), selected);
+}
 
 async function executable(file) {
     const target = await fs.realpath(file);
@@ -86,9 +110,7 @@ async function checkSetup(config, host = {}) {
         const selected = config.get(setting);
         if (!selected) { add('warn', label, 'Not set. Only needed to start this profile.', setting); continue; }
         try {
-            const file = path.isAbsolute(selected) || selected.startsWith('~/')
-                ? absolute(selected, setting)
-                : path.join(absolute(config.get('modelsDirectory') || '', 'modelsDirectory'), selected);
+            const file = modelFile(config, setting);
             const stat = await fs.stat(file);
             await fs.access(file, constants.R_OK);
             if (!stat.isFile()) throw Error('not a file');
@@ -134,4 +156,4 @@ async function checkSetup(config, host = {}) {
     return items;
 }
 
-module.exports = {checkSetup, isConfigured};
+module.exports = {checkSetup, isConfigured, setupSteps};

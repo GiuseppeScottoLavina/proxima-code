@@ -6,7 +6,7 @@ const {directProfile,absolute,dsparkOptions,visionEncoder,visionArgs,readableFol
 const fs = require('node:fs/promises');
 const { stripVTControlCharacters } = require('node:util');
 const {StreamParser,TurnActivity,visibleText,excerptText,answerText,toolOutput}=require('./activity');
-const {checkSetup,isConfigured}=require('./setup');
+const {checkSetup,isConfigured,setupSteps}=require('./setup');
 const {watchProcess}=require('./monitor');
 const {fieldsFor,overrides,readSaved,modelArgs}=require('./tuning');
 const { launchCommand, AgentSession, MODES, PROFILES, resolveLauncher } = require('./runtime');
@@ -281,9 +281,13 @@ function activate(context) {
     const addLines = (total, lines) => ({added: total.added + (lines?.added || 0), removed: total.removed + (lines?.removed || 0)});
     const lineTotals = () => addLines(changes.reduce(addLines, chatLines), liveLines);
     const postChanges = () => post({type:'changes', changes:shortChanges(), partial, lines:lineTotals()});
-    const sync = (scrollToEnd=false) => post({ type:'sync', activity:currentActivity(), system, configured:isConfigured(config()), scrollToEnd, dynamicRendering:config().get('dynamicRendering',true), maxResponseCharacters:config().get('maxResponseCharacters',0), state:state(), model, messages:liveTranscript(), changes:shortChanges(), partial, lines:lineTotals(), named:chatNamed() });
+    const sync = (scrollToEnd=false) => post({ type:'sync', activity:currentActivity(), system, setup:setupSteps(config()), scrollToEnd, dynamicRendering:config().get('dynamicRendering',true), maxResponseCharacters:config().get('maxResponseCharacters',0), state:state(), model, messages:liveTranscript(), changes:shortChanges(), partial, lines:lineTotals(), named:chatNamed() });
+    const postSetup = () => post({type:'setup', setup:setupSteps(config())});
+    // A download or a build may finish while VS Code is in the background.
+    context.subscriptions.push(vscode.window.onDidChangeWindowState(state=>{ if (state.focused) postSetup(); }));
     context.subscriptions.push(vscode.workspace.onDidChangeConfiguration(event=>{
         if (['maxResponseCharacters','dynamicRendering','agentPath','launcherDirectory'].some(key=>event.affectsConfiguration('proxima.'+key))) sync();
+        if (['qwenModel','deepseekModel','mistralModel','modelsDirectory'].some(key=>event.affectsConfiguration('proxima.'+key))) postSetup();
         if (['qwenVisionModel','modelsDirectory'].some(key=>event.affectsConfiguration('proxima.'+key))) void refreshVision();
     }));
     const showNotice = text => { log.appendLine(text); post({ type:'notice', text }); };
@@ -1248,6 +1252,7 @@ function activate(context) {
     // Setup check: show each requirement and open the setting to fix it.
     async function setupCheck() {
         const items=await checkSetup(config());
+        postSetup();
         const icons={ok:'$(pass)',warn:'$(warning)',error:'$(error)'};
         const problems=items.filter(item=>item.status==='error').length, warnings=items.filter(item=>item.status==='warn').length;
         log.appendLine('Setup check: '+problems+' problems, '+warnings+' warnings');

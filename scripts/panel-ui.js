@@ -45,22 +45,22 @@ const themes = {
     light: {
         'font-family': '-apple-system, BlinkMacSystemFont, sans-serif', 'font-size': '13px',
         'editor-font-family': 'Menlo, monospace', 'editor-font-size': '12px',
-        foreground: '#1f1f1f', 'sideBar-background': '#f3f3f3', 'sideBar-foreground': '#1f1f1f',
-        'sideBarSectionHeader-border': '#d4d4d4', 'panel-border': '#d4d4d4', descriptionForeground: '#5a5a5a',
-        'button-background': '#0067c0', 'button-foreground': '#ffffff', 'button-hoverBackground': '#005fb2',
-        'button-secondaryBackground': '#e1e1e1', 'button-secondaryForeground': '#1f1f1f', 'button-secondaryHoverBackground': '#cccccc',
-        'dropdown-background': '#e1e1e1', 'dropdown-border': '#cccccc', 'dropdown-foreground': '#1f1f1f',
-        'input-background': '#ffffff', 'input-border': '#cccccc', 'input-foreground': '#1f1f1f', 'input-placeholderForeground': '#6b6b6b',
-        focusBorder: '#0067c0', 'progressBar-background': '#0067c0', errorForeground: '#c72e2e', 'editorWarning-foreground': '#8a6d1c',
-        'testing-iconPassed': '#0d7a3f', 'charts-green': '#1a7f37', 'textBlockQuote-border': '#c8c8c8', 'textCodeBlock-background': '#eaeaea',
-        'textLink-foreground': '#006ab1', 'textLink-activeForeground': '#00538c', 'toolbar-hoverBackground': '#b8b8b850',
+        foreground: '#3b3b3b', 'sideBar-background': '#f8f8f8', 'sideBar-foreground': '#3b3b3b',
+        'sideBarSectionHeader-border': '#e5e5e5', 'panel-border': '#e5e5e5', descriptionForeground: '#3b3b3b',
+        'button-background': '#005fb8', 'button-foreground': '#ffffff', 'button-hoverBackground': '#0258a8',
+        'button-secondaryBackground': '#e5e5e5', 'button-secondaryForeground': '#3b3b3b', 'button-secondaryHoverBackground': '#cccccc',
+        'dropdown-background': '#ffffff', 'dropdown-border': '#cecece', 'dropdown-foreground': '#3b3b3b',
+        'input-background': '#ffffff', 'input-border': '#cecece', 'input-foreground': '#3b3b3b', 'input-placeholderForeground': '#767676',
+        focusBorder: '#005fb8', 'progressBar-background': '#005fb8', errorForeground: '#f85149', 'editorWarning-foreground': '#8a6d1c',
+        'testing-iconPassed': '#0d7a3f', 'charts-green': '#1a7f37', 'textBlockQuote-border': '#e5e5e5', 'textCodeBlock-background': '#f8f8f8',
+        'textLink-foreground': '#005fb8', 'textLink-activeForeground': '#005fb8', 'toolbar-hoverBackground': '#b8b8b850',
         'editorHoverWidget-background': '#f3f3f3', 'editorHoverWidget-border': '#c8c8c8', 'editorHoverWidget-foreground': '#1f1f1f',
-        'editorWidget-background': '#f3f3f3', 'editorWidget-border': '#c8c8c8', 'menu-background': '#f6f6f6',
+        'editorWidget-background': '#f8f8f8', 'editorWidget-border': '#c8c8c8', 'menu-background': '#ffffff',
         'debugTokenExpression-boolean': '#0e639c', 'debugTokenExpression-string': '#a31515', 'debugTokenExpression-number': '#098658',
         'symbolIcon-functionForeground': '#7a3d9e', 'gitDecoration-addedResourceForeground': '#0d7a3f', 'gitDecoration-deletedResourceForeground': '#b5302a',
         'gitDecoration-modifiedResourceForeground': '#8a6d1c', 'gitDecoration-untrackedResourceForeground': '#0d7a3f',
-        'list-activeSelectionBackground': '#0068c5', 'list-activeSelectionForeground': '#ffffff',
-        'list-hoverBackground': '#e8e8e8', 'widget-shadow': '#00000026'
+        'list-activeSelectionBackground': '#e8e8e8', 'list-activeSelectionForeground': '#000000',
+        'list-hoverBackground': '#f2f2f2', 'widget-shadow': '#00000026'
     }
 };
 const highContrast = (base, light = false) => ({

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- The first run is a list of three steps: the agent, the model file and the start. Each is checked off when its file is on the disk, and only the step to do now has buttons. When everything is in place, the empty chat offers to start the selected model.
+- Steps scroll under a band as wide as the panel, which fades out under the pinned prompt. They used to show beside its bubble, cut in half.
+- Finished steps stay above the 4.5:1 contrast while the agent writes, and small buttons are at least 24 px or have room around them.
+- Text sizes, corner radii and durations come from one scale each, and the text follows the font size of VS Code.
+
 - **Session options** lists what a session uses most first: Chat (search, attach, rewind, export, clear), Model (stop, restart, choose the file, native terminal), Preferences (session mode and language on one row each) and Diagnostics. The model's state is the title of the menu, and hovering it shows the project folder. The whole menu fits a panel of usual height without scrolling. **Model settings** puts MTP and DSpark first under Performance, with the prefill chunk and GPU power after them, and fits without scrolling too.
 
 - The line of a turn fades in above its first step and fades out under its end instead of stopping on a cut; while the turn runs, it trails off longer. High-contrast themes keep it solid.
