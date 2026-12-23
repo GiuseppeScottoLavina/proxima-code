@@ -553,7 +553,11 @@ replace("""                                                     think_mode)) {
                         break;
                     }
                     model_stopped = true;
-                    ds4_session_rewind(w->session, block_start + ti);
+                    /* The transcript ends with this same token. Mistral cannot
+                     * step back, so a rewind here would reread the whole chat. */
+                    if (tool_syntax != AGENT_TOOL_SYNTAX_MISTRAL5 || ti + 1 < ntok ||
+                        token != ds4_token_eos(w->engine))
+                        ds4_session_rewind(w->session, block_start + ti);
 """)
 replace("""        agent_edit_upto_forcer upto_forcer = {0};
 """, """        agent_edit_upto_forcer upto_forcer = {0};

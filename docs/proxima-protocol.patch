@@ -492,7 +492,7 @@
                  model_stopped = true;
                  if (tool_syntax == AGENT_TOOL_SYNTAX_GLM &&
                      token != ds4_token_eos(w->engine)) {
-@@ -11157,6 +11435,17 @@
+@@ -11157,8 +11435,23 @@
                  if (ds4_token_is_stop_for_think_mode(w->engine,
                                                       token,
                                                       think_mode)) {
@@ -508,9 +508,16 @@
 +                        break;
 +                    }
                      model_stopped = true;
-                     ds4_session_rewind(w->session, block_start + ti);
+-                    ds4_session_rewind(w->session, block_start + ti);
++                    /* The transcript ends with this same token. Mistral cannot
++                     * step back, so a rewind here would reread the whole chat. */
++                    if (tool_syntax != AGENT_TOOL_SYNTAX_MISTRAL5 || ti + 1 < ntok ||
++                        token != ds4_token_eos(w->engine))
++                        ds4_session_rewind(w->session, block_start + ti);
                      stop_block = true;
-@@ -11911,6 +12200,7 @@
+                     break;
+                 }
+@@ -11911,6 +12204,7 @@
      bool ok = w->initialized && w->status.state == AGENT_WORKER_IDLE &&
                !w->cmd_text && !w->think_requested;
      if (ok) {
@@ -518,7 +525,7 @@
          w->cmd_text = xstrdup(text);
          /* A submitted turn is no longer idle, even if the worker thread has
           * not yet reached its real prefill accounting.  Non-interactive mode
-@@ -13520,6 +13810,22 @@
+@@ -13520,6 +13814,22 @@
      write_all(STDERR_FILENO, "\n", 1);
  }
  
@@ -541,7 +548,7 @@
  static int agent_read_stdin_available(agent_input_buf *in, bool *eof) {
      char buf[4096];
      for (;;) {
-@@ -13544,11 +13850,40 @@
+@@ -13544,11 +13854,40 @@
   * stdin protocol: announce readiness on stderr, collect bytes until stdin has
   * been quiet for 200 ms, submit that buffer as one prompt, and keep reading so
   * later input can be queued while the model is still working. */
@@ -582,7 +589,7 @@
      bool one_shot_submitted = false;
      bool stdin_eof = false;
      bool waiting_announced = false;
-@@ -13572,6 +13907,20 @@
+@@ -13572,6 +13911,20 @@
          bool initialized = worker_is_initialized(&worker, NULL);
          bool idle = worker_is_idle(&worker);
  
@@ -603,7 +610,7 @@
          if (one_shot && !one_shot_submitted && initialized) {
              if (worker_submit(&worker, cfg->gen.prompt))
                  one_shot_submitted = true;
-@@ -13593,6 +13942,17 @@
+@@ -13593,6 +13946,17 @@
              input.len == 0 && !stdin_eof && !waiting_announced)
          {
              agent_noninteractive_marker("+DWARFSTAR_WAITING");
@@ -621,7 +628,7 @@
              waiting_announced = true;
          }
  
-@@ -13626,10 +13986,41 @@
+@@ -13626,10 +13990,41 @@
                  rc = 1;
                  break;
              }
@@ -663,7 +670,7 @@
          }
  
          char *out = NULL;
-@@ -13642,6 +14033,23 @@
+@@ -13642,6 +14037,23 @@
          }
          free(out);
  
@@ -687,7 +694,7 @@
          if (worker_take_queued_user_drain_request(&worker)) {
              char *queued = agent_prompt_queue_take_all(&queue);
              worker_answer_queued_user_drain(&worker, queued);
-@@ -13659,7 +14067,9 @@
+@@ -13659,7 +14071,9 @@
          {
              char *prompt = agent_input_buf_take(&input);
              if (worker_is_idle(&worker) && queue.len == 0) {
@@ -698,7 +705,7 @@
                      agent_prompt_queue_push(&queue, prompt);
                      agent_noninteractive_marker("+DWARFSTAR_QUEUED");
                  }
-@@ -13673,8 +14083,11 @@
+@@ -13673,8 +14087,11 @@
  
          if (one_shot && one_shot_submitted && worker_is_idle(&worker)) break;
          if (!one_shot && stdin_eof && input.len == 0 &&
