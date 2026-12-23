@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 1.2.0
+
+**When you update, rebuild the companion agent** as the manual describes: the Mistral fix, the faster launches and the tool events come with it.
 
 - A file dragged from the Finder straight onto the panel is attached without holding Shift. VS Code still asks for Shift when the drag starts in its Explorer or crosses the rest of its window; the **+** button says so.
 - Attachments are redesigned. In the composer they keep one row of equal height: pictures first, then a card for each file with its type, size and folder. From three files on, a line counts them and removes them all, with an undo. In the chat every file of a message is in sight above its bubble, and a picture on its own is shown large.
@@ -53,7 +55,7 @@
 - When the agent itself opened an image, the panel said after every turn that the native session could not be saved, without the reason. It now says once that the engine cannot save a chat with images yet, as it already did for the images you attach.
 - A turn now reads as a flow. A thin line runs down the reply, and every step on it (reasoning, a tool, a call the agent ignored) has a dot that says how it went: running, waiting, done, done with errors, interrupted, ignored, or grey when the agent does not say. The dot sits beside the tool's icon, which stays, and it remains visible in light and high-contrast themes; screen readers read the state with the step. An agent that sends no tool events has its tool lines on the line too, each with a grey dot.
 - Tool rows show the whole path where they used to show only the file name: the folder in a quieter colour, the file name in bold, the line range in monospace. In a narrow panel the path wraps after a slash, beside its icon. A closed row shows the first two lines of what the tool printed, fading out when there is more, and opening it shows all of it.
-- Steps no longer fold into a row of counters at the end of a turn: every step stays on the line, with its dot, as it does in the turn that is running. The dots sit on one vertical line, each beside the first line of its row, also when a long path wraps.
+- Every step on the line keeps its dot when the turn ends. The dots sit on one vertical line, each beside the first line of its row, also when a long path wraps.
 - A tool row is one line. In a narrow panel the folder of a path gives way first, cut from its left, then the result on the right, then the arguments; the file name is shortened only when it does not fit on its own, and the whole path stays in the tooltip. A command's row is titled with the programs it runs (`git status · git log`, `npm run typecheck`), leaving out `cd`, `echo` and the filters at the end of a pipe.
 - A command is shown in a box of its own, highlighted as shell, with the first two lines of its output under it; the box stays on screen with the row closed. An edit opens on its diff, in a box where removed and added lines are tinted red and green, with the sign in a column of its own and the text highlighted in the language of the file. A command that failed has a red box and an interrupted command has a yellow one. The output of a command is no longer coloured as a diff when a line of it starts with `- ` or `+ `. A tool's output, opened, is a box of code as well.
 - With Mistral, which writes a command or the file of an edit on the line after the tool's name, the row now shows the command and the file instead of `$` and `path=`.

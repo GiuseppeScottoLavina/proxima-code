@@ -73,7 +73,7 @@ For DeepSeek V4 Flash 0731, run `./download_model.sh ds4f-dspark` in the DwarfSt
 1. Download `proxima-code-<version>.vsix` from the [latest release](https://github.com/GiuseppeScottoLavina/proxima-code/releases/latest) and install it:
 
    ```sh
-   code --install-extension proxima-code-1.1.0.vsix
+   code --install-extension proxima-code-1.2.0.vsix
    ```
 
    To build it yourself, install Python 3.9+ and the Xcode Command Line Tools, then run `code --install-extension "$(python3 scripts/package.py)"` in this repository.
