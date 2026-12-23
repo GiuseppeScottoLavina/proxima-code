@@ -296,16 +296,16 @@ test('a chip shows the picture, says what its buttons do and goes away', { skip 
     assert.equal(pair.emptyHidden, true);
 });
 
-test('a drag says what has to be held and hands over the paths it carries', { skip }, () => {
+test('a drag lands without Shift and hands over the paths it carries', { skip }, () => {
     const drag = reports.list.drag;
-    assert.equal(drag.hintShown, true, 'the panel says to hold Shift while a file is over it');
-    assert.equal(drag.highlighted, false, 'it lights up only for the drop that will land here');
-    assert.equal(drag.hintWithShift, false, 'with Shift held the note is not needed');
-    assert.equal(drag.highlightedWithShift, true);
+    assert.equal(drag.highlighted, true, 'the composer lights up without Shift');
+    assert.equal(drag.taken, true, 'the panel accepts the drag, or no drop would follow');
+    assert.deepEqual(drag.leaked, [], 'VS Code would answer a drag it sees by taking it away from the panel');
+    assert.equal(drag.textTaken, false, 'a drag of words is left to the composer');
     assert.equal(drag.filesPosted, true, 'a file from the Finder goes to the host as bytes');
     assert.deepEqual(drag.postedPaths, ['/Users/you/project/notes.md', '/Users/you/project/other.txt'],
         'a drop from the Explorer carries the real paths, with no copy');
-    assert.equal(drag.afterDrop.hintShown, false, 'the note is gone once the drag is over');
+    assert.equal(drag.afterDrop.highlighted, false, 'the light is out once the drag is over');
 });
 
 test('a narrow panel keeps its chips inside, in the light theme as well', { skip }, () => {
@@ -314,7 +314,7 @@ test('a narrow panel keeps its chips inside, in the light theme as well', { skip
     assert.equal(attach.thumb.w, 50);
     assert.equal(pair.count, 2);
     assert.equal(pair.emptyHidden, true);
-    assert.equal(drag.hintShown, true);
+    assert.equal(drag.highlighted, true);
 });
 
 // The composer survives a reload of the webview: the chips are still there, and

@@ -346,7 +346,6 @@ footer textarea{display:block;resize:none;margin:0;width:100%;min-height:33px;ma
 .viewer-button[hidden]{display:none}
 :is(.viewer-previous,.viewer-next){position:absolute;top:calc(50% - 36px);background:color-mix(in srgb,var(--vscode-sideBar-background,Canvas) 78%,transparent);border-radius:50%}
 .viewer-previous{left:14px}.viewer-next{right:14px}
-#drop-hint{font-size:var(--text-xs);padding:4px 8px;border:1px dashed var(--vscode-focusBorder);border-radius:var(--radius-md);margin-bottom:5px;color:var(--vscode-descriptionForeground)}
 /* The whole panel takes the drop; the composer, where the files land, says so. */
 #drop-veil{position:absolute;inset:5px;z-index:20;display:none;place-content:center;justify-items:center;gap:10px;pointer-events:none;border:2px dashed var(--nova-fire,var(--vscode-focusBorder));border-radius:var(--radius-lg);background:color-mix(in srgb,var(--vscode-sideBar-background,Canvas) 82%,transparent);backdrop-filter:blur(6px);font-size:var(--text-md);font-weight:550}
 #drop-veil svg{width:28px;height:28px;color:var(--nova-fire,currentColor)}

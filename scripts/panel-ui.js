@@ -669,29 +669,34 @@ async function main() {
         sendEnabled: !$('send').disabled };
     await removeAll();
     report.pair.emptyHidden = chipBox.hidden;
-    // A drag over the panel says what has to be held for the drop to land here.
+    // A drag that reaches the panel lands here, with Shift or without, and
+    // nothing of it goes on to the window, where VS Code would take it back.
     const drag = (type, shift, data) => {
         const dt = new DataTransfer();
         dt.items.add(file('notes.md', 'text/markdown'));
         for (const [kind, value] of Object.entries(data || {})) dt.setData(kind, value);
         return new DragEvent(type, { dataTransfer: dt, shiftKey: !!shift, bubbles: true, cancelable: true });
     };
+    const leaked = [];
+    for (const type of ['dragenter', 'dragover']) window.addEventListener(type, () => leaked.push(type));
+    const over = drag('dragover', false);
     document.dispatchEvent(drag('dragenter', false));
-    document.dispatchEvent(drag('dragover', false));
-    await wait(20);
-    report.drag = { hintShown: !$('drop-hint').hidden, highlighted: document.body.classList.contains('dropping') };
-    document.dispatchEvent(drag('dragover', true));
-    await wait(20);
-    report.drag.hintWithShift = !$('drop-hint').hidden;
-    report.drag.highlightedWithShift = document.body.classList.contains('dropping');
-    document.dispatchEvent(drag('drop', true));
+    document.dispatchEvent(over);
+    report.drag = { highlighted: document.body.classList.contains('dropping'), taken: over.defaultPrevented, leaked };
+    const words = new DataTransfer();
+    words.setData('text/plain', 'words');
+    const text = new DragEvent('dragover', { dataTransfer: words, bubbles: true, cancelable: true });
+    document.dispatchEvent(text);
+    report.drag.textTaken = text.defaultPrevented;
+    leaked.pop();
+    document.dispatchEvent(drag('drop', false));
     await until('the bytes of a file from the Finder', () => window.__posted.some(m => m.type === 'attachBytes'));
     report.drag.filesPosted = window.__posted.some(m => m.type === 'attachBytes');
     document.dispatchEvent(drag('dragenter', false));
     document.dispatchEvent(drag('drop', true, { 'application/vnd.code.uri-list': 'file:///Users/you/project/notes.md' + String.fromCharCode(10) + 'file:///Users/you/project/other.txt' }));
     await until('the paths of a drop from the Explorer', () => posted('attachPaths').length > 0);
     report.drag.postedPaths = (window.__posted.filter(m => m.type === 'attachPaths').slice(-1)[0] || {}).paths || null;
-    report.drag.afterDrop = { hintShown: !$('drop-hint').hidden, highlighted: document.body.classList.contains('dropping') };
+    report.drag.afterDrop = { highlighted: document.body.classList.contains('dropping') };
 
     // What the host really sends when a prompt with an attachment goes out. The
     // thumbnails have to be there at once, not after a reload of the chat, and a

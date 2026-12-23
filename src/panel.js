@@ -147,11 +147,10 @@ function panelHtml(vscode, webview, mediaUri, language = 'en', preference = 'aut
 <footer>
 
     <div id="drop-veil" aria-hidden="true">${icon('M12 4v11 M7 10l5 5 5-5 M5 20h14')}<span>${attribute(t("Drop to attach"))}</span></div>
-    <div id="drop-hint" hidden>${attribute(t("Hold Shift to drop files into Proxima"))}</div>
     <div id="attachments" role="group" aria-label="${attribute(t("Attachments"))}"></div><label class="sr-only" for="draft">${attribute(t("Message for Proxima"))}</label>
     <div id="reference-suggestions" role="listbox" aria-label="${attribute(t('Project file and folder suggestions'))}" data-commands="${attribute(JSON.stringify(SLASH_COMMANDS.map(([name, text]) => [name, t(text)])))}" hidden></div>
     <textarea id="draft" rows="1" placeholder="${attribute(t("Ask Proxima…"))}" maxlength="250000" spellcheck="false" aria-describedby="keys" aria-controls="reference-suggestions" aria-autocomplete="list"></textarea>
-    <div class="compose-actions"><button id="files" title="${attribute(t("Attach files from your Mac"))}" aria-label="${attribute(t("Attach files"))}">${icon('M12 5v14 M5 12h14')}</button>
+    <div class="compose-actions"><button id="files" title="${attribute(t("Attach files from your Mac, or drop them here\nFrom the VS Code Explorer, hold Shift while you drop"))}" aria-label="${attribute(t("Attach files"))}">${icon('M12 5v14 M5 12h14')}</button>
     <label id="mode-pill" class="compose-pill" title="${attribute(t('Session mode'))}"><span class="mode-icon" aria-hidden="true"></span><select id="mode-pill-select" aria-label="${attribute(t('Session mode'))}">
         <option value="read">${attribute(t('Read'))}</option>
         <option value="plan">${attribute(t('Plan'))}</option>

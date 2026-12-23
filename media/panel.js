@@ -3098,30 +3098,28 @@
         return types.some(type => ['Files', 'text/uri-list', 'application/vnd.code.uri-list', 'resourceurls', 'codeeditors'].includes(type));
     };
     let dragDepth = 0;
-    const dropHint = event => {
-        // VS Code takes a dropped file for itself unless Shift is held: the
-        // panel says what the user has to do, and only lights up for the drop
-        // that will really land here.
-        const held = Boolean(event.shiftKey);
-        $('drop-hint').hidden = !dragDepth || held;
-        document.body.classList.toggle('dropping', held && dragDepth > 0);
-    };
     const endDrag = () => {
         dragDepth = 0;
-        $('drop-hint').hidden = true;
         document.body.classList.remove('dropping');
+    };
+    // A drag that reaches the panel is the panel's, Shift or not. VS Code reads
+    // the same events on the window, one step above, and on a drag from outside
+    // it would answer by making the panel deaf until Shift is held: a drag that
+    // is handled and goes no further leaves it nothing to answer. One that
+    // starts in its own Explorer is taken before it gets here, and that one
+    // still needs Shift.
+    const takeDrag = event => {
+        event.preventDefault();
+        event.stopPropagation();
+        event.dataTransfer.dropEffect = 'copy';
+        document.body.classList.add('dropping');
     };
     document.addEventListener('dragenter', event => {
         if (!carriesFiles(event)) return;
         dragDepth++;
-        dropHint(event);
+        takeDrag(event);
     });
-    document.addEventListener('dragover', event => {
-        if (!carriesFiles(event)) return;
-        dropHint(event);
-        // Without Shift the workbench handles the drop and this never fires.
-        if (event.shiftKey) event.preventDefault();
-    });
+    document.addEventListener('dragover', event => { if (carriesFiles(event)) takeDrag(event); });
     document.addEventListener('dragleave', () => { if (--dragDepth <= 0) endDrag(); });
     document.addEventListener('drop', event => {
         if (!carriesFiles(event)) return;
