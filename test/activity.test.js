@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { StreamParser, TurnActivity, visibleText, excerptText } = require('../src/activity');
+const { StreamParser, TurnActivity, visibleText, excerptText, stopText } = require('../src/activity');
 
 const E = event => '\x1b]7770;' + event + '\x07';
 
@@ -80,4 +80,16 @@ test('the output of one tool run comes back from the reply by its order', () => 
   assert.equal(toolOutput(reply, 3), undefined);
   assert.equal(toolOutput(reply, -1), undefined);
   assert.equal(toolOutput(undefined, 0), undefined);
+});
+
+test('stopping the model says whether the session is safe, in both languages', () => {
+  const { translations } = require('../src/localization');
+  const says = (chat, saved, off) => stopText({ chat, saved, off });
+  assert.equal(says(false, false, false), 'Model stopped');
+  assert.match(says(true, true, false), /session saved$/);
+  assert.match(says(true, false, false), /was not saved/);
+  assert.match(says(true, false, true), /saving is off/);
+  const italian = translations('it');
+  for (const text of [says(false, false, false), says(true, true, false), says(true, false, false), says(true, false, true)])
+    assert.ok(italian[text], 'not translated: ' + text);
 });

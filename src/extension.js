@@ -5,7 +5,7 @@ const path = require('node:path');
 const {directProfile,absolute,dsparkOptions,visionEncoder,visionArgs,readableFolders} = require('./installation');
 const fs = require('node:fs/promises');
 const { stripVTControlCharacters } = require('node:util');
-const {StreamParser,TurnActivity,visibleText,excerptText,answerText,toolOutput}=require('./activity');
+const {StreamParser,TurnActivity,visibleText,excerptText,answerText,toolOutput,stopText}=require('./activity');
 const {LoadStages,LaunchTimes}=require('./load-stages');
 const {checkSetup,isConfigured,setupSteps}=require('./setup');
 const {watchProcess}=require('./monitor');
@@ -291,7 +291,8 @@ function activate(context) {
         if (['qwenModel','deepseekModel','mistralModel','modelsDirectory'].some(key=>event.affectsConfiguration('proxima.'+key))) postSetup();
         if (['qwenVisionModel','modelsDirectory'].some(key=>event.affectsConfiguration('proxima.'+key))) void refreshVision();
     }));
-    const showNotice = text => { log.appendLine(text); post({ type:'notice', text }); };
+    let lastNotice = '', stopNotice = '';
+    const showNotice = text => { lastNotice = text; log.appendLine(text); post({ type:'notice', text }); };
     // Live activity: what the agent is doing now, shown in the panel and status bar.
     let stdoutParser = new StreamParser();
     const activity = new TurnActivity();
@@ -667,6 +668,11 @@ function activate(context) {
     session.on('state', s => {
         watchAgent(s);
         if (s.phase==='loading' && !launchWall) { launchWall = Date.now(); loadLine = ''; loadStages.reset(); stdoutParser = new StreamParser(); }
+        // A model that starts again takes the word of its stop away.
+        if (s.phase==='loading' && stopNotice) {
+            if (lastNotice===stopNotice) post({type:'notice', text:lastNotice=''});
+            stopNotice = '';
+        }
         if (s.phase==='ready' && launchWall) launchTimes.add(s.model, Date.now()-launchWall);
         if (s.phase!=='loading') launchWall = 0;
         if (['stopped','error','stopping'].includes(s.phase)) { savingSince = 0; approvals.clear(); if (!turn) lastSummary = undefined; }
@@ -716,6 +722,16 @@ function activate(context) {
         await session.stop();
         if (turn) await finishTurn();
         await diffTask;
+    }
+    // The user stopping the model, from the panel or the palette.
+    async function stopModel() {
+        const asked=++stopAsked, running=['loading','ready','busy','stopping'].includes(session.state.phase);
+        const midTurn=session.state.phase==='busy' || Boolean(turn && !turn.finishing);
+        await stop();await saveChat();resumeText=resumeExcerpt();
+        // Sending clears nativeSession and a finished save sets it again, so
+        // it is there only when the last reply is on the disk.
+        if (running && asked===stopAsked && session.state.phase==='stopped')
+            showNotice(stopNotice=t(stopText({chat:messages.length>0, saved:Boolean(nativeSession) && !midTurn, off:config().get('nativeSnapshotFrequency')==='off'})));
     }
     // The user asking to stop the running turn, from the panel button or from
     // the command palette: the same path, so both answer the same way.
@@ -1280,7 +1296,7 @@ function activate(context) {
     function report(show) {
         const s=state();
         if(show!==false) void vscode.window.showInformationMessage([PROFILES[s.model || model]?.label,t(labels[s.phase] || s.phase),s.pid && 'PID '+s.pid,s.cwd,s.detail].filter(Boolean).join(' · '));
-        return {...s, sidebarReady:viewReady, title:chatTitle(), named:chatNamed(), chatId,
+        return {...s, sidebarReady:viewReady, notice:lastNotice, title:chatTitle(), named:chatNamed(), chatId,
             chats:history.map(item=>({id:item.id,title:item.title,messages:(item.messages||[]).length}))};
     }
     function insert(text) { if(viewReady) post({type:'insert',text}); else inserts.push(text); }
@@ -1496,7 +1512,7 @@ function activate(context) {
         open:()=>vscode.commands.executeCommand("proximaView.focus"),
         selectModel:key=>queue(()=>launch(key)), qwen:()=>queue(()=>launch('qwen')), deepseek:()=>queue(()=>launch('deepseek')), mistral:()=>queue(()=>launch('mistral')),
         restart:()=>queue(()=>launch(model,Boolean(terminal),true)),
-        stop:async()=>{stopAsked++;await stop();await saveChat();resumeText=resumeExcerpt();},
+        stop:stopModel,
         interrupt:interruptTurn,
         native:(key=model)=>queue(()=>launch(key,true)), status:show=>report(show),
         changes:which=>showChanges(which), logs:()=>log.show(true),

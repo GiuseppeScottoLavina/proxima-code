@@ -228,4 +228,15 @@ class TurnActivity {
     }
 }
 
-module.exports = { StreamParser, TurnActivity, visibleText, excerptText, answerText, toolOutput, EVENT_PREFIX };
+/**
+ * What the chat says when you stop the model: whether its memory is safe.
+ * @param {{chat: boolean, saved: boolean, off: boolean}} state
+ */
+function stopText({ chat, saved, off }) {
+    if (!chat) return 'Model stopped';
+    if (saved) return 'Model stopped · session saved';
+    if (off) return 'Model stopped. Session saving is off: the next start continues from the recent text of the chat.';
+    return 'Model stopped, but the session was not saved. The chat is kept, and the next start continues from its recent text.';
+}
+
+module.exports = { stopText, StreamParser, TurnActivity, visibleText, excerptText, answerText, toolOutput, EVENT_PREFIX };

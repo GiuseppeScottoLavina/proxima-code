@@ -460,8 +460,10 @@ async function run() {
       await call('stop');
       await waitFor('Stopped with a saved context', timeout, async () => (await call('status', false)).phase === 'stopped');
       assert.equal((await call('status', false)).usage?.used, 6420, 'a stopped model keeps the number');
+      assert.match((await call('status', false)).notice, /session saved|sessione salvata/, 'the stop says the session is safe');
       await call('selectModel', 'deepseek');
       await waitReady('deepseek', timeout);
+      assert.doesNotMatch((await call('status', false)).notice, /session saved|sessione salvata/, 'a start takes the word of the stop away');
       await waitFor('Restart keeps the saved context', timeout, async () => (await call('status', false)).usage?.used === 6420);
 
       // Stop again and reopen the chat from the list: the number that went into
@@ -482,6 +484,7 @@ async function run() {
       await call('stop');
       await waitFor('Stopped after the failed restore', timeout, async () => (await call('status', false)).phase === 'stopped');
       assert.notEqual((await call('status', false)).usage?.used, 6420, 'the number of a session that did not come back');
+      assert.match((await call('status', false)).notice, /not saved|non è stata salvata/, 'the stop says there is no saved session');
       await call('history', ringChat);
       assert.notEqual((await call('status', false)).usage?.used, 6420, 'the saved chat did not keep it either');
       delete process.env.FAKE_RESTORE;
@@ -498,6 +501,24 @@ async function run() {
       assert.equal((await call('status', false)).turns, compactTurns, 'no turn started for /compact');
       delete process.env.FAKE_SHA;
       record('A chat keeps the context of its session, and /compact stays in the terminal');
+
+      // A stop in the middle of a reply saves nothing, and says so.
+      const halfName = 'smoke-half-' + randomBytes(6).toString('hex') + '.txt';
+      owned.push(path.join(cwd, halfName));
+      // The first prompt after a start carries the old text, and the fake agent
+      // answers every line of it: the turn to cut has to be the second one.
+      await call('prompt', 'hello');
+      await waitReady('deepseek', timeout, () => assistantContains('Reply to the plain prompt'));
+      await delay(500);
+      await waitReady('deepseek', timeout);
+      const halfTurn = call('prompt', JSON.stringify({ file: halfName, body: 'half \u2713\n', reply: 'half', slowReply: 4000 }));
+      await waitFor('Turn cut by a stop', timeout, async () => (await call('status', false)).phase === 'busy');
+      await call('stop');
+      await halfTurn;
+      assert.match((await call('status', false)).notice, /not saved|non è stata salvata/, 'a stop during a reply says the session is not saved');
+      await call('selectModel', 'deepseek');
+      await waitReady('deepseek', timeout);
+      record('Stopping the model says whether the session was saved');
 
       // A delete while the model is still closing must not answer that Stop with
       // a new agent: the chat goes, and the model stays stopped.

@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Stopping the model says whether the session was saved. A stop in the middle of a reply, a save that failed and saves turned off each say that the next start continues from the recent text of the chat.
 - Mistral with MTP no longer rereads the whole chat after a reply or a tool call. When the end of the turn arrived as the second token of a pair, the agent dropped a state that was already right; the next prompt, step or session save then paid for reading everything again. Needs the rebuilt agent.
 - The first run is a list of three steps: the agent, the model file and the start. Each is checked off when its file is on the disk, and only the step to do now has buttons. When everything is in place, the empty chat offers to start the selected model.
 - While a model starts, an empty chat shows the stage the engine is at, the elapsed time and what was read from the SSD, and the stars of the constellation light as the stages end. From the second launch of a model it also says how long a launch usually takes, the median of the last five. There is no percentage, because the engine gives none. Screen readers hear the start and the end instead of every second.
