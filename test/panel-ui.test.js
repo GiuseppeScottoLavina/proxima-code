@@ -276,10 +276,10 @@ test('a pasted screenshot becomes a chip, and text stays text', { skip }, () => 
 
 test('a chip shows the picture, says what its buttons do and goes away', { skip }, () => {
     const { attach, pair } = reports.list;
-    assert.equal(attach.thumb.w, 34, 'a thumbnail is a thumbnail, not the full image');
-    assert.equal(attach.thumb.h, 34);
-    assert.ok(attach.chipH <= 42, 'one chip is one row');
-    assert.match(attach.thumbLabel, /^Apri .* nell.editor$/, 'the thumbnail opens the file: ' + attach.thumbLabel);
+    assert.equal(attach.thumb.w, 50, 'a thumbnail is a thumbnail, not the full image');
+    assert.equal(attach.thumb.h, 50);
+    assert.equal(attach.chipH, 52, 'one chip is one row');
+    assert.equal(attach.thumbLabel, 'Guarda screenshot.png', 'the thumbnail opens the viewer');
     assert.match(attach.removeLabel, /^Rimuovi allegato /, attach.removeLabel);
     assert.equal(attach.name, 'screenshot.png');
     assert.equal(attach.nameFits, true, 'a name that does not fit is cut, not hidden');
@@ -311,7 +311,7 @@ test('a drag says what has to be held and hands over the paths it carries', { sk
 test('a narrow panel keeps its chips inside, in the light theme as well', { skip }, () => {
     const { attach, pair, drag } = reports.narrow;
     assert.equal(attach.inside, true);
-    assert.equal(attach.thumb.w, 34);
+    assert.equal(attach.thumb.w, 50);
     assert.equal(pair.count, 2);
     assert.equal(pair.emptyHidden, true);
     assert.equal(drag.hintShown, true);
@@ -381,8 +381,7 @@ test('a sent message shows its thumbnails at once, whole', { skip }, () => {
     assert.ok(append.gap >= 4, 'the chips do not touch the composer: ' + append.gap);
     assert.equal(append.longFold.long, true, 'a long prompt still folds');
     assert.equal(append.longFold.thumb, true, 'and its thumbnails stay in sight');
-    assert.equal(append.longFold.covers, false,
-        'the button of a long prompt is not pulled up over the row of thumbnails');
+    assert.equal(append.longFold.above, true, 'the files stand above the bubble, out of the way of its button');
     const plain = reports.list.plainFold;
     assert.ok(plain, 'the folded prompt was not measured: ' + String(reports.list.error));
     assert.equal(plain.long, true, 'a long prompt without attachments folds');
@@ -457,240 +456,74 @@ test('the chip follows the model the message would go to', { skip }, async () =>
     assert.equal(seen.running, 'true', 'a running model answers with how it was started');
 });
 
-// A row of thumbnails shares the bubble of its message with the text and the
-// button of the fold, and that bubble is capped at a part of the panel. Nothing
-// may spill out of it: the text keeps a line of its own, the chips and the
-// button stay inside, and the last of ten attachments stays reachable, with a
-// scroll of the row or, when the prompt is open, of the bubble itself. The
-// measurements are taken in three panels, a short one and a wide one.
-test('a message with thumbnails keeps its bubble, from one picture to ten', { skip }, () => {
+// The files of a message stand above its bubble. The bubble is capped and stays
+// in view over its reply, so files inside it were cut or scrolled out of sight:
+// here every one of them is seen whole, and the bubble is the one it would be
+// without them. Measured from a low panel to a tall one, with the scrollbars
+// drawn as well.
+const standing = (files, count, at) => {
+    assert.equal(files.count, count, at + ': a file is missing');
+    assert.ok(files.above, at + ': the files are not above the bubble');
+    assert.ok(files.whole && files.inPanel, at + ': a file is cut or out of the panel ' + JSON.stringify(files));
+    assert.equal(files.scrolls, false, at + ': a file waits behind a scroll');
+    assert.equal(files.heights.length, 1, at + ': files of the same kind have different heights ' + files.heights);
+};
+const airOf = (one, at) => {
+    if (!one.gaps) return;
+    assert.ok(one.gaps.bottom >= 6, at + ': the button of the fold lies against the edge ' + JSON.stringify(one.gaps));
+    assert.ok(Math.abs(one.gaps.bottom - one.gaps.right) <= 1,
+        at + ': the button of the fold has more air on its right than below ' + JSON.stringify(one.gaps));
+};
+test('the files of a message are all in sight above its bubble, from one to ten', { skip }, () => {
     for (const name of ['tight', 'narrow340', 'tall']) {
         const report = reports[name];
         assert.equal(report.error, undefined, name + ': ' + String(report.error));
         for (const one of report.geometry.cases) {
             const at = name + ', ' + one.count + ' attachments, ' + (one.long ? 'a long prompt' : 'a short one');
-            assert.ok(one.textH > 0, at + ': the text has no height ' + JSON.stringify(one.where));
+            standing(one.files, one.count, at);
             assert.ok(one.textShown, at + ': the text of the message is not shown');
-            assert.ok(one.rowInside, at + ': the row of thumbnails is out of the bubble ' + JSON.stringify(one.where));
-            assert.ok(one.firstInside, at + ': the first thumbnail is out of the bubble');
-            assert.ok(one.buttonInside, at + ': the button of the fold is out of the bubble ' + JSON.stringify(one.where));
-            assert.ok(one.reachable, at + ': the last attachment cannot be reached ' + JSON.stringify(one.where));
+            assert.ok(one.buttonInside, at + ': the button of the fold is out of the bubble');
             assert.equal(one.fade, !!one.long, at + ': the fade is drawn on the wrong prompt');
-            if (!one.foldHidden) {
-                assert.ok(one.gaps.bottom >= 6, at + ': the button of the fold lies against the edge ' + JSON.stringify(one.gaps));
-                assert.ok(Math.abs(one.gaps.bottom - one.gaps.right) <= 1,
-                    at + ': the button of the fold has more air on its right than below ' + JSON.stringify(one.gaps));
-            }
+            if (!one.foldHidden) airOf(one, at);
         }
-        const open = report.geometry.expanded;
-        assert.equal(report.geometry.expandedClass, true, 'the prompt of the message did not open');
-        assert.ok(open.textH > 0, 'an open prompt shows its text ' + JSON.stringify(open.where));
-        assert.ok(open.reachable, 'the last attachment of an open prompt cannot be reached ' + JSON.stringify(open.where));
-        assert.ok(open.buttonInside, 'the button of an open prompt is out of the bubble');
-        const overlap = report.geometry.overlap;
-        assert.ok(overlap.replyTop >= overlap.bubbleBottom,
-            'the answer below the prompt is painted over by its thumbnails: ' + JSON.stringify(overlap));
+        const { expanded, expandedClass, overlap } = report.geometry;
+        assert.equal(expandedClass, true, 'the prompt of the message did not open');
+        assert.ok(expanded.textShown && expanded.buttonInside, 'an open prompt shows its text and its button');
+        assert.ok(overlap.replyTop >= overlap.bubbleBottom, 'the answer is painted over by the prompt: ' + JSON.stringify(overlap));
     }
 });
 
 // A folded prompt is three lines of text, in a panel as short as it can be and
 // in one three times taller: the preview does not grow with the room it is
 // given, the fade washes the third line and no earlier, and nothing but the
-// bubble's own padding is left under the text — or the row of thumbnails, the
-// part that gives way above it, which never takes the last line away. Two lines
-// and three are shown whole, with no button and no fade.
-test('a folded prompt is three lines, in a short panel and in a tall one', { skip }, () => {
-    for (const name of ['tight', 'narrow340', 'tall', 'low', 'huge']) {
+// bubble's own padding is left under the text. Two lines and three are shown
+// whole, with no button and no fade. Files change none of it.
+test('a folded prompt is three lines, in a short panel and in a tall one, with files or without', { skip }, () => {
+    for (const name of ['tight', 'narrow340', 'tall', 'low', 'huge', 'bars340', 'bars520', 'bars850']) {
         const report = reports[name];
         assert.equal(report.error, undefined, name + ': ' + String(report.error));
+        if (name.startsWith('bars')) assert.ok(report.bars.taken > 0, name + ': no scrollbar is drawn: ' + JSON.stringify(report.bars));
+        const plain = new Map();
         for (const one of report.folds) {
             const at = name + ', ' + one.lines + ' lines, ' + one.images + ' attachments';
+            const long = one.lines > 3;
             assert.ok(one.textH <= one.lineH * 3 + 1, at + ': the preview is taller than three lines: ' + one.textH);
             assert.ok(one.textH >= one.lineH - 1, at + ': not even one line of text is left: ' + one.textH);
-            assert.equal(one.long, one.scrollH > one.textH + 1,
-                at + ': the fold does not answer what the room cannot show: ' + one.scrollH + ' of ' + one.textH);
-            assert.equal(one.fade, one.long, at + ': the fade is drawn on the wrong prompt');
-            assert.equal(one.foldHidden, !one.long, at + ': the button of the fold is not where the fold is');
-            if (one.fade) {
-                assert.ok(one.fadeLen <= one.lineH + 1, at + ': the fade washes more than the last line: ' + one.fadeLen);
-                assert.ok(one.fadeStart >= one.textH - one.lineH - 1,
-                    at + ': the fade climbs above the last line: ' + one.fadeStart);
-            }
-            if (one.lines <= 3 && !one.images) {
-                assert.equal(one.long, false, at + ': three lines count as a long prompt');
-                assert.equal(one.fade, false, at + ': a prompt shown whole is faded');
-                assert.equal(one.foldHidden, true, at + ': a prompt shown whole has a button');
-            }
-            if (one.lines >= 4 && !one.images) {
-                assert.equal(one.long, true, at + ': four lines do not count as a long prompt');
-                assert.equal(one.foldHidden, false, at + ': a folded prompt keeps its button to itself');
+            assert.equal(one.long, long, at + ': the fold does not answer what the room cannot show');
+            assert.equal(one.fade, long, at + ': the fade is drawn on the wrong prompt');
+            assert.equal(one.foldHidden, !long, at + ': the button of the fold is not where the fold is');
+            if (long) {
                 assert.ok(Math.abs(one.fadeLen - one.lineH) <= 1, at + ': the fade is not the third line alone: ' + one.fadeLen);
                 assert.ok(Math.abs(one.fadeStart - one.lineH * 2) <= 1,
                     at + ': the fade does not start where the third line does: ' + one.fadeStart);
             }
-            if (!one.images) assert.ok(Math.abs(one.underText - 8) <= 1, at + ': space left under the text: ' + one.underText);
-            else {
-                assert.ok(Math.abs(one.rowTop - 6) <= 1, at + ': the row of thumbnails does not start under the text: ' + one.rowTop);
-                assert.ok(Math.abs(one.rowBottom - (one.foldHidden ? 8 : 35)) <= 1,
-                    at + ': space left under the row of thumbnails: ' + one.rowBottom);
-            }
-            if (one.gaps) {
-                assert.ok(one.gaps.bottom >= 6, at + ': the button of the fold lies against the edge: ' + JSON.stringify(one.gaps));
-                assert.ok(Math.abs(one.gaps.bottom - one.gaps.right) <= 1,
-                    at + ': the button of the fold has more air on its right than below: ' + JSON.stringify(one.gaps));
-            }
+            assert.ok(Math.abs(one.underText - 8) <= 1, at + ': space left under the text: ' + one.underText);
+            airOf(one, at);
+            if (!one.images) { plain.set(one.lines, one.bubbleH); continue; }
+            standing(one.files, one.images, at);
+            assert.ok(Math.abs(one.bubbleH - plain.get(one.lines)) <= 1, at + ': the files change the height of the bubble');
         }
     }
-});
-
-// One row of thumbnails is all a folded prompt ever shows of them, in a panel as
-// short as it can be and in one more than twice as tall: the row never shows
-// more than the one row of chips it holds, the bubble of ten pictures is as tall
-// as the bubble of two, and the pictures that do not fit come with a scroll
-// along the row. The open prompt is not here: it shows them all, as it always
-// did, and the bubble itself scrolls.
-test('a folded prompt keeps one row of thumbnails, at any height', { skip }, () => {
-    for (const name of ['narrow340', 'tall', 'huge']) {
-        const report = reports[name];
-        assert.equal(report.error, undefined, name + ': ' + String(report.error));
-        const first = new Map();
-        for (const one of report.folds) {
-            if (!one.images) continue;
-            const at = name + ', ' + one.lines + ' lines, ' + one.images + ' attachments';
-            assert.ok(one.rowVisible <= 41,
-                at + ': the row of thumbnails shows more than one row: ' + one.rowVisible);
-            assert.ok(one.rowReach, at + ': the last thumbnail is not reached by scrolling the row');
-            if (one.images >= 10) assert.ok(one.rowScrolls, at + ': the row of thumbnails does not scroll');
-            const before = first.get(one.lines);
-            if (!before) { first.set(one.lines, one); continue; }
-            assert.ok(Math.abs(one.bubbleH - before.bubbleH) <= 1,
-                at + ': the bubble is not as tall as the one with ' + before.images + ' attachments: ' +
-                one.bubbleH + ' against ' + before.bubbleH);
-        }
-    }
-});
-
-// The same row, measured where a bar is really drawn: on a Mac with a mouse
-// connected, or with "Show scroll bars: Always", the horizontal bar of the row
-// appears and asks for eleven pixels. The row does not give them: a chip of
-// forty pixels would be left twenty nine of them, and the picture of thirty
-// four cut above and below. Nor is the row made taller for the bar, because in
-// a panel 850x300 the button of the fold goes out of the bubble for it. The
-// chat is the witness that a bar is really drawn: a long chat has something to
-// scroll either way, and the width taken out of it is the width of the bar.
-test('a row of thumbnails keeps its chips when the scrollbars are shown', { skip }, () => {
-    for (const name of ['bars340', 'bars520', 'bars850']) {
-        const report = reports[name];
-        assert.equal(report.error, undefined, name + ': ' + String(report.error));
-        assert.ok(report.bars.over > 0, name + ': the chat has nothing to scroll at all: ' + JSON.stringify(report.bars));
-        assert.ok(report.bars.taken > 0,
-            name + ': no scrollbar is drawn, so the row would pass for nothing: ' + JSON.stringify(report.bars));
-        const first = new Map();
-        for (const one of report.folds) {
-            if (!one.images) continue;
-            const at = name + ', ' + one.lines + ' lines, ' + one.images + ' attachments';
-            assert.equal(one.rowShown, 40, at + ': the row does not keep the room of one row of chips: ' + one.rowShown);
-            assert.equal(one.chipH, 40, at + ': the chip is not forty pixels tall: ' + one.chipH);
-            assert.ok(one.pictureShown, at + ': the picture is cut above or below by the row it sits in');
-            assert.ok(one.rowReach, at + ': the last thumbnail is not reached by scrolling the row');
-            if (one.images >= 10) assert.ok(one.rowScrolls, at + ': the row of thumbnails does not scroll');
-            if (one.gaps) {
-                assert.ok(one.gaps.bottom >= 6, at + ': the button of the fold lies against the edge ' + JSON.stringify(one.gaps));
-                assert.ok(Math.abs(one.gaps.bottom - one.gaps.right) <= 1,
-                    at + ': the button of the fold has more air on its right than below ' + JSON.stringify(one.gaps));
-            }
-            const before = first.get(one.lines);
-            if (!before) { first.set(one.lines, one); continue; }
-            assert.ok(Math.abs(one.bubbleH - before.bubbleH) <= 1,
-                at + ': the bubble is not as tall as the one with ' + before.images + ' attachments: ' +
-                one.bubbleH + ' against ' + before.bubbleH);
-        }
-    }
-});
-
-// One row of chips is all the row ever shows, and the rest of them come back
-// with a scroll along it, with no bar drawn to say so: an ordinary mouse has to
-// answer that. A wheel over the row is a vertical one, so the panel turns it
-// into a scroll along the row until the last thumbnail is in sight; from there
-// on the same wheel scrolls the chat again, because the row has nothing left to
-// give. The other way round as well: at the first thumbnail the wheel goes back
-// to the chat, and the row is not dragged along with it.
-test('a wheel over the row of thumbnails brings the rest of them back', { skip }, async () => {
-const rowOf = 'document.querySelector(\'article[data-message="71"] .message-files\')';
-const seen = await withPage({ language: 'en', theme: 'dark', width: 340, height: 640, scrollbars: true }, async page => {
-    const read = '(() => { const row = ' + rowOf + ', main = document.querySelector("main");' +
-        'const shown = row.getBoundingClientRect(), last = row.lastElementChild.getBoundingClientRect(),' +
-        ' first = row.firstElementChild.getBoundingClientRect();' +
-        'return { left: Math.round(row.scrollLeft), max: Math.round(row.scrollWidth - row.clientWidth),' +
-        ' chipH: Math.round(row.firstElementChild.getBoundingClientRect().height),' +
-        ' bar: main.offsetWidth - main.clientWidth, chat: Math.round(main.scrollTop),' +
-        ' lastIn: last.right <= shown.right + 0.5 && last.left >= shown.left - 0.5,' +
-        ' firstIn: first.left <= shown.right + 0.5 && first.right >= shown.left - 0.5 }; })()';
-    const centre = '(() => { const r = ' + rowOf + '.getBoundingClientRect();' +
-        ' return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()';
-    await page.waitFor('the chat drawn', `!!document.querySelector('article[data-message="2"]')`);
-    await page.evaluate('(() => { const send = data => window.dispatchEvent(new MessageEvent("message", { data }));' +
-        'const pictures = Array.from({ length: 10 }, (unused, i) => ({ path: "/Users/you/Library/Proxima/attachments/ab12cd34/p" + i + ".png", uri: window.__picture }));' +
-        'const long = ("A long prompt to fold the body of the message. " + String.fromCharCode(10)).repeat(20).trim();' +
-        'send({ type: "append", id: 71, role: "user", text: long, display: long, images: pictures, files: [] });' +
-        'for (let i = 80; i < 96; i++) send({ type: "append", id: i, role: "assistant",' +
-        ' text: "A reply that makes the chat long enough to have something to scroll." }); })()');
-    // The fold is decided when the bubble is laid out again, not when the
-    // message arrives: the wheel is only tested on a row that has its room.
-    await page.waitFor('the prompt folded', 'document.querySelector(\'article[data-message="71"]\').hasAttribute("data-prompt-long")', 25000);
-    // The chat is drawn scrolled to its end, where a new answer leaves it: a
-    // wheel down would have nothing to scroll there and the handover of the
-    // wheel from the row to the chat would be tested on a chat that cannot
-    // move. It is put in the middle of its own room, able to go both ways.
-    const chat = async fraction => {
-        await page.evaluate('(() => { const main = document.querySelector("main");' +
-            ' main.scrollTop = Math.round((main.scrollHeight - main.clientHeight) * ' + fraction + '); })()');
-        await page.sleep(80);
-        return page.evaluate(centre);
-    };
-    let at = await chat(0.4);
-    const wheel = async deltaY => { await page.wheel(at.x, at.y, deltaY); await page.sleep(60); };
-    // One wheel at a time, until the row stops answering. The state returned is
-    // the last one where the row really moved: the wheel that came after it is
-    // the first one the row left to the chat.
-    const along = async (deltaY, limit) => {
-        let last = await page.evaluate(read), steps = 0;
-        for (let i = 0; i < limit; i++) {
-            await wheel(deltaY); steps++;
-            const now = await page.evaluate(read);
-            if (now.left === last.left) return { state: last, steps };
-            last = now;
-        }
-        return { state: last, steps };
-    };
-    const start = await page.evaluate(read);
-    const down = await along(120, 30);
-    // The chat now, with the row at the end of its road.
-    for (let i = 0; i < 6; i++) await wheel(120);
-    const chatDown = await page.evaluate(read);
-    // The same road backwards: the chat is put back in the middle of its room,
-    // the row is still at the end it had reached, and the wheel has to bring
-    // the first thumbnail back before it takes the chat up again.
-    at = await chat(0.5);
-    const chatReset = await page.evaluate(read);
-    const up = await along(-120, 40);
-    for (let i = 0; i < 6; i++) await wheel(-120);
-    const chatUp = await page.evaluate(read);
-    return { start, down, chatDown, chatReset, up, chatUp };
-});
-assert.ok(seen.start.lastIn === false && seen.start.left === 0, 'the row does not start at its first thumbnail: ' + JSON.stringify(seen.start));
-assert.ok(seen.start.bar > 0, 'no scrollbar is drawn, the wheel would be tested on a page without any: ' + seen.start.bar);
-assert.ok(seen.start.max > 0, 'the row of thumbnails has nothing to scroll at all');
-assert.equal(seen.start.chipH, 40, 'the chip is not forty pixels tall: ' + seen.start.chipH);
-assert.ok(seen.down.state.left >= seen.down.state.max - 1,
-    'the row did not scroll to its end in ' + seen.down.steps + ' wheels: ' + JSON.stringify(seen.down.state));
-assert.equal(seen.down.state.lastIn, true, 'the last thumbnail is still out of sight at the end of the row');
-assert.equal(seen.down.state.chat, seen.start.chat, 'the chat moved while the row had room of its own to give');
-assert.ok(seen.chatDown.chat > seen.down.state.chat, 'the wheel does not go on scrolling the chat at the end of the row');
-assert.equal(seen.up.state.left, 0, 'the row did not come back to its first thumbnail: ' + JSON.stringify(seen.up.state));
-assert.equal(seen.up.state.firstIn, true, 'the first thumbnail is out of sight at the start of the row');
-assert.equal(seen.up.state.chat, seen.chatReset.chat, 'the chat moved while the row was on its way back');
-assert.ok(seen.chatUp.chat < seen.chatReset.chat, 'the wheel does not go on scrolling the chat at the start of the row');
 });
 
 // The host cuts a list of files to the room the message has left, and the panel

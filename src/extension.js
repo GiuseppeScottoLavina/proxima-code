@@ -1344,7 +1344,7 @@ function activate(context) {
             .catch(error=>({path:'',kind:null,error:String(error?.message||error)}));
         if (!result.path) return fail(t('The image could not be opened: ')+(result.error||'?'));
         post({type:'attachmentSaved',id,path:result.path,name:path.basename(result.path),
-            image:result.kind!==null&&result.kind!==undefined,uri:attachmentUri(result.path)});
+            image:result.kind!==null&&result.kind!==undefined,uri:attachmentUri(result.path),size:bytes.length});
         return result.path;
     }
     /**
@@ -1418,7 +1418,7 @@ function activate(context) {
                 // copied, and its size is no concern of ours. The 25 MB the
                 // panel promises are for bytes out of the clipboard, which do
                 // have to be written somewhere.
-                items.push({ path:file, name:path.basename(file), image:false, uri:'', copy:false, thumb:'' });
+                items.push({ path:file, name:path.basename(file), image:false, uri:'', copy:false, thumb:'', size:stat.size });
                 continue;
             }
             // view_image opens PNG and JPEG only, and only within its own limits.
@@ -1433,7 +1433,7 @@ function activate(context) {
                     .catch(error=>({path:'',kind:null,error:String(error?.message||error)}));
                 if (!result.path) { showNotice(t('The image could not be opened: ')+path.basename(file)); continue; }
                 items.push({ path:result.path, name:path.basename(result.path), image:true,
-                    uri:attachmentUri(result.path), copy:true, thumb:result.path });
+                    uri:attachmentUri(result.path), copy:true, thumb:result.path, size:stat.size });
                 continue;
             }
             // An image the tool opens as it stands keeps its own path. The chip
@@ -1442,9 +1442,11 @@ function activate(context) {
             // that folder is named for the file: a chat citing the file cites
             // the copy, and the copy goes with the chat.
             const mine = attachmentsDir && file.startsWith(attachmentsDir + path.sep);
-            const thumb = mine ? '' : await thumbnail({dir:attachmentsDir,batch:sidecar(file),taken:new Set(),name:path.basename(file),file});
+            const thumb = mine ? '' : await thumbnail({dir:attachmentsDir,batch:sidecar(file),taken:new Set(),name:path.basename(file),file,
+                // Large enough for the viewer, and never larger than the picture is.
+                size:Math.min(960, Math.max(dims?.width || 960, dims?.height || 0))});
             items.push({ path:file, name:path.basename(file), image:true,
-                uri:mine ? attachmentUri(file) : attachmentUri(thumb), copy:false, thumb });
+                uri:mine ? attachmentUri(file) : attachmentUri(thumb), copy:false, thumb, size:stat.size });
         }
         if (items.length || dropped) post({ type:'files', items, dropped });
         return { items, dropped };

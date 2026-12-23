@@ -159,8 +159,8 @@ main{padding:4px 12px;min-height:0;flex:1;scrollbar-width:thin}
 .message{border:0;padding:10px 0}.message[data-role=user]{background:color-mix(in srgb,currentColor 8%,transparent);width:fit-content;max-width:90%;margin:10px 0 10px auto;padding:8px 12px;border-radius:var(--radius-xl)}.message .author{display:none}
 /* A sticky prompt leaves the viewport with its own reply. The cap is a part of
    the panel, but never less than what the bubble has to hold to be read at all:
-   one line of the text, one row of thumbnails and the button of the fold,
-   which is what a short panel runs out of long before a wide one does. */
+   its text and the button of the fold, which is what a short panel runs out of
+   long before a wide one does. */
 .chat-turn { display: flow-root; }
 #conversation { container-type: size; }
 .chat-turn > .message[data-role=user] {
@@ -201,20 +201,12 @@ main{padding:4px 12px;min-height:0;flex:1;scrollbar-width:thin}
    bites on a panel too low to hold the three. panel.js marks the prompt long when
    its text runs past that room. What goes past is not cut off but faded, over the
    third line and no earlier, into the lower edge of the text where the button sits
-   — the way a terminal shows a prompt that goes on. Where the room is shorter than
-   three lines, which is a message with thumbnails in a low panel, the fade is as
-   short as the room is and the line that stays keeps its colour. */
+   — the way a terminal shows a prompt that goes on. */
 .chat-turn > .message[data-role=user] .render-block {
     flex: 0 1 auto;
     min-height: 0;
     max-height: calc(1.48em * 3);
     overflow: hidden;
-}
-/* A row of thumbnails is the part that gives way, not the message: when the
-   bubble is capped the text keeps one line of its own above the chips. A
-   message made only of attachments has no text to keep, and says so. */
-.chat-turn > .message[data-role=user][data-files][data-text] .render-block {
-    min-height: 1.48em;
 }
 /* The fade is one line long, so it starts where the third line starts and the two
    above it keep their colour; the per cent keeps it to a part of the room when the
@@ -226,12 +218,6 @@ main{padding:4px 12px;min-height:0;flex:1;scrollbar-width:thin}
     position: relative;
     margin-top: calc(-1 * var(--fold-row));
 }
-/* A message with thumbnails has a row of its own under the button, and the
-   button is pulled up over that row, where a chip would lose its lower edge. */
-.chat-turn > .message[data-role=user][data-files]:not(.prompt-expanded) .prompt-fold {
-    margin-top: 0;
-}
-
 /* An open prompt may take most of the panel. The whole bubble scrolls, and the button row
    stays on its lower edge over a fade, so the text dissolves into the bubble's bottom. */
 .chat-turn > .message[data-role=user].prompt-expanded {
@@ -243,16 +229,6 @@ main{padding:4px 12px;min-height:0;flex:1;scrollbar-width:thin}
 .chat-turn > .message[data-role=user].prompt-expanded .render-block {
     flex: none;
     max-height: none;
-    overflow: visible;
-}
-/* An open prompt shows everything the bubble holds, and it is the bubble that
-   scrolls: the row of thumbnails is shown whole inside it, with no scrollbar
-   of its own to catch the wheel on the way. */
-.chat-turn > .message[data-role=user].prompt-expanded .message-files {
-    flex: none;
-    flex-wrap: wrap;
-    max-height: none;
-    align-content: flex-start;
     overflow: visible;
 }
 .message[data-role=user] .prompt-fold {
@@ -305,44 +281,76 @@ footer textarea{display:block;resize:none;margin:0;width:100%;min-height:33px;ma
 #start:disabled{display:none}
 #send.primary{background:var(--vscode-foreground);color:var(--vscode-sideBar-background);border-radius:50%;min-width:26px;height:26px;min-height:26px}
 #send.primary:disabled{opacity:.3}
-/* Attachment chips: a thumbnail for a picture, an icon and a name otherwise,
-   and a × that says which file it takes away. */
-#attachments{display:flex;flex-wrap:wrap;gap:4px;max-height:15vh;overflow:auto;margin-bottom:6px}
-#attachments:empty{display:none}
-.chip,.message-file{display:inline-flex;align-items:center;gap:4px;max-width:100%;padding:2px 2px 2px 3px;border:1px solid var(--line);border-radius:var(--radius-md);background:var(--composer-surface);font-size:var(--text-xs)}
-.chip-thumb,.chip-icon{flex:none;display:inline-flex;align-items:center}
-.chip-thumb{border:0;background:none;padding:0;cursor:pointer;border-radius:var(--radius-sm);overflow:hidden;line-height:0}
-.chip-thumb img{display:block;width:34px;height:34px;object-fit:cover}
-.chip-thumb:focus-visible,.chip-remove:focus-visible{outline:2px solid var(--vscode-focusBorder);outline-offset:1px}
-.chip-icon{color:var(--vscode-descriptionForeground)}
-.chip-name,.message-file-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:132px}
-.chip-state{display:inline-flex;align-items:center;gap:2px;color:var(--vscode-descriptionForeground)}
-.chip-remove{border:0;background:none;color:inherit;cursor:pointer;min-width:24px;min-height:24px;padding:0;font-size:var(--text-md);line-height:1.2;border-radius:var(--radius-md)}
-.chip-remove:hover{color:var(--vscode-errorForeground)}
-.chip[data-saving=true]{opacity:.72}
-.chip[data-saving=true] .chip-state svg{animation:agent-spin .8s linear infinite;transform-origin:12px 12px}
-.chip[data-blind=true]{border-color:var(--vscode-editorWarning-foreground,#b89500)}
-/* The row of thumbnails of a sent message shares its bubble with the text and
-   the button of the fold, and the bubble is capped: the row is one row of chips
-   tall in every panel, however many the pictures are, and the chips that do not
-   fit are scrolled along it. The bubble of ten pictures is therefore as tall as
-   the bubble of two, and a chip is the size of one in the composer, where the
-   message says the file is the same file.
-   The row's own scrollbar is never drawn: a Mac shows it as soon as a mouse is
-   connected, and it would take its eleven pixels out of the row instead of out
-   of the bubble, leaving a forty pixel chip twenty nine of them and cutting the
-   picture above and below. The row is not made taller for the bar either: in a
-   panel 850x300 the button of the fold goes out of the bubble for it. The wheel
-   over the row is turned into a scroll along it by the panel itself, which is
-   what answers the bar nobody can see. */
-.message-files{display:flex;gap:4px;margin-top:6px;align-content:flex-start;
-    min-height:40px;max-height:40px;overflow-x:auto;overflow-y:hidden;
-    overscroll-behavior-x:contain;scrollbar-width:none}
-.message-thumb{border:0;background:none;padding:0;cursor:pointer;border-radius:var(--radius-sm);overflow:hidden;line-height:0}
-.message-thumb img{display:block;width:34px;height:34px;object-fit:cover}
-.message-thumb:focus-visible{outline:2px solid var(--vscode-focusBorder);outline-offset:1px}
+/* Files, the same in the composer and in the message they were sent with: a
+   picture is a square of itself, any other file is a card of one size. */
+#attachments{margin-bottom:8px}
+.tray-head{display:flex;align-items:baseline;gap:8px;padding:0 2px 6px;font-size:var(--text-xs);color:var(--muted);font-variant-numeric:tabular-nums}
+.tray-text{min-width:0}.tray-head[data-blind] .tray-text{color:var(--vscode-editorWarning-foreground,#b89500)}
+.tray-action{flex:none;margin-inline-start:auto;font-size:var(--text-xs)}
+/* The row is a little taller than its files, for the ring of the focus. */
+.tray-row{display:flex;gap:6px;margin:-3px;padding:3px;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain;scrollbar-width:none}
+.tray-row[data-more=right]{mask-image:linear-gradient(to left,transparent,#000 28px)}
+.tray-row[data-more=left]{mask-image:linear-gradient(to right,transparent,#000 28px)}
+.tray-row[data-more=both]{mask-image:linear-gradient(to right,transparent,#000 28px calc(100% - 28px),transparent)}
+.chip{--tile:52px;position:relative;flex:none;display:flex;height:var(--tile);box-sizing:border-box;border:1px solid var(--line);border-radius:var(--radius-md);background:color-mix(in srgb,var(--vscode-foreground) 4%,var(--composer-surface));transition:border-color var(--dur-fast) var(--ease)}
+.chip:hover{border-color:color-mix(in srgb,var(--nova-fire,var(--vscode-focusBorder)) 55%,var(--line))}
+.chip[data-kind=file],.chip:not(:has(.chip-thumb)){width:172px;max-width:100%}
+.chip-open{flex:1;min-width:0;display:flex;align-items:center;gap:8px;padding:0 8px;border:0;border-radius:inherit;background:none;color:inherit;font:inherit;text-align:start;cursor:pointer}
+.chip-open:disabled{cursor:default;opacity:1}
+.chip-open:focus-visible,.chip-remove:focus-visible{outline:2px solid var(--vscode-focusBorder);outline-offset:1px}
+.chip-thumb{flex:none;width:calc(var(--tile) - 2px);padding:0;overflow:hidden}
+.chip-thumb img{display:block;width:100%;height:100%;object-fit:cover;transition:scale var(--dur-slow) var(--ease)}
+.chip-thumb:hover img{scale:1.06}
+.chip-icon{--family:var(--muted);flex:none;display:grid;place-items:center;width:34px;height:34px;border-radius:var(--radius-sm);background:color-mix(in srgb,var(--family) 17%,transparent);color:color-mix(in srgb,var(--family) 82%,var(--vscode-foreground));font:600 var(--text-xs)/1 var(--vscode-editor-font-family,monospace);letter-spacing:-.04em;text-transform:uppercase}
+.chip-icon[data-family=code]{--family:var(--vscode-charts-blue,#4daafc)}
+.chip-icon[data-family=data]{--family:var(--vscode-charts-green,#89d185)}
+.chip-icon[data-family=text]{--family:var(--vscode-charts-orange,#d18616)}
+.chip-icon[data-family=pack]{--family:var(--vscode-charts-purple,#b180d7)}
+.chip-icon[data-family=image]{--family:var(--nova-rose,var(--vscode-charts-red,#f14c4c))}
+.chip-text{flex:1;min-width:0;display:grid;gap:3px;line-height:1.25;letter-spacing:0}
+.chip-name{display:flex;min-width:0;font-size:var(--text-sm);white-space:pre}
+.chip-name span:first-child{overflow:hidden;text-overflow:ellipsis}.chip-name span:last-child{flex:none}
+.chip-meta{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:var(--text-xs);color:var(--muted)}
+.chip-remove{flex:none;align-self:center;display:grid;place-items:center;width:24px;height:24px;min-height:24px;margin-inline-end:4px;padding:0;border:0;border-radius:50%;background:none;color:var(--muted);cursor:pointer}
+.chip-remove:hover{color:var(--vscode-foreground);background:color-mix(in srgb,var(--vscode-foreground) 12%,transparent)}
+/* On a picture the button carries its own ground, whatever is under it. */
+.chip:has(.chip-thumb) .chip-remove{position:absolute;top:0;inset-inline-end:0;margin:0;background:none;color:#fff}
+.chip:has(.chip-thumb) .chip-remove svg{box-sizing:content-box;padding:4px;border-radius:50%;background:#000a}
+.chip:has(.chip-thumb) .chip-remove:hover svg{background:#000}
+.chip-state{position:absolute;inset:0;display:grid;place-items:center;border-radius:inherit;pointer-events:none;background:color-mix(in srgb,var(--composer-surface) 55%,transparent);color:var(--vscode-foreground)}
+.chip[data-saving=true] .chip-state svg{animation:agent-spin .8s linear infinite;transform-origin:center}
+.chip[data-blind=true]{border-color:var(--vscode-editorWarning-foreground,#b89500);border-style:dashed}
+.chip[data-blind=true] .chip-thumb img{filter:grayscale(1);opacity:.6}
+/* The files of a sent message stand above its bubble, all of them in sight. */
+.message-files{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:6px;margin:10px 0 0 auto;max-width:90%}
+.message-files .chip{--tile:64px;background:color-mix(in srgb,var(--vscode-foreground) 4%,var(--surface))}
+.message-files .chip:not(:has(.chip-thumb)){--tile:42px;flex:1 1 140px;width:auto;max-width:184px}
+.message-files .chip-icon{width:28px;height:28px}
+.message-files .chip-text{gap:0}
+/* A picture on its own is shown as one. Its height is known before it loads,
+   so the chat does not move when it does. */
+.message-files[data-count="1"] .chip-thumb{width:auto;min-width:80px;max-width:min(260px,80cqw)}
+.message-files[data-count="1"] .chip:has(.chip-thumb){--tile:148px;border-radius:var(--radius-lg)}
+.chat-turn > .message[data-role=user].bare{display:none}
+.viewer{box-sizing:border-box;width:100vw;height:100vh;max-width:none;max-height:none;margin:0;padding:12px 12px 52px;border:0;overflow:hidden;color:var(--vscode-foreground);background:color-mix(in srgb,var(--vscode-sideBar-background,Canvas) 88%,transparent);backdrop-filter:blur(14px)}
+.viewer:focus-visible{outline:none}
+.viewer[open]{display:grid;place-items:center}
+.viewer::backdrop{background:none}
+.viewer img{max-width:100%;max-height:calc(100vh - 64px);object-fit:contain;border-radius:var(--radius-md);box-shadow:0 12px 40px #0006}
+.viewer-bar{position:absolute;inset:auto 12px 10px;display:flex;align-items:center;gap:4px;font-size:var(--text-sm)}
+.viewer-name{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.viewer-count{color:var(--muted);font-variant-numeric:tabular-nums;margin-inline-end:4px}
+.viewer-button{flex:none;display:grid;place-items:center;width:32px;height:32px;padding:0;border:0;border-radius:var(--radius-md);background:none;color:inherit;cursor:pointer}
+.viewer-button:hover{background:color-mix(in srgb,var(--vscode-foreground) 12%,transparent)}
+.viewer-button:focus-visible{outline:2px solid var(--vscode-focusBorder);outline-offset:-2px}
+.viewer-button[hidden]{display:none}
+:is(.viewer-previous,.viewer-next){position:absolute;top:calc(50% - 36px);background:color-mix(in srgb,var(--vscode-sideBar-background,Canvas) 78%,transparent);border-radius:50%}
+.viewer-previous{left:14px}.viewer-next{right:14px}
 #drop-hint{font-size:var(--text-xs);padding:4px 8px;border:1px dashed var(--vscode-focusBorder);border-radius:var(--radius-md);margin-bottom:5px;color:var(--vscode-descriptionForeground)}
-body.dropping{outline:2px solid var(--vscode-focusBorder);outline-offset:-2px}
+/* The whole panel takes the drop; the composer, where the files land, says so. */
+#drop-veil{position:absolute;inset:5px;z-index:20;display:none;place-content:center;justify-items:center;gap:10px;pointer-events:none;border:2px dashed var(--nova-fire,var(--vscode-focusBorder));border-radius:var(--radius-lg);background:color-mix(in srgb,var(--vscode-sideBar-background,Canvas) 82%,transparent);backdrop-filter:blur(6px);font-size:var(--text-md);font-weight:550}
+#drop-veil svg{width:28px;height:28px;color:var(--nova-fire,currentColor)}
+body.dropping #drop-veil{display:grid}
 #voice[aria-pressed=true]{color:var(--vscode-errorForeground)}
 @media(max-width:270px){footer{margin-inline:4px;padding:6px}.compose-actions{gap:0}.compose-actions button{min-width:24px;padding:2px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Attachments are redesigned. In the composer they keep one row of equal height: pictures first, then a card for each file with its type, size and folder. From three files on, a line counts them and removes them all, with an undo. In the chat every file of a message is in sight above its bubble, and a picture on its own is shown large.
+- A picture opens in a viewer inside the panel, with the arrows for the others of the same message. Any other file opens in the editor, from the chat as well. A pasted picture shows at once, while it is being saved.
 - In an empty chat the Proxima mark draws itself and its planet goes round four times, then rests; while a model loads it goes faster and does not stop. It holds still while there is text in the composer, and with reduced motion.
 - Switching model, session mode or project no longer makes the next launch read the system prompt again. The agent kept it in one file that each switch rewrote; it now keeps one for each, and Proxima leaves the six used last. Needs the rebuilt agent.
 - While the agent writes, the chat glides to its new line instead of jumping, and the wheel always wins. When the steps of a turn fold or open, the answer travels from where it was. Everything that arrives follows one curve, and a single light passes over the current step, then rests.

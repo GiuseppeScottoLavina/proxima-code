@@ -241,8 +241,13 @@ const maybe = async (what, check, ms) => {
 // A thumbnail is worth its box only once its picture has decoded: an img whose
 // bytes have not arrived has a box of nothing, and the row it sits in changes
 // size the moment they do. Existence is not enough to measure a size.
-const decoded = inWhat => [...inWhat.querySelectorAll('.chip-thumb img, .message-thumb img')]
+const decoded = inWhat => [...inWhat.querySelectorAll('.chip-thumb img')]
     .every(img => img.complete && img.naturalWidth > 0);
+// The files of a sent message stand above its bubble, in the same turn.
+const filesOf = article => {
+    const row = article.previousElementSibling;
+    return row?.classList.contains('message-files') ? row : null;
+};
 // The message the harness posted, by its own id, and its fold agreeing with
 // what the text really costs: that is the invariant updatePromptFold keeps, so
 // the measure below is taken on a bubble that has finished deciding.
@@ -253,7 +258,7 @@ const folded = id => until('folded message ' + id, () => {
     if (!body || !body.clientHeight) return false;
     const over = body.scrollHeight > body.clientHeight + 1;
     return article.hasAttribute('data-prompt-long') === over &&
-        article.querySelector('.prompt-fold').hidden === !over && decoded(article);
+        article.querySelector('.prompt-fold').hidden === !over && decoded(filesOf(article) || article);
 }, 2000).then(() => document.querySelector('article[data-message="' + id + '"]'));
 // The host answers a list, a rename, a delete with a message of its own, and
 // the panel throws away every row to draw what it answers with: wait for the
@@ -691,7 +696,7 @@ async function main() {
     // What the host really sends when a prompt with an attachment goes out. The
     // thumbnails have to be there at once, not after a reload of the chat, and a
     // short message with attachments has to be seen whole: the fold that hides
-    // a long prompt clips the body, so the row of thumbnails is not in it.
+    // a long prompt clips the body, so the files are not in it.
     const receive = data => window.dispatchEvent(new MessageEvent('message', { data }));
     const shotPath = '/Users/you/Library/Proxima/attachments/ab12cd34/shot.png';
     const nl = String.fromCharCode(10);
@@ -703,7 +708,7 @@ async function main() {
     const sentMsg = await folded(71);
     const msgBody = sentMsg.querySelector('.render-block');
     report.append = {
-        thumb: !!sentMsg.querySelector('.message-thumb img'),
+        thumb: !!filesOf(sentMsg)?.querySelector('.chip-thumb img'),
         text: msgBody.textContent.trim(),
         pathsShown: msgBody.textContent.includes('Attached copies'),
         foldHidden: sentMsg.querySelector('.prompt-fold').hidden,
@@ -718,12 +723,12 @@ async function main() {
         images: [{ path: shotPath, uri: window.__picture }], files: [] });
     const longMsg = await folded(72);
     const foldRow = longMsg.querySelector('.prompt-fold button');
-    const chipRow = longMsg.querySelector('.message-files');
-    const over = foldRow.getBoundingClientRect(), under = chipRow.getBoundingClientRect();
+    const chipRow = filesOf(longMsg);
     report.append.longFold = { long: longMsg.hasAttribute('data-prompt-long'),
-        thumb: !!longMsg.querySelector('.message-thumb img'),
+        thumb: !!chipRow.querySelector('.chip-thumb img'),
         foldHidden: longMsg.querySelector('.prompt-fold').hidden === false,
-        covers: over.top < under.bottom };
+        above: chipRow.getBoundingClientRect().bottom <= longMsg.getBoundingClientRect().top,
+        button: !!foldRow };
     // The same prompt without attachments, which is the ordinary one: three lines
     // of text at most, the fade drawn over the third and no earlier, and the
     // button of the fold keeping the same air below itself as on its right.
@@ -747,11 +752,21 @@ async function main() {
     // A folded prompt in every shape a panel can have: two, three, four or forty
     // lines of text, with no attachment, with two and with ten. Three lines is
     // the most the preview ever shows, the fade covers the third one only, and
-    // nothing but the bubble's own padding lies under the text — or the row of
-    // thumbnails, which is the part that gives way above it.
+    // nothing but the bubble's own padding lies under the text, whatever the
+    // number of files that stand above it.
     const pictureName = n => Array.from({ length: n }, (unused, i) =>
         '/Users/you/Library/Proxima/attachments/ab12cd34/Immagine incollata' + (i ? ' ' + (i + 1) : '') + '.png');
     const pictureRow = n => pictureName(n).map(path => ({ path, uri: window.__picture }));
+    // Every file in sight: above the bubble, inside the panel, none cut and
+    // none waiting behind a scroll.
+    const standing = (row, article) => {
+        const at = box(row), chips = [...row.querySelectorAll('.chip')], main = box(document.querySelector('main'));
+        return { count: chips.length, above: at.bottom <= box(article).y,
+            whole: chips.every(chip => { const r = box(chip); return r.x >= at.x - 0.5 && r.right <= at.right + 0.5 && r.y >= at.y - 0.5 && r.bottom <= at.bottom + 0.5; }),
+            inPanel: at.x >= main.x && at.right <= main.right + 0.5,
+            scrolls: row.scrollWidth > row.clientWidth + 1 || row.scrollHeight > row.clientHeight + 1,
+            heights: [...new Set(chips.map(chip => Math.round(box(chip).h)))] };
+    };
     const foldCases = [];
     for (const lines of [2, 3, 4, 40]) for (const images of [0, 2, 10]) {
         const id = 120 + foldCases.length;
@@ -760,7 +775,7 @@ async function main() {
             images: pictureRow(images), files: [] });
         const article = await folded(id);
         const bubble = box(article), body = article.querySelector('.render-block'), text = box(body);
-        const fold = article.querySelector('.prompt-fold'), row = article.querySelector('.message-files');
+        const fold = article.querySelector('.prompt-fold'), row = filesOf(article);
         const button = article.querySelector('.prompt-toggle');
         const lineH = parseFloat(getComputedStyle(body.querySelector('p')).lineHeight);
         const mask = getComputedStyle(body).maskImage || 'none';
@@ -770,44 +785,15 @@ async function main() {
         const stop = /min\\(([0-9.]+)px, *([0-9.]+)%\\)/.exec(mask);
         const fadeLen = stop ? Math.min(parseFloat(stop[1]), text.h * parseFloat(stop[2]) / 100) : 0;
         const buttonBox = button && !fold.hidden ? box(button) : null;
-        const rowBox = row ? box(row) : null;
-        // How tall the row of thumbnails really shows, and whether the last of
-        // its chips comes with a scroll along it: the row of a folded prompt is
-        // one row of chips tall in every panel and scrolls the others sideways,
-        // so the chip that goes out of sight to the right is the one to look for.
-        const rowVisible = rowBox ? Math.round(Math.min(rowBox.bottom, bubble.bottom) - Math.max(rowBox.y, bubble.y)) : null;
-        let rowScrolls = null, rowReach = null;
-        let chipH = null, rowShown = null, pictureShown = null;
-        if (row) {
-            // The height of the row's own box says nothing about a drawn bar,
-            // because a bar is taken out of what the row shows and not out of
-            // the bubble: what matters is the room the row keeps for its chips
-            // and whether the picture of a chip fits in it whole, or is cut off
-            // above and below by a bar eleven pixels tall.
-            const first = row.querySelector('.message-file');
-            const picture = row.querySelector('.message-thumb img');
-            const pictureBox = picture ? box(picture) : null;
-            chipH = first ? box(first).h : null;
-            rowShown = row.clientHeight;
-            pictureShown = pictureBox ? pictureBox.y >= rowBox.y - 0.5
-                && pictureBox.bottom <= rowBox.y + rowShown + 0.5 : null;
-            rowScrolls = row.scrollWidth > row.clientWidth + 1 || row.scrollHeight > row.clientHeight + 1;
-            row.scrollLeft = row.scrollWidth;
-            const lastBox = box(row.lastElementChild);
-            rowReach = lastBox.right <= rowBox.right + 0.5 && lastBox.x >= rowBox.x - 0.5;
-            row.scrollLeft = 0;
-        }
+        const files = row ? standing(row, article) : null;
         foldCases.push({ lines, images, lineH: Math.round(lineH * 100) / 100,
             roomLines: Math.round((text.h / lineH) * 100) / 100, textH: text.h,
-            scrollH: body.scrollHeight, rowH: rowBox ? rowBox.h : null,
-            rowVisible, rowScrolls, rowReach, chipH, rowShown, pictureShown,
+            scrollH: body.scrollHeight, files,
             long: article.hasAttribute('data-prompt-long'), foldHidden: fold.hidden,
             fade: mask !== 'none', fadeLen: Math.round(fadeLen * 100) / 100,
             fadeStart: stop ? Math.round((text.h - fadeLen) * 100) / 100 : null,
             bubbleH: bubble.h,
             underText: Math.round(bubble.bottom - text.bottom),
-            rowTop: rowBox ? Math.round(rowBox.y - text.bottom) : null,
-            rowBottom: rowBox ? Math.round(bubble.bottom - rowBox.bottom) : null,
             buttonLine: buttonBox ? Math.round(text.bottom - buttonBox.y) : null,
             gaps: buttonBox ? { bottom: Math.round(bubble.bottom - buttonBox.bottom),
                 right: Math.round(bubble.right - buttonBox.right) } : null });
@@ -883,66 +869,27 @@ async function main() {
     receive({ type: 'attachmentsGone', paths: ['/Users/you/project/gone.png'] });
     await until('the chip whose file went away', () => chips().length === 1);
     report.gone = { names: chips().map(chip => chip.querySelector('.chip-name').textContent) };
-    // A row of thumbnails shares the bubble of its message with the text and
-    // the button of the fold, and that bubble is capped at a part of the panel.
-    // Nothing may spill out of it: the text keeps a line of its own, the row
-    // scrolls the chips it cannot show, and the button stays on the edge.
+    // The files of a message leave its bubble alone, from one to ten.
     await removeAll();
     const clearNotice = () => { $('notice').textContent = ''; $('notice').hidden = true; };
     const measure = article => {
         const bubble = box(article);
-        const row = article.querySelector('.message-files');
         const text = article.querySelector('.render-block');
         const button = article.querySelector('.prompt-toggle');
         const fold = article.querySelector('.prompt-fold');
-        const chips = [...row.querySelectorAll('.message-file')];
-        const last = chips[chips.length - 1];
-        const inside = (el, at) => {
-            const r = box(el);
-            return r.y >= at.y - 0.5 && r.bottom <= at.bottom + 0.5 &&
-                r.x >= at.x - 0.5 && r.right <= at.right + 0.5;
-        };
-        // A chip inside the box of the row is a chip the reader sees and can
-        // click; the rest of them come with a scroll, along the row or, when
-        // the prompt is open, of the bubble itself. Everything is scrolled to
-        // its end, because the last attachment is the one that goes out of
-        // sight: the row of a folded prompt only ever shows one row of chips
-        // and scrolls the others sideways, so the scroll to look for is the one
-        // that goes to the right.
-        article.scrollTop = article.scrollHeight;
-        row.scrollTop = row.scrollHeight;
-        row.scrollLeft = row.scrollWidth;
-        const lastBox = box(last);
-        const reached = lastBox.bottom <= bubble.bottom + 0.5 && lastBox.y >= bubble.y - 0.5 &&
-            lastBox.right <= bubble.right + 0.5 && lastBox.x >= bubble.x - 0.5;
-        const rowBox = box(row);
-        row.scrollTop = 0;
-        row.scrollLeft = 0;
         // How far the text reaches down, and how much air the button of the fold
         // keeps below itself and on its right: the button is tucked into the
         // corner of the bubble, and the two gaps are meant to be the same air.
         const buttonBox = button ? box(button) : null;
-        const under = row ? rowBox.y : bubble.bottom - 8;
         return {
             textH: Math.round(box(text).h),
-            textGap: Math.round(under - box(text).bottom),
             fade: (getComputedStyle(text).maskImage || 'none') !== 'none',
             gaps: buttonBox ? { bottom: Math.round(bubble.bottom - buttonBox.bottom),
                 right: Math.round(bubble.right - buttonBox.right) } : null,
             textShown: text.textContent.trim().length > 0 && box(text).h > 0,
-            firstInside: inside(chips[0], bubble),
-            rowInside: inside(row, bubble),
-            rowVisible: Math.round(Math.min(rowBox.bottom, bubble.bottom) - Math.max(rowBox.y, bubble.y)),
             buttonInside: !button || box(button).bottom <= bubble.bottom + 0.5,
-            reachable: reached,
-            scrollable: row.scrollHeight > row.clientHeight + 1 || row.scrollWidth > row.clientWidth + 1,
-            bubbleScrolls: article.scrollHeight > article.clientHeight + 1,
-            count: chips.length,
-            long: article.hasAttribute('data-prompt-long'),
             foldHidden: fold.hidden,
-            where: { bubble: bubble.y + '-' + bubble.bottom, row: rowBox.y + '-' + rowBox.bottom,
-                last: lastBox.y + '-' + lastBox.bottom, textH: box(text).h,
-                rowScroll: row.scrollWidth + '/' + row.clientWidth + 'x' + row.scrollHeight + '/' + row.clientHeight }
+            files: standing(filesOf(article), article)
         };
     };
     const geometry = [];

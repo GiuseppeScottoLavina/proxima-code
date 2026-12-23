@@ -352,3 +352,59 @@ test('the planet of an empty chat orbits, goes on across a launch and rests for 
         assert.equal(await style('g.brand-orbit', 'animationName'), 'none');
     });
 });
+
+const png = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="640" height="400"><rect width="640" height="400" fill="teal"/></svg>');
+const seven = [...['a', 'b', 'c'].map(name => ({ path: '/work/app/' + name + '.png', image: true, uri: png, size: 1000 })),
+    ...['src/index.js', 'lib/index.js', 'data.csv', 'a-very-long-name-for-a-file.test.ts'].map(name => ({ path: '/work/app/' + name, image: false, size: 2500000 }))];
+
+test('many files keep one row, say what they are and can all be removed and brought back', { skip }, async () => {
+    await withPage({ ...options, width: 380 }, async page => {
+        const { send } = await setup(page);
+        await send({ type: 'state', state: { phase: 'ready', model: 'qwen', vision: true, cwd: '/work/app' } });
+        // The files come mixed; the pictures go first, as the model gets them.
+        await send({ type: 'files', items: [...seven.slice(3), ...seven.slice(0, 3)] });
+        const tray = () => page.evaluate(`(() => { const box = document.getElementById('attachments'), row = box.querySelector('.tray-row'); return {
+            hidden: box.hidden, head: box.querySelector('.tray-text')?.textContent, actions: [...box.querySelectorAll('.tray-action')].map(n => n.textContent),
+            kinds: [...box.querySelectorAll('.chip')].map(n => n.dataset.kind[0]).join(''), names: [...box.querySelectorAll('.chip-name')].map(n => n.textContent),
+            meta: [...box.querySelectorAll('.chip-meta')].map(n => n.textContent), badges: [...box.querySelectorAll('.chip-icon')].map(n => n.textContent + ':' + n.dataset.family),
+            tops: new Set([...box.querySelectorAll('.chip')].map(n => n.offsetTop)).size, more: row?.dataset.more }; })()`);
+        const all = await tray();
+        assert.equal(all.kinds, 'iiiffff');
+        assert.equal(all.tops, 1, 'one row, whatever the number');
+        assert.equal(all.more, 'right', 'an edge that fades says there is more');
+        assert.equal(all.head, '3 immagini · 4 file · 10 MB');
+        assert.deepEqual(all.meta.slice(0, 2), ['2,5 MB · src', '2,5 MB · lib'], 'two files of one name are told apart');
+        assert.deepEqual(all.badges, ['js:code', 'js:code', 'csv:data', 'ts:code']);
+        assert.equal(all.names.at(-1), 'a-very-long-name-for-a-file.test.ts');
+        await page.evaluate('document.querySelector(".tray-action").click()');
+        const removed = await tray();
+        assert.deepEqual([removed.head, removed.actions, removed.kinds], ['Allegati rimossi', ['Annulla'], '']);
+        await page.evaluate('document.querySelector(".tray-action").click()');
+        assert.equal((await tray()).kinds, 'iiiffff');
+        // Removing one leaves the keyboard on the file that took its place.
+        await page.evaluate('document.querySelectorAll(".chip-remove")[1].click()');
+        assert.equal(await page.evaluate('document.activeElement.getAttribute("aria-label")'), 'Rimuovi allegato c.png');
+        await send({ type: 'state', state: { phase: 'ready', model: 'deepseek', vision: false, cwd: '/work/app' } });
+        assert.match((await tray()).head, /non vede le immagini/, 'said in words, not only on hover');
+    });
+});
+
+test('a picture opens in the viewer, the arrows go through its message and Escape closes only it', { skip }, async () => {
+    await withPage({ ...options, width: 380 }, async page => {
+        const { send } = await setup(page);
+        await send({ type: 'append', id: 40, role: 'user', text: '', display: '', images: seven.slice(0, 3), files: seven.slice(3) });
+        assert.equal(await page.evaluate('getComputedStyle(document.querySelector(\'[data-message="40"]\')).display'), 'none', 'no empty bubble under the files');
+        await page.evaluate('[...document.querySelectorAll(".message-files .chip-thumb")].at(-1).click()');
+        const viewer = () => page.evaluate('(v => v && { open: v.open, name: v.querySelector(".viewer-name").textContent, count: v.querySelector(".viewer-count").textContent })(document.querySelector(".viewer"))');
+        const key = async name => { for (const type of ['keyDown', 'keyUp']) await page.send('Input.dispatchKeyEvent', { type, key: name, code: name, windowsVirtualKeyCode: { ArrowRight: 39, ArrowLeft: 37, Escape: 27 }[name] }); };
+        assert.deepEqual(await viewer(), { open: true, name: 'c.png', count: '3 / 3' });
+        assert.equal(await page.evaluate('document.activeElement.className'), 'viewer', 'no button is lit before a key is pressed');
+        await key('ArrowRight');
+        assert.deepEqual(await viewer(), { open: true, name: 'a.png', count: '1 / 3' });
+        await key('ArrowLeft');
+        assert.equal((await viewer()).name, 'c.png');
+        await key('Escape');
+        await page.waitFor('the viewer closed', '!document.querySelector(".viewer")');
+        assert.equal(await page.evaluate('document.activeElement.classList.contains("chip-thumb")'), true, 'the keyboard is back on the picture');
+    });
+});

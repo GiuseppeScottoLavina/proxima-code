@@ -41,7 +41,7 @@
     let attachments = (Array.isArray(stored.attachments) ? stored.attachments : [])
         .filter(item => item && item.path && !item.saving)
         .map(item => ({ path: item.path, name: item.name || baseName(item.path), image: !!item.image,
-            uri: item.uri || '', copy: !!item.copy }));
+            uri: item.uri || '', copy: !!item.copy, size: Number(item.size) || 0 }));
     let saving = 0, saveToken = 0, pathsChecked = false;
     // Whether the model can see images. While one runs the answer is how it was
     // started, not what a setting says about it now; with nothing running it is
@@ -55,64 +55,233 @@
         return Object.hasOwn(map, key) ? Boolean(map[key]) : state.vision;
     };
     const blindModel = () => visionFor() === false;
-    const drawnAttachments = new WeakSet(attachments);
-    function drawAttachments() {
-        const box = $('attachments');
-        box.replaceChildren();
-        box.hidden = !attachments.length;
-        const blind = blindModel();
-        for (const item of attachments) {
-            const chip = el('span', 'chip');
-            if (item.saving) chip.dataset.saving = 'true';
-            if (item.image && blind) {
-                chip.dataset.blind = 'true';
-                chip.title = t('This model cannot see images: it gets the path, not the picture.');
-            }
-            if (item.image && item.uri) {
-                const thumb = el('button', 'chip-thumb');
-                thumb.type = 'button';
-                const picture = document.createElement('img');
-                picture.src = item.uri;
-                picture.alt = '';
-                thumb.append(picture);
-                thumb.title = t('Open in the editor');
-                thumb.setAttribute('aria-label', t('Open ') + item.name + ' ' + t('in the editor'));
-                thumb.onclick = () => post('openAttachment', { path: item.path });
-                chip.append(thumb);
-            } else {
-                const mark = el('span', 'chip-icon');
-                mark.innerHTML = item.image ? ICON_IMAGE : ICON_FILE;
-                chip.append(mark);
-            }
-            const name = el('span', 'chip-name');
-            name.textContent = item.name;
-            name.title = item.path || item.name;
-            chip.append(name);
-            if (item.saving) {
-                const state = el('span', 'chip-state');
-                state.innerHTML = ICON_SPINNER;
-                state.append(document.createTextNode(t('Saving…')));
-                chip.append(state);
-            }
-            const remove = el('button', 'chip-remove');
-            remove.type = 'button';
-            remove.textContent = '×';
-            remove.title = t('Remove ') + (item.path || item.name);
-            remove.setAttribute('aria-label', t('Remove attachment ') + item.name);
-            remove.onclick = () => {
-                attachments = attachments.filter(other => other !== item);
-                drawAttachments(); persist(); refreshControls();
-                announce(t('Attachment removed: ') + item.name);
-            };
-            chip.append(remove);
-            box.append(chip);
-            if (!drawnAttachments.has(item)) {
-                drawnAttachments.add(item);
-                if (canAnimate()) chip.animate([{opacity:.4,translate:'0 3px'},{opacity:1,translate:'0 0'}],
-                    {id:'nova-attachment', duration:160, easing:EASE});
-            }
+    // What a file is, said by the colour of its badge: code, data, writing,
+    // archives. The badge itself carries the extension.
+    const FAMILIES = {
+        code: /^(js|mjs|cjs|jsx|ts|tsx|py|c|h|cc|cpp|hpp|m|mm|metal|swift|rs|go|java|kt|rb|php|sh|zsh|lua|sql|html|css|scss|vue|svelte)$/,
+        data: /^(json|jsonl|ya?ml|toml|xml|csv|tsv|xlsx?|numbers|db|sqlite|ini|env|lock|plist)$/,
+        text: /^(md|txt|pdf|docx?|pages|rtf|log|tex|pptx?|key)$/,
+        pack: /^(zip|gz|tgz|tar|7z|rar|dmg|pkg|gguf|bin|vsix)$/
+    };
+    const extensionOf = name => (/[^.]\.([a-z0-9]{1,8})$/i.exec(name)?.[1] || '').toLowerCase();
+    const familyOf = extension => Object.keys(FAMILIES).find(family => FAMILIES[family].test(extension)) || 'other';
+    const fileSize = bytes => {
+        const [value, unit] = bytes < 1000 ? [bytes, 'B'] : bytes < 1e6 ? [bytes / 1e3, 'KB'] : bytes < 1e9 ? [bytes / 1e6, 'MB'] : [bytes / 1e9, 'GB'];
+        return value.toLocaleString(language, { maximumFractionDigits: value < 10 && unit !== 'B' ? 1 : 0 }) + ' ' + unit;
+    };
+    /** The folder that tells two files of the same name apart. A copy of ours
+        has none worth reading. */
+    function folderOf(item) {
+        const path = String(item.path || '');
+        if (item.copy || /\/attachments\/[0-9a-f]{8}\//.test(path)) return '';
+        const folder = path.slice(0, path.lastIndexOf('/')), root = state.cwd;
+        if (root && folder === root) return '';
+        if (root && folder.startsWith(root + '/')) return folder.slice(root.length + 1);
+        return folder.split('/').pop();
+    }
+    /** A long name gives way in its middle: its end tells it from the others. */
+    function fileName(name) {
+        const box = el('span', 'chip-name'), head = el('span'), tail = el('span');
+        const at = name.length > 16 ? name.length - Math.min(9, extensionOf(name).length + 4) : name.length;
+        head.textContent = name.slice(0, at); tail.textContent = name.slice(at);
+        box.append(head, tail);
+        return box;
+    }
+    /**
+     * One file, the same in the composer and in the message it was sent with: a
+     * picture is a square of itself and opens in the viewer, any other file is a
+     * card with its type, its name and where it is, and opens in the editor.
+     */
+    function fileTile(item, pictures) {
+        const tile = el('span', 'chip');
+        tile.dataset.kind = item.image ? 'image' : 'file';
+        tile.dataset.tip = [item.name, item.size ? fileSize(item.size) : '', item.copy ? '' : item.path].filter(Boolean).join('\n');
+        const open = el('button', 'chip-open');
+        open.type = 'button';
+        open.disabled = !item.path;
+        const name = fileName(item.name);
+        if (item.image && item.uri) {
+            open.classList.add('chip-thumb');
+            const picture = document.createElement('img');
+            picture.src = item.uri; picture.alt = ''; picture.draggable = false;
+            name.classList.add('sr-only');
+            open.append(picture, name);
+            open.setAttribute('aria-label', t('Look at ') + item.name);
+            open.onclick = () => showPicture(pictures().filter(other => other.image && other.uri), item, open);
+        } else {
+            const extension = extensionOf(item.name), badge = el('span', 'chip-icon');
+            badge.dataset.family = item.image ? 'image' : familyOf(extension);
+            badge.setAttribute('aria-hidden', 'true');
+            if (item.image || !extension || extension.length > 5) badge.innerHTML = item.image ? ICON_IMAGE : ICON_FILE;
+            else badge.textContent = extension;
+            const text = el('span', 'chip-text'), meta = el('span', 'chip-meta');
+            meta.textContent = [item.size ? fileSize(item.size) : '', folderOf(item)].filter(Boolean).join(' · ');
+            text.append(name);
+            if (meta.textContent) text.append(meta);
+            open.append(badge, text);
+            open.setAttribute('aria-label', t('Open ') + item.name + ' ' + t('in the editor'));
+            open.onclick = () => post('openAttachment', { path: item.path });
+        }
+        tile.append(open);
+        return tile;
+    }
+    // The picture, as large as the panel allows. It grows out of the square it
+    // was opened from; the arrows go through the pictures of the same message.
+    function showPicture(pictures, item, from) {
+        let at = Math.max(0, pictures.indexOf(item));
+        const viewer = el('dialog', 'viewer'), picture = document.createElement('img'), bar = el('div', 'viewer-bar');
+        const name = el('span', 'viewer-name'), count = el('span', 'viewer-count');
+        const control = (label, path, act) => {
+            const b = el('button', 'viewer-button');
+            b.type = 'button'; b.innerHTML = svg(path); b.title = label; b.setAttribute('aria-label', label);
+            b.addEventListener('click', act);
+            return b;
+        };
+        const draw = () => {
+            const now = pictures[at];
+            picture.src = now.uri; picture.alt = now.name;
+            name.textContent = now.name;
+            count.textContent = pictures.length > 1 ? (at + 1) + ' / ' + pictures.length : '';
+            viewer.setAttribute('aria-label', now.name);
+        };
+        const step = by => {
+            if (pictures.length < 2) return;
+            at = (at + by + pictures.length) % pictures.length;
+            draw();
+            if (canAnimate()) picture.animate([{opacity:0, translate:by * 14 + 'px 0'}, {opacity:1, translate:'0 0'}], {duration:180, easing:EASE, id:'nova-picture'});
+        };
+        const previous = control(t('Previous picture'), 'M15 5l-7 7 7 7', () => step(-1)), next = control(t('Next picture'), 'M9 5l7 7-7 7', () => step(1));
+        previous.classList.add('viewer-previous'); next.classList.add('viewer-next');
+        previous.hidden = next.hidden = pictures.length < 2;
+        count.setAttribute('aria-live', 'polite');
+        bar.append(name, count, control(t('Open in the editor'), 'M14 4h6v6 M20 4l-8 8 M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4',
+            () => { post('openAttachment', { path: pictures[at].path }); viewer.close(); }),
+            control(t('Close'), 'M6 6l12 12 M18 6L6 18', () => viewer.close()));
+        viewer.append(picture, previous, next, bar);
+        // The keys are the viewer's while it is open, and Escape closes it alone.
+        viewer.addEventListener('keydown', event => {
+            event.stopPropagation();
+            if (event.key === 'ArrowLeft') step(-1); else if (event.key === 'ArrowRight') step(1);
+        });
+        viewer.addEventListener('click', event => { if (event.target === viewer) viewer.close(); });
+        viewer.addEventListener('close', () => { viewer.remove(); if (from.isConnected) from.focus(); });
+        draw();
+        viewer.tabIndex = -1;
+        document.body.append(viewer);
+        viewer.showModal();
+        viewer.focus();
+        if (canAnimate()) {
+            const start = from.getBoundingClientRect(), x = start.x + start.width / 2 - innerWidth / 2, y = start.y + start.height / 2 - innerHeight / 2;
+            picture.animate([{translate:x + 'px ' + y + 'px', scale:'.2', opacity:.4}, {translate:'0 0', scale:'1', opacity:1}], {duration:260, easing:EASE, id:'nova-viewer'});
+            viewer.animate([{backgroundColor:'transparent'}, {}], {duration:200, easing:EASE, id:'nova-viewer'});
         }
     }
+    const drawnAttachments = new WeakSet(attachments);
+    let removedAll = null, removedTimer;
+    const changedAttachments = () => { drawAttachments(); persist(); refreshControls(); };
+    function forgetRemoved() { clearTimeout(removedTimer); removedAll = null; }
+    /** What the tray holds, once there is more than a glance can count, and
+        what the model cannot do with it. */
+    function trayHead(blind) {
+        const images = attachments.filter(item => item.image).length, files = attachments.length - images;
+        if (!removedAll && attachments.length < 3 && !(blind && images)) return null;
+        const head = el('div', 'tray-head'), text = el('span', 'tray-text');
+        head.append(text);
+        const action = (label, act) => {
+            const b = el('button', 'link tray-action');
+            b.type = 'button'; b.textContent = label; b.addEventListener('click', act);
+            head.append(b);
+        };
+        if (removedAll) {
+            text.textContent = t('Attachments removed');
+            action(t('Undo'), () => { attachments = removedAll; forgetRemoved(); changedAttachments(); draft.focus(); });
+            return head;
+        }
+        if (blind && images) { head.dataset.blind = 'true'; text.textContent = t('This model cannot see images: it gets the path, not the picture.'); }
+        else {
+            const size = attachments.reduce((sum, item) => sum + (item.size || 0), 0);
+            text.textContent = [images ? images + ' ' + t(images === 1 ? 'picture' : 'pictures') : '', files ? files + ' ' + t(files === 1 ? 'file' : 'files') : '',
+                size ? fileSize(size) : ''].filter(Boolean).join(' · ');
+        }
+        if (attachments.length > 2) action(t('Remove all'), () => {
+            // A file still on its way has nothing to come back to.
+            const kept = attachments.filter(item => item.path);
+            forgetRemoved();
+            attachments = []; removedAll = kept.length ? kept : null;
+            removedTimer = setTimeout(() => { forgetRemoved(); drawAttachments(); }, 8000);
+            changedAttachments(); announce(t('Attachments removed')); draft.focus();
+        });
+        return head;
+    }
+    function trayEdges(row) {
+        const left = row.scrollLeft > 4, right = row.scrollLeft < row.scrollWidth - row.clientWidth - 4;
+        row.dataset.more = left && right ? 'both' : left ? 'left' : right ? 'right' : '';
+    }
+    function drawAttachments() {
+        const box = $('attachments');
+        if (attachments.length) forgetRemoved();
+        const scrolled = box.querySelector('.tray-row')?.scrollLeft || 0;
+        const blind = blindModel(), head = trayHead(blind);
+        box.replaceChildren();
+        box.hidden = !attachments.length && !head;
+        if (head) box.append(head);
+        if (!attachments.length) return;
+        // One row, whatever the number, so the composer keeps its height:
+        // pictures first, as the model gets them, and what does not fit is one
+        // scroll away behind an edge that fades.
+        const row = el('div', 'tray-row'), fresh = [];
+        box.append(row);
+        const sorted = [...attachments.filter(item => item.image), ...attachments.filter(item => !item.image)];
+        for (const item of sorted) {
+            const chip = fileTile(item, () => sorted);
+            if (item.saving) {
+                chip.dataset.saving = 'true';
+                const state = el('span', 'chip-state');
+                state.innerHTML = ICON_SPINNER;
+                const said = el('span', 'sr-only'); said.textContent = t('Saving…');
+                state.append(said);
+                chip.append(state);
+            }
+            if (item.image && blind) chip.dataset.blind = 'true';
+            const remove = el('button', 'chip-remove');
+            remove.type = 'button';
+            remove.innerHTML = '<svg aria-hidden="true" width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2 2l6 6M8 2l-6 6"/></svg>';
+            remove.title = t('Remove');
+            remove.setAttribute('aria-label', t('Remove attachment ') + item.name);
+            remove.onclick = () => {
+                const place = [...row.children].indexOf(chip);
+                const places = new Map([...row.children].map(node => [node.dataset.key, node.getBoundingClientRect().x]));
+                attachments = attachments.filter(other => other !== item);
+                changedAttachments();
+                announce(t('Attachment removed: ') + item.name);
+                // The next file takes the place, and the keyboard goes on from there.
+                const now = [...$('attachments').querySelectorAll('.chip')];
+                (now[Math.min(place, now.length - 1)]?.querySelector('.chip-remove') || draft).focus({ preventScroll: true });
+                if (canAnimate()) for (const node of now) {
+                    const by = places.get(node.dataset.key) - node.getBoundingClientRect().x;
+                    if (Math.abs(by) > 1) node.animate([{translate:by + 'px 0'}, {translate:'0 0'}], {duration:220, easing:EASE, id:'nova-close-up'});
+                }
+            };
+            chip.dataset.key = item.path || String(item.id);
+            chip.append(remove);
+            row.append(chip);
+            if (!drawnAttachments.has(item)) { drawnAttachments.add(item); fresh.push(chip); }
+        }
+        row.scrollLeft = scrolled;
+        row.addEventListener('scroll', () => trayEdges(row), { passive: true });
+        // An ordinary wheel goes along the row while the row has room to give.
+        row.addEventListener('wheel', event => {
+            if (event.deltaX || event.shiftKey || event.ctrlKey) return;
+            const before = row.scrollLeft;
+            row.scrollLeft = before + event.deltaY;
+            if (row.scrollLeft !== before) event.preventDefault();
+        }, { passive: false });
+        fresh[0]?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        trayEdges(row);
+        if (fresh.length && canAnimate()) fresh.forEach((chip, index) => chip.animate([{opacity:0, scale:'.86', translate:'0 6px'}, {opacity:1, scale:'1', translate:'0 0'}],
+            {id:'nova-attachment', duration:220, delay:index * 30, fill:'backwards', easing:EASE}));
+    }
+    new ResizeObserver(() => { const row = $('attachments').querySelector('.tray-row'); if (row) trayEdges(row); }).observe($('attachments'));
     /**
      * The chips for files the host answered with. `dropped` is how many of the
      * files the host already threw away for the limit before answering: it cut
@@ -124,7 +293,7 @@
         const room = Math.max(0, PER_MESSAGE - attachments.length);
         const taken = fresh.slice(0, room);
         attachments.push(...taken.map(item => ({ path: item.path, name: item.name || baseName(item.path),
-            image: item.image ?? looksLikeImage(item.path), uri: item.uri || '', copy: !!item.copy })));
+            image: item.image ?? looksLikeImage(item.path), uri: item.uri || '', copy: !!item.copy, size: Number(item.size) || 0 })));
         drawAttachments(); refreshControls(); persist();
         if (dropped || taken.length < fresh.length) notice(t('A message carries at most 10 attachments.'));
     }
@@ -2316,59 +2485,21 @@
         record.displayed += text.length;
         if (record.actions && text) record.article.append(record.actions);
         if (!record.fileRow && (item.images?.length || item.files?.length)) {
-            record.fileRow = el('div', 'message-files');
-            for (const group of [['images', true], ['files', false]])
-                for (const entry of item[group[0]] || []) {
-                    const path = typeof entry === 'string' ? entry : entry.path;
-                    const uri = typeof entry === 'string' ? '' : entry.uri || '';
-                    const chip = el('span', 'message-file');
-                    chip.dataset.kind = group[1] ? 'image' : 'file';
-                    if (group[1] && uri) {
-                        const thumb = el('button', 'message-thumb');
-                        thumb.type = 'button';
-                        const picture = document.createElement('img');
-                        picture.src = uri; picture.alt = '';
-                        thumb.append(picture);
-                        thumb.title = t('Open in the editor');
-                        thumb.setAttribute('aria-label', t('Open ') + baseName(path) + ' ' + t('in the editor'));
-                        thumb.onclick = () => post('openAttachment', { path });
-                        chip.append(thumb);
-                    } else {
-                        const mark = el('span', 'chip-icon');
-                        mark.innerHTML = group[1] ? ICON_IMAGE : ICON_FILE;
-                        chip.append(mark);
-                    }
-                    const name = el('span', 'message-file-name');
-                    name.textContent = baseName(path);
-                    name.title = path;
-                    chip.append(name);
-                    record.fileRow.append(chip);
-                }
-            // Outside the body on purpose: the fold that hides a long prompt
-            // clips the body, and a short message with attachments is meant to
-            // be seen whole, thumbnails included. The message says so, because
-            // the button of that fold is pulled up over its last line, and a
-            // row of thumbnails below it would lose the lower edge of a chip.
-            record.body.after(record.fileRow);
-            record.article.dataset.files = '1';
-            // The row shows one row of chips and keeps the rest of them out of
-            // sight to the right, with no bar drawn to say so. A wheel over the
-            // row is a vertical one, so it is answered here as a scroll along
-            // the row: every thumbnail comes back with an ordinary mouse. The
-            // wheel is only taken while the row has room to give, so at the end
-            // of the row the same wheel goes on scrolling the chat; the open
-            // prompt is not taken at all, there it is the bubble that scrolls.
-            record.fileRow.addEventListener('wheel', event => {
-                if (event.deltaX || event.shiftKey || event.ctrlKey) return;
-                if (record.article.classList.contains('prompt-expanded')) return;
-                const before = record.fileRow.scrollLeft;
-                record.fileRow.scrollLeft = before + event.deltaY;
-                if (record.fileRow.scrollLeft !== before) event.preventDefault();
-            }, { passive: false });
-            // The row of thumbnails takes the room the bubble has left, and the
-            // text is not to disappear with it: the bubble says whether it has
-            // any at all, so that one line of it always stays readable.
-            if (shown.trim()) record.article.dataset.text = '1';
+            // Above the bubble, not in it: the bubble stays in view over its
+            // reply and is capped, and the files would be cut with it. Here all
+            // of them are in sight, and they scroll away with the chat.
+            const row = record.fileRow = el('div', 'message-files');
+            const entries = [['images', true], ['files', false]].flatMap(([list, image]) => (item[list] || []).map(entry => {
+                const path = typeof entry === 'string' ? entry : entry.path;
+                return { path, name: baseName(path), image, uri: typeof entry === 'string' ? '' : entry.uri || '' };
+            }));
+            row.dataset.count = entries.length;
+            row.setAttribute('role', 'group');
+            row.setAttribute('aria-label', t('Attachments'));
+            row.append(...entries.map(entry => fileTile(entry, () => entries)));
+            record.article.before(row);
+            // A message made only of files has no bubble to show.
+            record.article.classList.toggle('bare', !shown.trim());
         }
         if (text.length < shown.length) {
             if (record.preview) finishLine(record,false);
@@ -2907,7 +3038,9 @@
             const named = clipboardName(file.name) && /^image\//i.test(file.type || '');
             const name = named ? pastedName(used) : (file.name || 'image.png');
             const item = { id: ++saveToken, path: '', name,
-                image: /^image\//i.test(file.type) || looksLikeImage(name), uri: '', copy: true, saving: true };
+                image: /^image\//i.test(file.type) || looksLikeImage(name), uri: '', copy: true, saving: true, size: file.size };
+            // The clipboard already holds the picture: it is shown while it is written.
+            if (/^image\/(png|jpeg|gif|webp)$/i.test(file.type)) item.uri = URL.createObjectURL(file);
             attachments.push(item);
             saving++;
             file.arrayBuffer().then(bytes => post('attachBytes', { id: item.id, name, bytes }),
@@ -3120,7 +3253,8 @@
             case 'attachmentSaved': {
                 saving = Math.max(0, saving - 1);
                 const item = attachments.find(other => other.id === data.id);
-                if (item) Object.assign(item, { path: data.path, name: data.name || baseName(data.path),
+                if (item?.uri.startsWith('blob:')) URL.revokeObjectURL(item.uri);
+                if (item) Object.assign(item, { size: Number(data.size) || item.size, path: data.path, name: data.name || baseName(data.path),
                     image: data.image !== false, uri: data.uri || '', saving: false });
                 drawAttachments(); refreshControls(); persist();
                 announce(t('Attachment ready: ') + (data.name || ''));
@@ -3142,7 +3276,7 @@
                 break;
             case 'sent':
                 recalled=-1;
-                if(outgoing===data.text){ attachments=[];drawAttachments();data.text=sentDraft;outgoing=null; }
+                if(outgoing===data.text){ attachments=[];forgetRemoved();drawAttachments();data.text=sentDraft;outgoing=null; }
                 if (typeof data.text === 'string' && draft.value.trim() === data.text.trim() &&
                     (sentDraft === null || sentDraft === draft.value)) {
                     draft.value = '';
