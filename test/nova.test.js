@@ -231,3 +231,56 @@ test('the live line names the step, moves once per step and leaves nothing said 
         assert.deepEqual(await page.evaluate('starts'), ['nova-file', 'nova-file'], 'the same list drawn again stays still');
     });
 });
+
+test('a long finished turn folds its steps, and never what the reader is on or a turn that was cut', { skip }, async () => {
+    const step = (header, kind, end = done) => header + '\n' + event('run 1 ' + kind) + end;
+    const steps = event('think') + 'Penso' + event('/think') + step('🛠️ Reading src/a.js 1:9...', 'read') + 'Ora modifico.\n' +
+        step('🛠️ edit src/a.js...\n- a\n+ b', 'edit') + step('🛠️ $ npm test...', 'bash', event('done 1 b=3 err why=exit 1')) + step('🛠️ $ npm test...', 'bash');
+    await withPage(options, async page => {
+        await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+        const { send } = await setup(page);
+        const busy = { phase:'busy', model:'deepseek', canCancel:true }, ready = { phase:'ready', model:'deepseek' };
+        const turn = async (id, text, before = '0') => {
+            await send({ type:'state', state:busy });
+            await send({ type:'append', id, role:'assistant', text:event('events') + text });
+            await page.settled();
+            await page.evaluate(before);
+            await send({ type:'state', state:ready });
+            await page.settled();
+        };
+        const of = (id, code) => page.evaluate('(() => { const a=document.querySelector("[data-message=\\"' + id + '\\"]"), row=a.querySelector(".steps-fold"); return ' + code + '; })()');
+        const seen = '[...a.querySelectorAll("details")].filter(n=>n.checkVisibility()).length';
+
+        await turn(10, steps + 'Fatto, i test passano.\n');
+        assert.equal(await of(10, 'row.getAttribute("aria-label")'), '4 passi, 1 lettura, 1 modifica, 2 comandi, 1 errore');
+        assert.equal(await of(10, seen), 0);
+        assert.equal(await of(10, 'a.innerText.includes("Ora modifico")'), false, 'words between the steps go with them');
+        assert.equal(await of(10, 'a.innerText.includes("Fatto, i test passano")'), true, 'the answer stays');
+        assert.ok((await page.evaluate('starts')).includes('nova-fold'));
+        // The text, because the turning chevron pokes out for a moment.
+        assert.equal(await of(10, 'row.querySelector(".steps-text").scrollWidth <= row.querySelector(".steps-text").clientWidth'), true, 'the row fits a narrow panel');
+        await of(10, 'row.click()');
+        assert.equal(await of(10, 'row.getAttribute("aria-expanded")'), 'true');
+        assert.equal(await of(10, seen), 5);
+
+        await turn(11, steps + event('interrupted'));
+        assert.equal(await of(11, '!!row'), false, 'a turn that was cut shows where');
+        await turn(12, steps);
+        assert.equal(await of(12, '!!row'), false, 'without an answer the steps are the reply');
+        await turn(13, step('🛠️ $ npm test...', 'bash') + 'Fatto.\n');
+        assert.equal(await of(13, '!!row'), false, 'a short turn stays as it is');
+        await turn(14, steps + 'Fatto.\n', 'document.querySelector("[data-message=\\"14\\"] details.tool[data-kind=edit] > summary").click()');
+        assert.equal(await of(14, 'row.getAttribute("aria-expanded")'), 'true', 'a step opened by hand is not taken away');
+
+        // A chat reopened from the history folds without moving, and a match
+        // of the search inside the steps opens them.
+        await page.evaluate('starts.length=0');
+        const text = event('events') + steps + 'Fatto.\n';
+        await send({ type:'sync', configured:true, state:ready, messages:[{ id:20, role:'assistant', text }] });
+        await page.settled();
+        assert.equal(await of(20, seen), 0);
+        assert.deepEqual(await page.evaluate('starts'), []);
+        await send({ type:'revealMatch', id:20, offset:text.indexOf('Penso') });
+        assert.equal(await of(20, 'row.getAttribute("aria-expanded")'), 'true');
+    });
+});

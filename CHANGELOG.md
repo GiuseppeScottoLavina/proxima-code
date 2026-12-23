@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- A finished turn with four or more tool calls folds its steps into one row that counts them, such as **6 steps, 2 reads · 2 edits · 2 commands, 1 error**, so the answer is the first thing you see. Select the row to open the steps again. They stay open while you are reading one of them, after an interruption, and when the turn ends without an answer.
 - The line above the composer says what the agent is doing in words, with the file or command: **Running npm test**, **Editing export.js**, **Reading your request**. It used to say only **Terminal** for a command. A new step slides in, and the verb catches the light while it lasts.
 - Each thing is said once. An interruption was a notice, a row and a recap: now the line above the composer says the turn is stopping, and the recap says it stopped and when. The time of a finished turn is only in its recap. **Saving session** and **Checking the changed files** show only when they last more than half a second.
 - At the end of a turn the check of the recap draws itself, the composer sends out one ring of light, and the changed files come in one after the other. None of it moves with reduced motion or in a chat reopened from the history.

@@ -2022,7 +2022,7 @@
     // first and the last. Tab still goes
     // through the controls as before; a plain tool-call row, which Tab skips,
     // takes the focus only from the arrows.
-    const STEP_ROWS = 'details.tool > summary, details.thinking > summary, .ignored-call, .meta-row, p.tool-call';
+    const STEP_ROWS = '.steps-fold, details.tool > summary, details.thinking > summary, .ignored-call, .meta-row, p.tool-call';
     const shownRow = node => node.checkVisibility ? node.checkVisibility() : node.getClientRects().length > 0;
     $('messages').addEventListener('keydown', event => {
         if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return;
@@ -2124,6 +2124,7 @@
         if (last.assistant && last.events) {
             for (const tool of last.tools.values()) markEmpty(tool.details);
         }
+        foldSteps(last);
         if (last.assistant && !last.actions && last.article.textContent.trim()) {
             // Outside the render blocks, so dynamic rendering never caches them.
             const actions = el('div','message-actions');
@@ -2144,6 +2145,69 @@
             last.article.append(actions);
             last.actions = actions;
         }
+    }
+    // A long turn, once it is over, is its answer: the steps before it become
+    // one row that counts them, and opens them again. The rows stay where they
+    // are and only leave the view, so nothing of a step has to be rebuilt.
+    const FOLD_FROM = 4;
+    const openedSteps = new Set();
+    const FLOW_ROWS = 'details.tool, details.thinking, .ignored-call, .meta-row, p.tool-call';
+    function foldSteps(record) {
+        if (!record.assistant || record.fold) return;
+        const nodes = [...record.article.children];
+        const rows = nodes.filter(node => node.matches(FLOW_ROWS));
+        const tools = rows.filter(node => node.matches('details.tool'));
+        if (tools.length < FOLD_FROM) return;
+        // Where a turn was cut, and one with no words after its steps, the
+        // steps are what there is to read.
+        const end = nodes.indexOf(rows.at(-1)) + 1;
+        if (rows.some(node => node.dataset.meta === 'interrupted') ||
+            !nodes.slice(end).some(node => node.classList.contains('render-block') && (node.textContent.trim() || node.style.height))) return;
+        const steps = nodes.slice(nodes.indexOf(rows[0]), end).filter(node => node.dataset.meta !== 'denied');
+        const count = kind => tools.filter(node => node.dataset.kind === kind).length;
+        const reads = count('read'), edits = count('edit'), commands = count('term'), pages = count('web');
+        const failed = tools.filter(node => node.dataset.state === 'error').length;
+        const say = (n, one, many) => n ? n + ' ' + t(n === 1 ? one : many) : '';
+        const parts = [say(reads,'read','reads'), say(edits,'edit','edits'), say(commands,'command','commands'), say(pages,'web page','web pages'),
+            say(tools.length - reads - edits - commands - pages,'other tool','other tools')].filter(Boolean);
+        const button = el('button','steps-fold');
+        button.type = 'button';
+        const label = el('span','tool-label');
+        label.textContent = tools.length + ' ' + t('steps');
+        const detail = el('span','steps-detail');
+        // A number never ends a line without what it counts.
+        detail.textContent = parts.map(part => part.replaceAll(' ','\u00a0')).join(' · ');
+        button.append(makeStepMark('done'));
+        button.insertAdjacentHTML('beforeend', glyph('tools'));
+        const text = el('span','steps-text');
+        text.append(label, ' ', detail);
+        button.append(text);
+        const errors = say(failed,'error','errors');
+        if (errors) { const bad = el('span','steps-failed'); bad.textContent = errors; text.append(' ', bad); }
+        button.insertAdjacentHTML('beforeend', ICON_CHEVRON);
+        button.setAttribute('aria-label', [label.textContent, ...parts, errors].filter(Boolean).join(', '));
+        rows[0].before(button);
+        record.fold = {button, steps, open:true};
+        // Whoever is reading a step keeps it: scrolled up, focus or a selection
+        // inside, or a row opened by hand.
+        const selection = window.getSelection();
+        const reading = record.streaming && (!(followScroll || nearEnd()) || steps.some(node => node.contains(document.activeElement) ||
+            node.classList.contains('interactive') || (selection && !selection.isCollapsed && selection.containsNode(node,true))));
+        if (reading) openedSteps.add(record.id);
+        setStepsOpen(record, openedSteps.has(record.id));
+        button.addEventListener('click', () => {
+            setStepsOpen(record, !record.fold.open);
+            if (record.fold.open) openedSteps.add(record.id); else openedSteps.delete(record.id);
+            if (record.fold.open && canAnimate()) steps.slice(0,10).forEach((node, index) => node.animate([{opacity:0, translate:'0 -4px'}, {opacity:1, translate:'0 0'}],
+                {duration:180, delay:index * 25, fill:'backwards', easing:'ease-out', id:'nova-unfold'}));
+        });
+        if (record.streaming && !record.fold.open && canAnimate()) for (const node of [button, ...nodes.slice(end)])
+            node.animate([{opacity:.3, translate:'0 18px'}, {opacity:1, translate:'0 0'}], {duration:280, easing:'ease-out', id:'nova-fold'});
+    }
+    function setStepsOpen(record, open) {
+        record.fold.open = open;
+        record.fold.button.setAttribute('aria-expanded', String(open));
+        for (const node of record.fold.steps) node.classList.toggle('folded', !open);
     }
     const ICON_COPY = svg('M9 9h10v10H9z M5 15V5h10');
     const ICON_RESEND = svg('M4 12a8 8 0 1 0 2.4-5.7 M4 4v4.5h4.5');
@@ -2297,6 +2361,7 @@
             updateBlock(block);
         }
         followScroll=false;
+        if (record.fold && !record.fold.open && element.closest('.folded')) { openedSteps.add(record.id); setStepsOpen(record, true); }
         element.scrollIntoView({block:'center'});
         element.classList.add('search-match');
         setTimeout(()=>element.classList.remove('search-match'),1600);

@@ -670,6 +670,19 @@ body.vscode-high-contrast .message details.thinking > .think-body, body.vscode-h
 .message .meta-row .tool-label { color:var(--px-meta); min-width:0; overflow-wrap:anywhere; }
 .message .meta-row[data-meta=interrupted] .tool-label { color:var(--vscode-foreground); }
 
+/* The steps of a finished long turn, in one row on the rail. */
+.message .folded { display:none !important; }
+.message .steps-fold { position:relative; display:flex; align-items:flex-start; gap:7px; width:100%; min-height:24px; margin:3px 0; padding:0; border:0; border-radius:var(--radius-sm); background:none; color:var(--vscode-descriptionForeground); font-size:var(--text-md); text-align:start; cursor:pointer; }
+.message .steps-fold .step-mark { top:7.5px; }
+.message .steps-fold > svg { flex:none; margin-top:5px; }
+.message .steps-fold .steps-text { flex:1; min-width:0; line-height:20px; padding-block:2px; }
+.message .steps-fold .tool-label { color:var(--vscode-foreground); margin-inline-end:4px; }
+.message .steps-fold .steps-detail, .message .steps-fold .steps-failed { font-size:var(--text-sm); }
+.message .steps-fold .steps-failed { color:var(--vscode-errorForeground); margin-inline-start:4px; white-space:nowrap; }
+.message .steps-fold > svg:last-child { transition:rotate var(--dur-base) ease; }
+.message .steps-fold[aria-expanded=false] > svg:last-child { rotate:-90deg; }
+.message .steps-fold:hover { background:var(--hover); }
+
 /* Tool rows keep the whole path readable and preview the raw output. */
 .message details.tool > summary { width:100%; max-width:100%; flex-wrap:wrap; }
 .message details.tool .tool-label { flex:1 1 0; min-width:0; overflow:visible; text-overflow:clip; white-space:normal; overflow-wrap:break-word; }

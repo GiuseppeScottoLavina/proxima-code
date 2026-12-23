@@ -33,6 +33,7 @@ test('steps scroll under the whole width of the sticky prompt', { skip }, async 
         await page.waitFor('the steps', 'document.querySelectorAll("details.tool").length > 5');
         const seen = await page.evaluate(`(async () => {
             const main = document.getElementById('conversation');
+            document.querySelector('.steps-fold').click();
             const turn = document.querySelector('details.tool').closest('.chat-turn');
             const bubble = turn.querySelector('[data-role=user]');
             const row = turn.querySelectorAll('details.tool > summary')[4];
