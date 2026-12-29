@@ -47,14 +47,16 @@
     // started, not what a setting says about it now; with nothing running it is
     // the answer for the profile the selector is on, which is where the next
     // message would go.
+    const activeModel = () => ['ready','busy','loading','stopping'].includes(state.phase)
+        ? state.model : (preferred || configured || state.model);
     const visionFor = () => {
-        const map = state.visionBy;
+        const map = state.visionBy, key = activeModel();
         if (!map) return state.vision;
-        const key = ['ready','busy','loading','stopping'].includes(state.phase)
-            ? state.model : (preferred || configured || state.model);
         return Object.hasOwn(map, key) ? Boolean(map[key]) : state.vision;
     };
     const blindModel = () => visionFor() === false;
+    // Qwen has its encoder on the disk, but its switch is off.
+    const imagesOff = () => Boolean(state.visionOff) && activeModel() === 'qwen';
     // What a file is, said by the colour of its badge: code, data, writing,
     // archives. The badge itself carries the extension.
     const FAMILIES = {
@@ -197,7 +199,13 @@
             action(t('Undo'), () => { attachments = removedAll; forgetRemoved(); changedAttachments(); draft.focus(); });
             return head;
         }
-        if (blind && images) { head.dataset.blind = 'true'; text.textContent = t('This model cannot see images: it gets the path, not the picture.'); }
+        if (blind && images) {
+            head.dataset.blind = 'true';
+            const off = imagesOff();
+            text.textContent = off ? t('Image input is off for Qwen: it gets the path, not the picture.')
+                : t('This model cannot see images: it gets the path, not the picture.');
+            if (off) action(t('Turn it on'), () => $('tune').click());
+        }
         else {
             const size = attachments.reduce((sum, item) => sum + (item.size || 0), 0);
             text.textContent = [images ? images + ' ' + t(images === 1 ? 'picture' : 'pictures') : '', files ? files + ' ' + t(files === 1 ? 'file' : 'files') : '',
@@ -350,9 +358,11 @@
         if (key === dismissedIssue || (key === issueKey && !$('issue').hidden)) return;
         issueKey = key;
         const lock = key.match(/another ds4 process is already running(?: \(pid (\d+)\))?/i);
-        $('issue-title').textContent = lock ? t('Agent already in use') : processError ? t('Session interrupted') : t('Operation failed');
+        const full = processError && key.includes('GPU out of memory');
+        $('issue-title').textContent = lock ? t('Agent already in use') : full ? t('GPU memory is full') : processError ? t('Session interrupted') : t('Operation failed');
         $('issue-message').textContent = lock
             ? t('Stop the existing ds4 session') + (lock[1] ? ' (PID '+lock[1]+')' : '') + t(', then try again.')
+            : full ? t('The model and its context do not fit in the memory macOS gives to the GPU. Lower the context or turn on SSD streaming in Model settings, or close the apps that use the GPU, then try again.')
             : processError ? t('Open Diagnostics for details, then try again.') : key;
         $('issue-retry').hidden = !processError;
         $('issue').hidden = false;
@@ -442,11 +452,15 @@
         if (left > 0) { brief = setTimeout(applyActivity, left, next); return; }
         applyActivity(next);
     }
+    // The steps the model spends on the GPU. The panel rests in them and moves
+    // only with the words; while a tool runs the GPU is free, and it lights up.
+    const ON_GPU = new Set(['prefill','thinking','preparing','results','writing','compacting']);
     function applyActivity(next) {
         const wasLive = activity && LIVE.has(activity.kind) && activity.kind !== 'loading';
         if (wasLive && next?.kind === 'idle' && next.summary)
             announce((next.summary.interrupted ? t('Turn interrupted') : t('Reply complete')) + ' · ' + duration(next.summary.duration) + (next.summary.tools ? ' · ' + next.summary.tools + ' ' + (next.summary.tools === 1 ? t('tool') : t('tools')) : ''));
         activity = next || undefined;
+        document.body.toggleAttribute('data-quiet', ON_GPU.has(activity?.kind) || !!activity?.reread);
         const live = activity && LIVE.has(activity.kind);
         if (live && !ticker) ticker = setInterval(() => { renderUsage(); renderProgress(); }, 1000);
         if (!live && ticker) { clearInterval(ticker); ticker = undefined; }
@@ -495,12 +509,13 @@
     const LIT = [0, 1, 2, 5, 6, 7];
     function renderProgress() {
         const progress = $('launch-progress');
+        const again = state.phase==='loading' && activity?.kind==='loading' ? activity.reread : undefined;
         const loadingModel = requestedModel || (state.phase==='loading' && state.model);
         const hero = $('empty').querySelector('.empty-hero.loading');
         // One place says it: the empty chat, or the line over the composer.
         const inHero = !!hero && $('empty').checkVisibility();
         progress.hidden = !loadingModel || inHero;
-        if (!loadingModel) return;
+        if (!loadingModel) { delete progress.dataset.kind; return; }
         const launch = activity?.kind==='loading' ? activity : undefined;
         const stage = Math.min(launch?.stage || 0, LOAD_STEPS.length - 1);
         // A wait long enough to look away says how long it usually is, until the
@@ -517,16 +532,43 @@
             hero.querySelector('.load-step').textContent = LOAD_STEPS[stage];
             hero.querySelector('.load-facts').textContent = facts;
         }
-        const title = t('Starting ') + (names[loadingModel] || loadingModel) + '…' + (facts ? ' ' + facts : '');
-        const detail = LOAD_STEPS[stage];
+        let title = t('Starting ') + (names[loadingModel] || loadingModel) + '…' + (facts ? ' ' + facts : '');
+        let detail = LOAD_STEPS[stage];
+        let share = 0;
+        if (again) {
+            // The numbers of the text count only after the last picture.
+            const text = prefill?.at >= again.since && again.done === again.pictures && prefill.total > 0 ? prefill : undefined;
+            const left = text?.rate > 0 ? (text.total - text.done) / text.rate * 1000 : 0;
+            share = text ? text.done / text.total : 0;
+            title = t('Reading the chat again') + ' · ' + elapsed(again.since);
+            detail = again.done < again.pictures ? t('Image ') + (again.done + 1) + t(' of ') + again.pictures + t(', then ') + num(again.tokens) + ' ' + t('tokens')
+                : text ? Math.floor(share * 100) + '% · ' + (left >= 60000 ? '~' + Math.ceil(left / 60000) + ' min · ' : left >= 1000 ? '~' + Math.ceil(left / 1000) + ' s · ' : '')
+                    + num(text.done) + t(' of ') + num(text.total) + ' ' + t('tokens')
+                : num(again.tokens) + ' ' + t('tokens');
+        }
         // The words of the engine stay one hover away.
         (hero || progress).dataset.tip = progress.title = launch?.label || '';
-        if (progress.dataset.title !== title || progress.dataset.detail !== detail) {
-            progress.dataset.title = title; progress.dataset.detail = detail;
-            const head = el('span'); head.textContent = title;
-            const line = el('small'); line.textContent = detail;
-            progress.replaceChildren(head, line);
+        // The nodes stay while the numbers change, so the button can be reached.
+        const kind = !again ? 'start' : again.pictures ? 'pictures' : 'text';
+        if (progress.dataset.kind !== kind) {
+            progress.dataset.kind = kind;
+            progress.replaceChildren(el('span'), el('small'));
+            if (again) {
+                const why = el('small','why');
+                why.textContent = again.pictures ? t('A chat with images is saved without the state of the model, so every start reads all of it.')
+                    : t('This chat was saved without the state of the model, so this start reads all of it.');
+                const fresh = el('button','secondary');
+                fresh.type = 'button'; fresh.textContent = t('Start a new chat instead');
+                fresh.dataset.tip = t('It starts in seconds. This chat stays in the history.');
+                fresh.onclick = () => { fresh.disabled = true; post('fresh'); requestStart(state.model); };
+                progress.append(why, fresh);
+                announce(t('Reading the chat again') + ' · ' + num(again.tokens) + ' ' + t('tokens'));
+            }
         }
+        progress.style.setProperty('--read', Math.floor(share * 100) + '%');
+        const [head, line] = progress.children;
+        if (head.textContent !== title) head.textContent = title;
+        if (line.textContent !== detail) line.textContent = detail;
     }
     function renderUsage() {
         const meter = $('context-meter'), u=state.usage;
@@ -710,6 +752,9 @@
         if (busy && system.throttledShare > 0.2) chips.push(chip('warn', t('Throttled'), t('Agent throttled by macOS') + '\n' + t('macOS ran the agent at background priority for part of this turn, which slows generation. Keep VS Code in the foreground or check Low Power Mode.'), 'warn'));
         if (system.thermal === 'serious' || system.thermal === 'critical')
             chips.push(chip('warn', t(system.thermal === 'critical' ? 'Overheating' : 'Hot'), t(system.thermal === 'critical' ? 'Thermal state critical' : 'Thermal state serious') + '\n' + t('The Mac is lowering CPU and GPU clocks to cool down, so generation slows. Give it airflow, or lower GPU power in Model settings.'), 'warn'));
+        // Fair is where the GPU clock already starts to fall: it is said during a turn, without the yellow.
+        if (busy && system.thermal === 'fair')
+            chips.push(chip('warn', t('Warming up'), t('Thermal state: slightly warm') + '\n' + t('The Mac is warming up and may already be lowering its GPU clock, so writing slows. Raise it and keep its vents clear.')));
         if (busy && system.lowPower) chips.push(chip('warn', t('Low Power'), t('Low Power Mode is on') + '\n' + t('macOS caps CPU and GPU speed in Low Power Mode, so generation slows. Turn it off in System Settings › Battery.'), 'warn'));
         if (busy && system.readRate > 2**20) chips.push(chip('disk', rateText(system.readRate), t('Reading model weights from the SSD') + ': ' + rateText(system.readRate)));
         return chips;
@@ -1219,7 +1264,7 @@
     }
     function applyState(next, model) {
         if(next?.phase!=='error' && (state.phase==='error' || next?.phase==='loading')) clearIssue();
-        const vision = visionFor();
+        const vision = visionFor(), off = imagesOff();
         const before = state.phase;
         state = next || {phase: 'stopped'};
         if (before !== 'loading' && state.phase === 'loading') announce(t('Starting ') + (names[state.model] || ''));
@@ -1227,9 +1272,9 @@
         // Whether the model can see images decides what a chip says, so the
         // chips are drawn again when the answer changes, model to model, and a
         // screen reader hears that the answer changed under it.
-        if (visionFor() !== vision && attachments.length) {
+        if ((visionFor() !== vision || imagesOff() !== off) && attachments.length) {
             drawAttachments();
-            announce(visionFor() === false
+            if (visionFor() !== vision) announce(visionFor() === false
                 ? t('The model you switched to cannot see images.')
                 : t('The model you switched to can see images.'));
         }
@@ -1245,15 +1290,16 @@
         conversation.scrollTop = conversation.scrollHeight;
         followedTop = conversation.scrollTop;
     }
-    // While the agent writes, the chat glides to its new line instead of
-    // jumping to it. A gap too tall to follow with the eye is still a jump.
+    // The output of a tool glides in. Text the model is writing goes to its new
+    // line at once: a glide would redraw the whole chat for each line, on the
+    // GPU that writes it. A gap too tall to follow with the eye is a jump too.
     function requestFollow() {
         if (!followScroll || scrollTicket) return;
         scrollTicket = requestAnimationFrame(() => {
             scrollTicket = 0;
             if (!followScroll) return;
             const gap = conversation.scrollHeight - conversation.clientHeight - conversation.scrollTop;
-            if (state.phase !== 'busy' || gap <= 1.5 || gap > conversation.clientHeight * .6 || !canAnimate()) { scrollToLatest(); return; }
+            if (state.phase !== 'busy' || document.body.hasAttribute('data-quiet') || gap <= 1.5 || gap > conversation.clientHeight * .6 || !canAnimate()) { scrollToLatest(); return; }
             conversation.scrollTop += Math.max(1, gap * .26);
             followedTop = conversation.scrollTop;
             requestFollow();
@@ -1358,7 +1404,7 @@
     }
 
     const cachedTags = new Set(['P','CODE','STRONG','EM','A','DIV','PRE','SPAN']);
-    const cachedClasses = new Set(['tool-line','tool-line add','tool-line del','diff-mark','diff-text','word-change','code-line','tool-call','heading','codeblock','codehead','list-item','list-item nested','marker','quote','rule','table-row','table-rule','file-ref','tok-c','tok-s','tok-n','tok-k','tok-f','tok-add','tok-del']);
+    const cachedClasses = new Set(['tool-line','tool-line add','tool-line del','diff-mark','diff-text','word-change','code-line','tool-call','heading','codeblock','codehead','list-item','list-item nested','marker','quote','rule','table','table-row','table-row head','cell','cell center','cell end','file-ref','tok-c','tok-s','tok-n','tok-k','tok-f','tok-add','tok-del']);
     function restoreBlock(html, element) {
         // Rebuild only nodes the renderer emits. Never insert cached HTML into
         // the live document or restore arbitrary attributes from disk.
@@ -1378,6 +1424,7 @@
             }
             const clean = el(node.localName);
             if (cachedClasses.has(node.className)) clean.className = node.className;
+            tableRole(clean, parent);
             if (node.tagName==='A') {
                 if (node.className==='file-ref' && FILE_REF.test(node.dataset.file || '')) {
                     clean.dataset.file = node.dataset.file;
@@ -1503,9 +1550,13 @@
         const badges = {javascript:'JS',typescript:'TS',python:'PY',rust:'RS',shell:'SH',bash:'SH',html:'<>',json:'{}'};
         badge.textContent = Object.hasOwn(badges,lang.toLowerCase()) ? badges[lang.toLowerCase()] :
             (lang ? lang.slice(0,4).toUpperCase() : '</>');
-        badge.setAttribute('aria-hidden','true');
+        // The name says more than the badge, or it stays out: never "JS js".
+        const names = {js:'JavaScript',javascript:'JavaScript',jsx:'JavaScript',ts:'TypeScript',typescript:'TypeScript',tsx:'TypeScript',py:'Python',python:'Python',
+            rs:'Rust',rust:'Rust',sh:'Shell',bash:'Shell',zsh:'Shell',shell:'Shell',md:'Markdown',yml:'YAML',rb:'Ruby',kt:'Kotlin',cs:'C#',json:'JSON',html:'HTML'};
+        const plain = Object.hasOwn(names,lang.toLowerCase()) ? names[lang.toLowerCase()] : lang;
         const name = el('span','code-name');
-        name.textContent = path ? baseName(path) : lang || t('Code');
+        name.textContent = path ? baseName(path) : plain.toUpperCase() === badge.textContent ? '' : plain || t('Code');
+        if (name.textContent) badge.setAttribute('aria-hidden','true');
         name.title = bar.dataset.info || t('Code');
         const numbers = el('button','icon');
         numbers.type = 'button';
@@ -1581,13 +1632,87 @@
             }
         }
         (record.previewText || record.preview).appendData(text);
+        if (record.previewText && record.mode !== 'tool') shapePreview(record.preview, record.previewText);
+    }
+    // A line shows what it is from its first letters, instead of its dash turning
+    // into a dot at the end. The row of a table waits for its last cell.
+    function shapePreview(row, text) {
+        if (row.shaped) return;
+        const found = /^(?:([ \t]*)([-*+]|\d{1,4}[.)])[ \t]+(?=\S)|#{1,6}[ \t]+(?=\S)|>[ \t]+(?=\S)| {0,3}(\|))/.exec(text.data);
+        if (!found) { row.shaped = text.data.length > 12; return; }
+        row.shaped = true;
+        if (found[3]) { row.hidden = true; return; }
+        row.lead = found[0];
+        text.data = text.data.slice(found[0].length);
+        if (found[2]) row.prepend(listMarker(row, found[1], found[2]));
+        else row.className = found[0][0] === '#' ? 'heading' : 'quote';
+    }
+    function listMarker(row, indent, sign) {
+        row.className = indent.replace(/\t/g,'  ').length >= 2 ? 'list-item nested' : 'list-item';
+        const marker = el('span','marker');
+        marker.textContent = /\d/.test(sign) ? sign : '•';
+        return marker;
+    }
+    // A table keeps its rows in one box, so its columns line up. Its first row is
+    // the head, unless a second one comes without the line of dashes between them.
+    function tableRole(node, parent) {
+        const role = node.className === 'table' ? 'table' : /^table-row\b/.test(node.className) ? 'row' :
+            /^cell\b/.test(node.className) ? (parent.className === 'table-row head' ? 'columnheader' : 'cell') : '';
+        if (role) node.setAttribute('role', role);
+    }
+    function tableRow(record, line) {
+        let table = record.table;
+        if (!table || table.box !== record.body.lastElementChild) {
+            table = record.table = {box:el('div','table'), align:null};
+            tableRole(table.box);
+            record.body.append(table.box);
+        } else if (!table.align) {
+            table.align = [];
+            table.box.firstChild.replaceWith(tableLine(table.first, 'table-row', []));
+        }
+        table.first ??= line;
+        table.box.append(tableLine(line, table.box.hasChildNodes() ? 'table-row' : 'table-row head', table.align || []));
+    }
+    // A bar after a backslash belongs to the text.
+    const tableCells = line => line.trim().replace(/^\|/,'').replace(/(?<!\\)\|$/,'').split(/(?<!\\)\|/).map(cell => cell.trim());
+    function tableLine(line, className, align) {
+        const row = el('div',className);
+        tableRole(row);
+        for (const [i,text] of tableCells(line).entries()) {
+            const cell = el('div',align[i] ? 'cell ' + align[i] : 'cell');
+            tableRole(cell, row);
+            inline(cell, text.replace(/\\\|/g,'|'));
+            row.append(cell);
+        }
+        return row;
+    }
+    // The line of dashes says how the columns are aligned. The line above it is the
+    // head, written with bars at its ends or without.
+    function tableRule(record, line) {
+        if (record.preview) record.preview.remove();
+        const align = tableCells(line).map(cell => /^:.*:$/.test(cell) ? 'center' : cell.endsWith(':') ? 'end' : '');
+        const last = record.lastLine;
+        if (last?.row && last.row === record.body.lastElementChild && last.line.includes('|') && tableCells(last.line).length === align.length) {
+            last.row.remove();
+            tableRow(record, last.line);
+        }
+        const table = record.table;
+        const found = table && !table.align && table.box === record.body.lastElementChild;
+        // A dash in a cell is text: without a head to close, the line is put back.
+        if (!found) { if (record.preview) record.body.append(record.preview); return false; }
+        table.align = align;
+        table.box.firstChild.replaceWith(tableLine(table.first, 'table-row head', align));
+        return true;
     }
     function lineCounts(added, removed) {
         const node = el('span','line-counts');
         const plus = el('span','added'), minus = el('span','removed');
         plus.textContent = '+' + compactCount(added);
         minus.textContent = '−' + compactCount(removed);
-        node.append(plus,' ',minus);
+        // A count of nothing is noise: a new file has no red zero.
+        if (added || !removed) node.append(plus);
+        if (added && removed) node.append(' ');
+        if (removed) node.append(minus);
         node.title = '+' + num(added) + ' −' + num(removed);
         return node;
     }
@@ -1650,8 +1775,9 @@
         } else tool.minus = undefined;
         tool.previousSign = sign;
     }
+    const TABLE_RULE = /^ {0,3}\|?(?:[ \t]*:?-+:?[ \t]*\|)+[ \t]*:?-*:?[ \t]*\|?[ \t]*$/;
     function finishLine(record, newline) {
-        const line = (record.preview ? record.preview.textContent : '').replace(/\r$/, '');
+        const line = (record.previewText ? (record.preview.lead || '') + record.previewText.data : record.preview?.data || '').replace(/\r$/, '');
         if (record.assistant && !record.thinking && !record.running && line.startsWith(TOOL_PREFIX) && !record.code) {
             if (record.preview) record.preview.remove();
             record.preview = null; record.previewText = null;
@@ -1687,6 +1813,7 @@
             return;
         }
         const fence = /^ {0,3}(`{3,}|~{3,})([^\n]*)$/.exec(line);
+        if (fence) record.table = null;
         if (fence && (!record.code || (fence[1][0] === record.fence[0] &&
                                       fence[1].length >= record.fence.length && !fence[2].trim()))) {
             if (record.preview) record.preview.remove();
@@ -1701,25 +1828,27 @@
         } else if (record.code) {
             if (record.preview) record.preview.data = line + (newline ? '\n' : '');
             else if (newline) record.code.append('\n');
+        } else if (TABLE_RULE.test(line) && (tableRule(record, line) || line.includes('---'))) {
+            record.preview?.remove();
+        } else if (record.table && line.includes('|') || /^ {0,3}\|.*\|[ \t]*$/.test(line)) {
+            record.preview?.remove();
+            tableRow(record, line);
         } else {
             const row = record.preview || record.body.appendChild(el('p'));
             row.replaceChildren();
+            row.hidden = false;
             const heading = /^(#{1,6})[ \t]+(.+)$/.exec(line);
             const item = !heading && /^([ \t]*)([-*+]|\d{1,4}[.)])[ \t]+(.+)$/.exec(line);
             const quote = !heading && !item && /^>[ \t]?(.*)$/.exec(line);
             let body = line;
             if (heading) { row.className = 'heading'; body = heading[2]; }
             else if (/^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/.test(line)) { row.className = 'rule'; body = ''; }
-            else if (/^ {0,3}\|?(?:[ \t]*:?-{3,}:?[ \t]*\|)+[ \t]*:?-*:?[ \t]*\|?[ \t]*$/.test(line)) { row.className = 'table-rule'; body = ''; }
-            else if (/^ {0,3}\|.*\|[ \t]*$/.test(line)) { row.className = 'table-row'; }
-            else if (item) {
-                row.className = item[1].replace(/\t/g,'  ').length >= 2 ? 'list-item nested' : 'list-item';
-                const marker = el('span','marker');
-                marker.textContent = /\d/.test(item[2]) ? item[2] : '•';
-                row.append(marker);
-                body = item[3];
-            } else if (quote) { row.className = 'quote'; body = quote[1]; }
+            else if (item) { row.append(listMarker(row, item[1], item[2])); body = item[3]; }
+            else if (quote) { row.className = 'quote'; body = quote[1]; }
+            else row.className = '';
             inline(row, body);
+            record.table = null;
+            record.lastLine = {row, line};
         }
         record.preview = null;
         record.previewText = null;
@@ -1773,6 +1902,7 @@
     function moveBody(record, container) {
         if (record.preview) finishLine(record, false);
         finishCode(record);
+        record.table = null;
         const old = record.body;
         if (old.hasChildNodes()) {
             sealBlock(record);
@@ -1810,6 +1940,16 @@
                 {duration:260, easing:EASE, id:'nova-travel'}));
         });
     }
+    // While the model writes, the star beats once with each group of words,
+    // in the frame that draws them: it keeps the model's pace and asks for no
+    // frame of its own.
+    let beats = 0;
+    function beat(record) {
+        const mark = document.body.hasAttribute('data-quiet') && canAnimate() && record.lastStep?.querySelector('.step-mark[data-state=running]');
+        if (!mark) return;
+        const swing = (1 - Math.cos(++beats * Math.PI / 6)) / 2;
+        mark.style.setProperty('--beat', swing.toFixed(3));
+    }
     function makeStepMark(state = 'neutral') {
         const mark = el('span','step-mark');
         mark.dataset.state = state;
@@ -1827,6 +1967,7 @@
                 travel.get(mark).cancel();
                 travel.delete(mark);
             }
+            if (next !== 'running') mark.style.removeProperty('--beat');
             mark.dataset.state = next;
             mark.dataset.label = stepStateText(next);
             mark.setAttribute('aria-label',stepStateText(next));
@@ -2038,6 +2179,12 @@
         if (kind === 'interrupted') { icon = 'stop'; text = t('Turn interrupted'); state = 'interrupted'; }
         else if (kind === 'compacted') { icon = 'fold'; text = t('Context compacted'); state = 'done';
             tip = t('The context was close to full: the agent summarized the older turns and went on.'); }
+        else if (kind === 'loop') { icon = 'warn'; text = t('Repeated reasoning stopped'); state = 'done';
+            tip = t('The model was writing the same passage again and again. The agent closed its reasoning and let it go on.'); }
+        else if (kind === 'loop-round') { icon = 'warn'; text = t('Same steps repeated'); state = 'done';
+            tip = t('The model did the same reasoning and the same calls three times, with the same results. The agent asked it to try something else.'); }
+        else if (kind === 'loop-stop') { icon = 'stop'; text = t('Turn stopped: the model was going in circles'); state = 'interrupted';
+            tip = t('The model repeated the same steps after being asked to change. It is still loaded: tell it what to try instead.'); }
         else if (kind === 'allowed') { icon = 'shield'; state = 'done';
             text = t('Allowed') + ': ' + what + (fields.by === 'full' ? ' · ' + t('Full access') : fields.by === 'session' ? ' · ' + t('for this session') : ''); }
         else { icon = 'shield'; state = 'error';
@@ -2061,7 +2208,7 @@
         if (!record.assistant) return;
         let match;
         if (event === 'events') { record.events = true; return; }
-        if (event === 'interrupted' || event === 'compacted' || /^(allowed|denied) [a-z][a-z0-9.-]{0,47}( |$)/.test(event)) { metaRow(record, event); return; }
+        if (event === 'interrupted' || event === 'compacted' || /^loop(-round|-stop)?$/.test(event) || /^(allowed|denied) [a-z][a-z0-9.-]{0,47}( |$)/.test(event)) { metaRow(record, event); return; }
         if (event === 'think-tool') {
             endIgnoredCall(record);
             const row = el('div','ignored-call');
@@ -2303,7 +2450,7 @@
             addPart(record, text.slice(start,end));
             record.offset += end-start+1;
             finishLine(record, true);
-            if (!record.code && record.body.childElementCount >= 48) sealBlock(record);
+            if (!record.code && !record.table && record.body.childElementCount >= 48) sealBlock(record);
             start = end + 1;
         }
         addPart(record, text.slice(start));
@@ -2475,13 +2622,8 @@
         let text = shown.slice(0, available);
         if (text.length < shown.length && /[\uD800-\uDBFF]$/.test(text)) text = text.slice(0,-1);
         record.streaming = streaming;
-        const previousLine = record.preview;
         append(record, text);
-        // Fade in just the new unfinished line. Tokens appended to the same
-        // paragraph do not restart the effect or change the scroll geometry.
-        if (streaming && record.assistant && record.mode === 'text' && !record.thinking &&
-            record.preview !== previousLine && record.preview?.nodeName === 'P' && canAnimate())
-            record.preview.animate([{opacity:.55}, {opacity:1}], {duration:140, easing:EASE, id:'nova-line'});
+        if (streaming) beat(record);
         record.displayed += text.length;
         if (record.actions && text) record.article.append(record.actions);
         if (!record.fileRow && (item.images?.length || item.files?.length)) {
@@ -2866,8 +3008,8 @@
     // a setting costs: context, memory, speed.
     const dialog=$('tuning-dialog'), discardDialog=$('discard-dialog');
     // Within a section, the setting changed most often comes first.
-    const SECTIONS=[['Context',['context']],['Memory',['streaming','cache']],['Performance',['mtp','dspark','prefill','power']]];
-    const HINTS={streaming:'Streaming saves RAM. Disk reads can slow generation.',cache:'Streaming saves RAM. Disk reads can slow generation.',dspark:'DSpark needs a matching support GGUF.'};
+    const SECTIONS=[['Context',['context']],['Memory',['streaming','cache','vision']],['Performance',['effort','mtp','dspark','prefill','power']]];
+    const HINTS={streaming:'Streaming saves RAM. Disk reads can slow generation.',cache:'Streaming saves RAM. Disk reads can slow generation.',dspark:'DSpark needs a matching support GGUF.',vision:'Lets Qwen see pictures. Its encoder takes 0.6 GB of GPU memory.',effort:'Low answers sooner. Max reasons longer on hard tasks.'};
     let tuningFields=[], tuningSaved={}, tuningProfile;
     const budgetField=f=>f.key==='streaming'||f.key==='cache';
     const switchField=f=>!budgetField(f)&&f.choices.length===2&&f.choices.includes(0)&&f.choices.includes(1);
@@ -2942,7 +3084,7 @@
             const hint=el('small','setting-hint'); hint.id=id+'-hint'; hint.textContent=t(HINTS[f.key]);
             const toggle=el('input','switch'); toggle.type='checkbox'; toggle.id=id+'-on'; toggle.setAttribute('role','switch');
             toggle.setAttribute('aria-describedby',hint.id);
-            text.append(label,hint); row.append(text,toggle);
+            text.append(label); row.append(text,hint,toggle);
             const sub=el('div','setting-row sub'), subText=el('div','setting-text');
             const subLabel=el('label'); subLabel.htmlFor=id; subLabel.textContent=t('Expert cache in RAM');
             const select=el('select'); select.id=id;
@@ -2955,8 +3097,8 @@
         label.textContent=name;
         text.append(label);
         if(unit&&f.choices.length>1) { const u=el('span','setting-unit'); u.textContent=unit; text.append(u); }
-        if(HINTS[f.key]) { const hint=el('small','setting-hint'); hint.id=id+'-hint'; hint.textContent=t(HINTS[f.key]); text.append(hint); }
-        row.append(text);
+        if(HINTS[f.key]) { const hint=el('small','setting-hint'); hint.id=id+'-hint'; hint.textContent=t(HINTS[f.key]); row.append(text,hint); }
+        else row.append(text);
         if(f.choices.length===1) {
             const value=el('span','setting-value'); value.textContent=f.choices[0].toLocaleString(language)+(unit==='%'?' %':'')+' · '+t('Fixed');
             row.append(value);
@@ -2990,7 +3132,7 @@
             section.append(heading,card); container.append(section);
         }
         for(const f of tuningFields) writeField(f,tuningSaved[f.key]);
-        $('tuning-note').textContent=data.model==='mistral'?t('Mistral 5 Nano includes vision and MTP. SSD streaming is optional; lower the context or enable streaming if memory pressure is high.'):data.model==='deepseek'?t('DeepSeek V4 Flash 0731 requires resident weights for DSpark. Disable SSD streaming only if the model and support GGUF fit in RAM. V4.1 supports DSpark with SSD streaming.'):'';
+        $('tuning-note').textContent=data.model==='mistral'?t('Mistral 5 Nano includes vision and MTP. SSD streaming is optional; lower the context or enable streaming if memory pressure is high.'):data.model==='deepseek'?t('DeepSeek V4 Flash 0731 requires resident weights for DSpark. Disable SSD streaming only if the model and support GGUF fit in RAM. V4.1 supports DSpark with SSD streaming.'):t('On a 64 GB Mac, a 32K context with MTP and without image input is what fits in memory. For pictures or a longer context, turn on SSD streaming and turn MTP off.');
         refreshTuning();
     }
     button('start', () => requestStart($('model').value));
@@ -3227,7 +3369,7 @@
             case 'activity': setActivity(data.activity);break;
             case 'setup': setup = data.setup; refreshControls(); break;
             case 'system': system = data.system || undefined; renderUsage(); renderProgress(); break;
-            case 'prefill': prefill = data.progress; renderUsage(); break;
+            case 'prefill': prefill = data.progress; renderUsage(); if (state.phase==='loading') renderProgress(); break;
             case 'voice': $('voice').setAttribute('aria-pressed',String(data.active)); $('voice').title=data.active?t('Finish dictation'):t('Start dictation'); refreshControls(); break;
             case 'issue': sentDraft=null;presentIssue(data.text,state.phase==='error');refreshControls();break;
             case 'replyCopied': {

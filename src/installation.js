@@ -45,9 +45,9 @@ async function directProfile(config, model) {
         env[key] = process.env[key] || path.join(shaders,name);
     }
     if (!Object.keys(env).length) throw Error('No .metal shaders found in '+shaders);
-    const profile = model==='qwen' ? ['--ctx','8192','--prefill-chunk','1024','--temp','0'] :
-        model==='mistral' ? ['--ctx','8192','--prefill-chunk','2048'] :
-        ['--ssd-streaming','--ssd-streaming-cache-experts','24GB','--ctx','16384','--prefill-chunk','512'];
+    const profile = model==='qwen' ? ['--ctx','32768','--prefill-chunk','512','--mtp','--temp','0'] :
+        model==='mistral' ? ['--ctx','131072','--prefill-chunk','2048','--mtp'] :
+        ['--ssd-streaming','--ssd-streaming-cache-experts','32GB','--ctx','65536','--prefill-chunk','2048'];
     return {launcher,runtime,env,modelFile:weights,baseArgs:['--metal','--model',weights,...profile]};
 }
 // Architecture is near the start of the GGUFs distributed by DwarfStar.

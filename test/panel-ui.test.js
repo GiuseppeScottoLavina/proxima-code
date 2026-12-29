@@ -355,15 +355,25 @@ test('the chips survive a reload, and a blind model says so', { skip }, async ()
         await page.evaluate(`window.dispatchEvent(new MessageEvent('message', { data: { type: 'state', state: { phase: 'ready', model: 'deepseek', vision: false } } }))`);
         await page.settled();
         const marked = await page.evaluate(blind());
+        // Qwen with its encoder on the disk and the switch off: the line says so
+        // and opens the settings, instead of saying that the model has no eyes.
+        await page.evaluate(`window.dispatchEvent(new MessageEvent('message', { data: { type: 'state', state: { phase: 'ready', model: 'qwen', vision: false, visionOff: true } } }))`);
+        await page.settled();
+        const off = await page.evaluate(`['.tray-text', '.tray-action'].map(c => document.querySelector(c)?.textContent).join(' | ')`);
+        await page.evaluate(`document.querySelector('.tray-action').click()`);
+        const opened = await page.evaluate(`document.getElementById('tuning-dialog').open`);
+        await page.evaluate(`document.getElementById('tuning-dialog').close()`);
         await page.evaluate(`window.dispatchEvent(new MessageEvent('message', { data: { type: 'state', state: { phase: 'ready', model: 'qwen', vision: true } } }))`);
         await page.settled();
-        return { before, after, thumb, names, marked, cleared: await page.evaluate(blind()) };
+        return { before, after, thumb, names, marked, off, opened, cleared: await page.evaluate(blind()) };
     });
     assert.equal(seen.before, 2, 'both pasted files are in the composer');
     assert.equal(seen.after, 1, 'the chip of the file that is gone does not come back');
     assert.equal(seen.names, 'shot.png', 'the host was asked, and answered which path is left');
     assert.equal(seen.thumb, true);
     assert.equal(seen.marked, 'true', 'a model without vision marks the chip');
+    assert.equal(seen.off, 'Image input is off for Qwen: it gets the path, not the picture. | Turn it on');
+    assert.equal(seen.opened, true, 'the button opens the settings of the model');
     assert.equal(seen.cleared, 'off', 'and the mark goes when the model can see again');
 });
 
@@ -705,7 +715,7 @@ test('steps stay on the rail as they end, and the arrows walk the rows', { skip 
         const read = `(() => { const a = document.querySelector('article[data-message="4"]'); return {
             groups: a.querySelectorAll('details.steps').length,
             loose: [...a.children].filter(n => n.matches('details.tool')).map(n => n.dataset.state),
-            halo: [...a.querySelectorAll('.step-mark')].map(m => getComputedStyle(m).animationName).filter(name => name !== 'none') }; })()`;
+            halo: [...a.querySelectorAll('.step-mark')].map(m => getComputedStyle(m, '::before').animationName).filter(name => name !== 'none') }; })()`;
         await append('\x1b]7770;events\x07🛠️ Reading src/a.js 1:200...\n\x1b]7770;run 1 read\x07one\n\x1b]7770;done 1 b=4\x07' +
             '\x1b]7770;run 2 bash\x07ok\n\x1b]7770;done 2 b=2\x07\x1b]7770;run 3 read\x07two\n');
         await page.sleep(50);
@@ -864,6 +874,7 @@ test('interruption, compaction and permissions are rows of the flow', { skip }, 
     const reply = '\x1b]7770;events\x07' +
         '🛠️ Reading src/a.js 1:200...\n\x1b]7770;run 1 read\x07\x1b]7770;done 1 b=4 read=1-1\x07' +
         '🛠️ Reading src/b.js 1:200...\n\x1b]7770;run 1 read\x07\x1b]7770;done 1 b=4 read=1-1\x07' +
+        '\x1b]7770;loop\x07' + '\x1b]7770;loop-round\x07' + '\x1b]7770;loop-stop\x07' +
         '\x1b]7770;compacted\x07' +
         '🛠️ visit https://example.com...\n\x1b]7770;run 1 visit_page\x07\x1b]7770;allowed browser.start by=full\x07page\n\x1b]7770;done 1 b=4\x07' +
         '\x1b]7770;denied browser.start why=expired\x07' +
@@ -886,6 +897,9 @@ test('interruption, compaction and permissions are rows of the flow', { skip }, 
     assert.deepEqual(seen.rows, [
         'tool:done',
         'tool:done',
+        'meta:loop:done:Ragionamento ripetuto interrotto',
+        'meta:loop-round:done:Passaggi ripetuti',
+        'meta:loop-stop:interrupted:Turno fermato: il modello girava a vuoto',
         'meta:compacted:done:Contesto compattato',
         'tool:done',
         'meta:allowed:done:Consentito: Chrome · Accesso completo',

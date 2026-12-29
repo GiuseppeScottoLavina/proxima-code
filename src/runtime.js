@@ -43,6 +43,7 @@ const INVALID_INPUT = /[\0\x03\x1d\x1e\x1f]/;
 const SAVED = '+PROXIMA_SAVED ';
 const PREFILL = '+PROXIMA_PREFILL ';
 const PREFILL_PAYLOAD = /^\d{1,9} \d{1,9} \d{1,9}$/;
+const REREAD = '+PROXIMA_REREAD ';
 const markers = [WAITING, QUEUED, CANCEL_SUPPORTED, CANCEL_ACK, RESTORED, RESTORE_FAILED, SAVE_FAILED, SAVING, QUEUE_SUPPORTED, MODE_SUPPORTED, EVENTS_SUPPORTED, SUBMIT_SUPPORTED, LEGACY_WEB_APPROVAL];
 
 // Preserve diagnostic chunks, including unterminated progress lines. Only buffer
@@ -60,7 +61,7 @@ function readProtocol(stream, marker, diagnostic) {
         if (markers.includes(token) ||
             (token.startsWith(SAVED) && /^[a-f0-9]{40}$/.test(token.slice(SAVED.length))) ||
             (token.startsWith(APPROVAL) && APPROVAL_PAYLOAD.test(token.slice(APPROVAL.length))) ||
-            (token.startsWith(PREFILL) && PREFILL_PAYLOAD.test(token.slice(PREFILL.length)))) {
+            [PREFILL, REREAD].some(name => token.startsWith(name) && PREFILL_PAYLOAD.test(token.slice(name.length)))) {
           marker(token);
           continue;
         }
@@ -70,7 +71,7 @@ function readProtocol(stream, marker, diagnostic) {
             APPROVAL.startsWith(line) ||
             (line.startsWith(APPROVAL) && APPROVAL_PREFIX.test(line.slice(APPROVAL.length))) ||
             SAVED.startsWith(line) || (line.startsWith(SAVED) && /^[a-f0-9]{0,40}\r?$/.test(line.slice(SAVED.length))) ||
-            PREFILL.startsWith(line) || (line.startsWith(PREFILL) && /^[\d ]{0,29}\r?$/.test(line.slice(PREFILL.length))))) {
+            [PREFILL, REREAD].some(name => name.startsWith(line) || (line.startsWith(name) && /^[\d ]{0,29}\r?$/.test(line.slice(name.length)))))) {
         prefix = line;
       } else {
         diagnostic(line);
@@ -190,14 +191,20 @@ function sessionBrief(mode, protectedRoot, instructions, hidden, vision, model) 
   // search outside the project would look like an empty result.
   const quiet = hidden ? ' Your file reads are limited to the project and the folders the user chose: files elsewhere in the home folder are not readable, so do not search outside the project.' : '';
   // Mistral's native tool descriptions omit the read and search guidance
-  // given to the other profiles. Large batches can exhaust even a 128K chat.
+  // given to the other profiles, and large batches can exhaust even a 128K
+  // chat. The working rules follow Mistral Vibe, the harness of its
+  // makers, cut to what these tools and a local model need.
   const inspection = model === 'mistral'
     ? ' Keep progress updates and the final reply in the user’s language.' +
-      ' Search for relevant symbols first (literal by default, POSIX extended for regex).' +
-      ' Read short ranges with start_line and max_lines. Use more for the next chunk.' +
-      ' Reserve whole=true for tasks that need the full file. Avoid dumping minified files.' +
-      ' Reuse verified findings after compaction. Recheck only missing or changed evidence.' +
-      ' Once you have enough evidence, answer the request.'
+      '\n\nHow to work:\n' +
+      '- Keep your reasoning short. Never draft the reply or a file in it: write it once, where it goes.\n' +
+      '- Search for relevant symbols first (literal by default, POSIX extended for regex). Read short ranges with start_line and max_lines, and use more for the next chunk. Reserve whole=true for tasks that need the full file. Avoid dumping minified files.\n' +
+      '- Send independent reads and searches together in one step. Reuse what you already have, also after compaction: read again only what changed or is missing.\n' +
+      '- Read the code before you edit it. Make the smallest change that does the whole job, callers and documentation included, in the style around it. Leave the rest alone.\n' +
+      '- Take the expected behaviour from the request, not from the current code or its tests, and check the edge cases it names.\n' +
+      '- After a change, run the narrowest check that would fail if it were wrong, and read its output. Say that something works only if you ran it; otherwise say what is not verified.\n' +
+      '- When a call fails, find out why before the next one. After two failures of one approach, take a different one or say what blocks you.\n' +
+      '- Once the request is met and checked, stop and answer.'
     : '';
   const brief = sessionRules(mode, protectedRoot, intro, vision) + quiet + inspection;
   return instructions ? brief + '\n\n' + instructions : brief;
@@ -381,6 +388,11 @@ class AgentSession extends EventEmitter {
           return;
         }
         if (record.stopping) return;
+        if (token.startsWith(REREAD)) {
+          const [done, pictures, tokens] = token.slice(REREAD.length).split(' ').map(Number);
+          this.emit('reread', { done, pictures, tokens });
+          return;
+        }
         if (token === LEGACY_WEB_APPROVAL) {
           this._requestApproval(record, 'browser.start');
           return;
@@ -442,7 +454,9 @@ class AgentSession extends EventEmitter {
           } else {
             const reason = record.failure || (signal ? 'Signal ' + signal : 'Exit code ' + code);
             const lastLine = record.stderrTail.trim().split(/[\r\n]/).pop();
-            this._phase('error', lastLine ? reason + ' · ' + lastLine : reason);
+            // Metal says why a few lines before the agent's last one.
+            const full = /Insufficient Memory|ErrorOutOfMemory/.test(record.stderrTail);
+            this._phase('error', [reason, full && 'GPU out of memory', lastLine].filter(Boolean).join(' · '));
           }
         }
         resolveEnded(); // A failed spawn closes without an exit event.

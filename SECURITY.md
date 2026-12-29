@@ -37,6 +37,7 @@ Everything the agent does runs as your user, with your account's permissions, an
 - File links in replies open only regular files inside the open workspace folders.
 - A pasted or dropped file is copied into the extension's own storage, outside the project, with a name rewritten from the original so it cannot climb out of that folder; the copy is 0600 inside a 0700 folder, and only files of that folder are ever deleted. A file that arrives as bytes is checked by its first bytes before it is offered to the model, and a picture is converted or resampled only by the extension's own call to `sips`. The webview is allowed `img-src` with its own source and `blob:` and nothing else.
 - The extension itself makes no network requests: it talks to the local binary through pipes, and the VSIX ships without runtime dependencies.
+- DwarfStar can also send a conversation to a remote model, with `/connect` in its terminal interface. The panel never does: it always starts the agent on the local file and does not pass `/connect` on. In the native terminal the command is there, and Edit mode blocks its network access as it does for every other command.
 - **Commit the turn** runs `git add` and `git commit` in the project's own root, with `GIT_TERMINAL_PROMPT=0`, so a missing credential fails instead of waiting for a terminal.
 
 ## Data on disk

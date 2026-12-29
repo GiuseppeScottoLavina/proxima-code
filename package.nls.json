@@ -22,7 +22,7 @@
   "engineDirectory.description": "Engine directory containing metal/. Defaults to the executable directory.",
   "modelsDirectory.description": "Base directory for relative GGUF paths.",
   "qwenModel.description": "Qwen3.8 Flash Next GGUF file, absolute or relative to modelsDirectory.",
-  "qwenVisionModel.description": "Vision encoder for Qwen3.8 Flash Next, absolute or relative to modelsDirectory. Left empty, it is looked for in modelsDirectory; without it Qwen answers in text only and cannot open images.",
+  "qwenVisionModel.description": "Vision encoder for Qwen3.8 Flash Next, used when Image input is on in Model settings: absolute or relative to modelsDirectory. Left empty, it is looked for in modelsDirectory; without it Qwen answers in text only and cannot open images.",
   "deepseekModel.description": "DeepSeek V4 Flash GGUF file, absolute or relative to modelsDirectory.",
   "deepseekDsparkModel.description": "Optional matching DeepSeek DSpark support GGUF, absolute or relative to modelsDirectory. Used only when DSpark is enabled in Model settings.",
   "mistralModel.description": "Mistral 5 Nano GGUF file, absolute or relative to modelsDirectory. The default is the 64 GB balanced model with embedded vision.",

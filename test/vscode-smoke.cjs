@@ -92,6 +92,7 @@ function fakeAgent() {
   // The panel hands back the sha of a session it saved. Whether the engine has
   // it is what decides the context the ring may show, so a test can ask for the
   // restore to fail.
+  if (process.env.PROXIMA_RESTORE_SHA) marker('+PROXIMA_REREAD 0 1 900');
   if (process.env.PROXIMA_RESTORE_SHA)
     marker(process.env.FAKE_RESTORE === 'fail' ? '+PROXIMA_RESTORE_FAILED' : '+PROXIMA_RESTORED');
   ready();
@@ -837,8 +838,8 @@ async function run() {
       assert(fs.existsSync(evictedFile), 'a chat leaving the history leaves the copies another chat cites');
       record('A chat leaving the history spares the copies still in use');
 
-      // The vision encoder is a file the user points at. Qwen gets it, DeepSeek
-      // starts with exactly the arguments it had before.
+      // The vision encoder is a file the user points at. Qwen gets it when its
+      // image switch is on, DeepSeek starts with the arguments it had before.
       const encoder = path.join(cwd, 'mmproj-Qwen3.8-Flash-Next-Q8_0.gguf');
       fs.writeFileSync(encoder, 'a fake mmproj for the smoke');
       owned.push(encoder);
@@ -847,7 +848,13 @@ async function run() {
       clearLog();
       await call('selectModel', 'qwen');
       await waitReady('qwen', timeout);
+      assert(!promptLog().includes('--vision'), 'Qwen starts without the encoder until it is asked for');
+      await call('saveTuning', 'qwen', { vision: 1 });
+      clearLog();
+      await call('restart');
+      await waitReady('qwen', timeout);
       assert(promptLog().includes('--vision ' + encoder), 'Qwen was started with the encoder');
+      await call('saveTuning', 'qwen', {});
       clearLog();
       await call('selectModel', 'deepseek');
       await waitReady('deepseek', timeout);

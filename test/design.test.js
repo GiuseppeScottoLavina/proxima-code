@@ -152,6 +152,38 @@ test('the stars light with the stages of the launch, in one place at a time', { 
     });
 });
 
+test('a chat that is read again says why, how far it is and offers a new one', { skip }, async () => {
+    await withPage({ language: 'it', theme: 'dark', width: 300, height: 700 }, async page => {
+        await page.waitFor('the chat', '!!document.querySelector("article[data-message]")');
+        const since = Date.now() - 65000;
+        const activity = done => ({ kind: 'loading', stage: 5, since: since - 1000, usual: 21000, reread: { since, done, pictures: 3, tokens: 111487 } });
+        await send(page, { type: 'sync', model: 'mistral', setup: { agent: true, models: {} }, messages: [{ id: 1, role: 'user', text: 'Ciao' }], changes: [],
+            state: { phase: 'loading', model: 'mistral' }, activity: activity(1) });
+        const look = () => page.evaluate(`(() => { const p = document.getElementById('launch-progress'); return {
+            head: p.children[0].textContent, line: p.children[1].textContent, why: p.children[2]?.textContent, button: p.querySelector('button')?.textContent,
+            read: p.style.getPropertyValue('--read'), turns: getComputedStyle(p, '::before').animationName, fits: p.scrollWidth <= p.clientWidth }; })()`);
+        const pictures = await look();
+        assert.match(pictures.head, /^Rilegge la chat · 1 min 0\d s$/);
+        assert.equal(pictures.line, 'Immagine 2 di 3, poi 111.487 token');
+        assert.match(pictures.why, /immagini.*riletta tutta/);
+        assert.deepEqual([pictures.button, pictures.turns, pictures.fits], ['Inizia invece una chat nuova', 'none', true]);
+        // The read of the system prompt, before the chat, is not its progress.
+        await send(page, { type: 'prefill', progress: { done: 900, total: 1000, rate: 300, at: since - 500 } });
+        await send(page, { type: 'activity', activity: activity(3) });
+        assert.equal((await look()).line, '111.487 token');
+        await page.evaluate('window.kept = document.querySelector("#launch-progress button"); undefined');
+        await send(page, { type: 'prefill', progress: { done: 40960, total: 109000, rate: 280, at: Date.now() } });
+        const text = await look();
+        assert.equal(text.line, '37% · ~5 min · 40.960 di 109.000 token');
+        assert.equal(text.read, '37%');
+        assert.equal(await page.evaluate('kept === document.querySelector("#launch-progress button")'), true, 'the button survives the numbers');
+        await page.evaluate('kept.click()');
+        assert.deepEqual(await page.evaluate('__posted.map(m => m.type + (m.model ? " " + m.model : "")).filter(m => /fresh|selectModel/.test(m))'), ['fresh', 'selectModel mistral']);
+        await send(page, { type: 'state', state: { phase: 'stopped', model: 'mistral' } });
+        assert.doesNotMatch((await look()).head, /Rilegge/);
+    });
+});
+
 test('a label in full view has no tooltip, and the main button has the colours of the panel', { skip }, async () => {
     await withPage({ language: 'en', theme: 'dark', width: 400, height: 700 }, async page => {
         await page.waitFor('the chat', '!!document.querySelector("article[data-message]")');

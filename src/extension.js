@@ -9,7 +9,8 @@ const {StreamParser,TurnActivity,visibleText,excerptText,answerText,toolOutput,s
 const {LoadStages,LaunchTimes}=require('./load-stages');
 const {checkSetup,isConfigured,setupSteps}=require('./setup');
 const {watchProcess}=require('./monitor');
-const {fieldsFor,overrides,readSaved,modelArgs}=require('./tuning');
+const {Outbox}=require('./outbox');
+const {fieldsFor,overrides,readSaved,settingOf,modelArgs}=require('./tuning');
 const { launchCommand, AgentSession, MODES, PROFILES, pruneSystemCaches, resolveLauncher } = require('./runtime');
 const { captureWorkspace, compareWorkspace, lineStats } = require('./diffs');
 const { panelHtml } = require('./panel');
@@ -64,6 +65,7 @@ function activate(context) {
     // Whether each profile accepts images: Qwen needs its separate encoder,
     // while Mistral's vision tower is embedded in its GGUF.
     const visionCache = { qwen: undefined, deepseek: undefined, mistral: true };
+    let visionOff = false;
     // How the session that runs now was started. An encoder given half way
     // through a session does not give eyes to a model that started without one.
     let runningVision = false;
@@ -261,7 +263,8 @@ function activate(context) {
         showNotice(t('Speak in English, then select Finish dictation. Voice commands include “agent stop”, “agent history” and “agent status”.'));
     }
     const inserts = [], docs = new Map();
-    const post = m => { if (viewReady && view && !disposed) void view.webview.postMessage(m); };
+    const outbox = new Outbox(m => { if (viewReady && view && !disposed) void view.webview.postMessage(m); });
+    const post = m => outbox.post(m);
     const state = () => {
         const s = { ...(termState || session.state), selectedMode:mode, pending: Boolean(capturing || turn?.finishing), followUpPending:Boolean(interruptDraft || sendingFollowUp), turns: turnStack.entries.length };
         // A reopened chat shows the context it was left with, and a model that
@@ -273,6 +276,7 @@ function activate(context) {
         // that started without one. The map answers for another profile as
         // well, so a stopped model follows the profile the selector is on.
         const running = ['ready','busy','loading','stopping'].includes(s.phase);
+        s.visionOff = visionOff;
         s.visionBy = { qwen: Boolean(visionCache.qwen), deepseek: Boolean(visionCache.deepseek), mistral: true };
         if (running && s.model) s.visionBy[s.model] = runningVision;
         s.vision = running ? runningVision : Boolean(visionCache[s.model || model]);
@@ -315,6 +319,8 @@ function activate(context) {
         });
     }
     let lastSummary, savingSince = 0, launchWall = 0, loadLine = '', postedActivity = '', loadTimer;
+    // The saved chat that the model reads again from its start, while it does.
+    let reread;
     const loadStages = new LoadStages(), launchTimes = new LaunchTimes(context.globalState);
     const activityNames = {
         stopping:'Stopping the turn', loading:'Loading model', saving:'Saving session', waitingSave:'Waiting for the session save', prefill:'Reading your request',
@@ -323,7 +329,7 @@ function activate(context) {
     };
     function currentActivity() {
         const phase = session.state.phase;
-        if (phase==='loading') return {kind:'loading', label:loadLine, stage:loadStages.stage, since:launchWall, usual:launchTimes.usual(session.state.model)};
+        if (phase==='loading') return {kind:'loading', label:loadLine, stage:loadStages.stage, since:launchWall, usual:launchTimes.usual(session.state.model), reread};
         if (turn && !turn.finishing && turn.stopping && phase==='busy') return {kind:'stopping', since:turn.stopping, turnStarted:activity.stats.started};
         if (turn && !turn.finishing && activity.current) return {...activity.current, turnStarted:activity.stats.started};
         if (turn?.finishing) return {kind:'finalizing', since:turn.finalizingWall};
@@ -333,7 +339,7 @@ function activate(context) {
     }
     function describeActivity(a) {
         if (!a || !activityNames[a.kind]) return '';
-        return t(activityNames[a.kind]) + (a.label && a.kind!=='loading' ? ': ' + a.label : '');
+        return t(a.reread ? 'Reading the chat again' : activityNames[a.kind]) + (a.label && a.kind!=='loading' ? ': ' + a.label : '');
     }
     function publishActivity() {
         const a = currentActivity();
@@ -347,7 +353,10 @@ function activate(context) {
         const s = state();
         const label = PROFILES[s.model || model]?.label || model;
         const doing = describeActivity(a);
-        statusBar.text = (doing ? '$(loading~spin) ' : '$(hubot) ') + label + ' · ' + (doing || t(labels[s.phase] || s.phase));
+        // It turns while something else than the model works: a spinner redraws
+        // the window for the whole reply, on the GPU the model is using.
+        const turning = a && ['loading','tool','saving','waitingSave','finalizing'].includes(a.kind);
+        statusBar.text = (doing ? turning ? '$(loading~spin) ' : '$(sparkle) ' : '$(hubot) ') + label + ' · ' + (doing || t(labels[s.phase] || s.phase));
     }
     /** What each model would see, for the chips and the prompt of a stopped model. */
     async function refreshVision() {
@@ -355,7 +364,11 @@ function activate(context) {
         const found = await Promise.all(keys.map(async key =>
             (await visionEncoder(config(),key).catch(()=>({file:undefined}))).file));
         if (disposed) return;
-        visionCache.qwen = found[0]; visionCache.deepseek = found[1];
+        // Image input can be off while the encoder is there: the panel then says
+        // where to turn it on, instead of that the model has no eyes.
+        const off = settingOf('qwen',context.workspaceState.get('tuning.qwen',{}),'vision') === 0;
+        visionOff = Boolean(off && found[0]);
+        visionCache.qwen = off ? undefined : found[0]; visionCache.deepseek = found[1];
         updateState();
     }
     function updateState() {
@@ -429,9 +442,9 @@ function activate(context) {
         const home = require('node:os').homedir();
         // Qwen can be given an encoder for its images; DeepSeek V4 Flash 0731
         // has no vision and the engine refuses to start when it gets one.
-        const encoder = await visionEncoder(config(),key,profile.modelFile && path.dirname(profile.modelFile));
-        if (encoder.error) throw Error(t('Vision encoder: ')+encoder.error);
         const tuning = readSaved(key,context.workspaceState.get("tuning."+key,{}));
+        const encoder = settingOf(key,tuning,'vision') === 0 ? {} : await visionEncoder(config(),key,profile.modelFile && path.dirname(profile.modelFile));
+        if (encoder.error) throw Error(t('Vision encoder: ')+encoder.error);
         const dspark = key === "deepseek" ? await dsparkOptions(config(),profile.modelFile,tuning) : {};
         // The encoder sits with the models and the pasted files sit under the
         // home, so both are hidden by this setting unless named with the rest.
@@ -556,7 +569,13 @@ function activate(context) {
         nativeSession = sha;
         scheduleCheckpoint();
     });
+    session.on('reread', progress=>{
+        if (!reread) log.appendLine('Reading the saved chat again: '+progress.tokens+' tokens, '+progress.pictures+' images');
+        reread = {since:Date.now(), ...reread, ...progress};
+        publishActivity();
+    });
     session.on('nativeRestore', restored=>{
+        if (reread) log.appendLine('Saved chat read again: '+Math.round((Date.now()-reread.since)/1000)+' s');
         if (restored) resumeText = '';
         else {
             nativeSession = undefined;
@@ -567,14 +586,14 @@ function activate(context) {
         savingSince = 0;
         if (turn && activity.current?.kind==='waitingSave') activity.set({kind:'prefill'});
         publishActivity();
-        // The engine cannot save a session that carries images, and it says so at
-        // every save. That is not a fault to repeat each turn, so a chat with
-        // images hears it once, whether you attached them or the agent opened
-        // them; any other failure keeps its own notice.
+        // An agent built before DwarfStar f2593ef8 cannot save a session that
+        // carries images, and it says so at every save. A chat with images hears
+        // it once, whether you attached them or the agent opened them; any other
+        // failure keeps its own notice.
         if (images) {
             if (imageSaveNoticed) return;
             imageSaveNoticed = true;
-            showNotice(t('This chat contains an image, and the engine cannot save such a session yet. The chat is kept, but after a stop the model starts again from its recent text.'));
+            showNotice(t('This chat contains an image, and this agent cannot save such a session. The chat is kept, but after a stop the model starts again from its recent text. Rebuild the companion agent to save it whole.'));
             return;
         }
         showNotice(t('Native session could not be saved. The chat transcript is still available.'));
@@ -674,8 +693,9 @@ function activate(context) {
             if (lastNotice===stopNotice) post({type:'notice', text:lastNotice=''});
             stopNotice = '';
         }
-        if (s.phase==='ready' && launchWall) { launchTimes.add(s.model, Date.now()-launchWall); void pruneSystemCaches(); }
-        if (s.phase!=='loading') launchWall = 0;
+        // Minutes spent on one long chat say nothing about the usual launch.
+        if (s.phase==='ready' && launchWall) { if (!reread) launchTimes.add(s.model, Date.now()-launchWall); void pruneSystemCaches(); }
+        if (s.phase!=='loading') { launchWall = 0; reread = undefined; }
         if (['stopped','error','stopping'].includes(s.phase)) { savingSince = 0; approvals.clear(); if (!turn) lastSummary = undefined; }
         if (s.phase==='ready' && launchStarted) {
             log.appendLine('Launch to ready: '+Math.round(performance.now()-launchStarted)+' ms');
@@ -744,7 +764,10 @@ function activate(context) {
     }
     async function launch(key, native=false, restart=false, keepChat=false, options={}) {
         if (!key) {
-            const choice=await vscode.window.showQuickPick(Object.entries(PROFILES).map(([id,p])=>({id,label:p.label,description:id==='qwen'?t('Fast Code · 8K context'):id==='mistral'?t('Vision · 8K context'):t('SSD · 24 GiB expert cache · 16K context')})),{placeHolder:t('Choose a local model')});
+            // The context the model would really start with, saved or default.
+            const contextOf=id=>settingOf(id,context.workspaceState.get('tuning.'+id,{}),'context')/1024+'K';
+            const about={qwen:t('Fast Code'),deepseek:t('Streams from the SSD'),mistral:t('Vision')};
+            const choice=await vscode.window.showQuickPick(Object.entries(PROFILES).map(([id,p])=>({id,label:p.label,description:about[id]+' · '+t('Context')+' '+contextOf(id)})),{placeHolder:t('Choose a local model')});
             key=choice?.id;
             if (!key) return;
         }
@@ -1486,6 +1509,11 @@ function activate(context) {
         await vscode.commands.executeCommand('proximaView.focus');
         insert(text);
     }
+    async function saveTuning(key,values) {
+        await context.workspaceState.update('tuning.'+key,overrides(key,values));
+        if (key==='qwen') void refreshVision();
+        post({type:'tuningSaved',model:key});
+    }
     async function handleInput(text) {
         const slash=text.trim();
         const actions={
@@ -1495,7 +1523,7 @@ function activate(context) {
             '/help':()=>append('system',t('/status · /diff · /file · /commit · /rewind · /clear · /reset. Use the native terminal for /save and /switch.'))
         };
         if(Object.hasOwn(actions,slash)) { await actions[slash](); post({type:'sent',text}); return; }
-        if(/^\/(compact|save|list|quit|exit|new|power|think|steer|hints|switch|del|strip|history)(?:\s|$)/.test(slash)) {
+        if(/^\/(compact|connect|local|save|list|quit|exit|new|power|think|steer|hints|loop-escaping|switch|del|strip|history)(?:\s|$)/.test(slash)) {
             showNotice(t('This command requires the terminal UI. Choose New native terminal to open an interactive session.')); return;
         }
         return send(text);
@@ -1536,7 +1564,8 @@ function activate(context) {
         renameChat:(id,title)=>queue(()=>renameChat(typeof id==='string' ? id : chatId, typeof title==='string' ? title : undefined)),
         deleteChat:id=>queue(()=>deleteChat(typeof id==='string' ? id : chatId)),
         exportChat:()=>exportChat(),
-        browseModel:()=>browseModel()
+        browseModel:()=>browseModel(),
+        saveTuning
     };
     for (const [name,fn] of Object.entries(actions))
         context.subscriptions.push(vscode.commands.registerCommand('proxima.'+name,guarded(fn)));
@@ -1608,12 +1637,7 @@ function activate(context) {
                     post({type:'tuning',model:key,fields:fieldsFor(key),values:readSaved(key,context.workspaceState.get('tuning.'+key,{}))});
                     break;
                 }
-                case 'saveTuning': {
-                    const key=m.model, values=overrides(key,m.values);
-                    await context.workspaceState.update('tuning.'+key,values);
-                    post({type:'tuningSaved',model:key});
-                    break;
-                }
+                case 'saveTuning': await actions.saveTuning(m.model,m.values);break;
                 case 'sessionMode': await queue(()=>chooseMode(m.value)); updateState();break;
                 case 'selectModel':
                     try { await actions.selectModel(m.model); }
@@ -1652,6 +1676,7 @@ function activate(context) {
     const termClose=vscode.window.onDidCloseTerminal(t=>{if(t===terminal) {terminal=undefined;termState=undefined;updateState();}});
     context.subscriptions.push(provider,docProvider,termClose,log,statusBar);
     deactivateAgent=async()=>{
+        outbox.dispose();
         disposed=true;
         if(voice) voice.kill();
         stopMonitor?.();

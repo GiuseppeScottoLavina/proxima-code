@@ -34,6 +34,7 @@ stderr.write('cwd=' + process.cwd() + '\nargs=' + JSON.stringify(args) + '\n');
 stderr.write('info: ' + WAITING + '\n');
 stderr.write('+PROXIMA_CANCEL_SUPPORTED\n+PROXIMA_QUEUE_SUPPORTED\n+PROXIMA_SUBMIT_SUPPORTED\n');
 if (process.env.PROXIMA_RESTORE_SHA) {
+  if (process.env.PROXIMA_RESTORE_SHA === 'a'.repeat(40)) stderr.write('+PROXIMA_REREAD 0 1 900\n+PROXIMA_REREAD 1 1 900\n');
   stderr.write(process.env.PROXIMA_RESTORE_SHA === 'a'.repeat(40)
     ? '+PROXIMA_RESTORED\n' : '+PROXIMA_RESTORE_FAILED\n');
 }
@@ -52,6 +53,11 @@ process.stdin.on('data', text => {
   if (text.includes('\x03')) {
     stderr.write(WAITING+'\n+PROXIMA_CANCEL_ACK\n'+WAITING+'\n');
     return;
+  }
+  if (text.startsWith('no-memory')) {
+    stderr.write('ds4: Metal command batch failed: Insufficient Memory (00000008:kIOGPUCommandBufferCallbackErrorOutOfMemory)\n');
+    stderr.write('ds4-agent: Qwen3.8 prefill failed at token 1561\n');
+    process.exit(1);
   }
   if (text.startsWith('browser')) {
     stderr.write('+PROXIMA_WEB');
@@ -134,7 +140,7 @@ test('reading fragmented UTF-8 and marker lines, input and diagnostics are disti
   await stateWhen(session, s => s.phase === 'ready');
   assert.ok(Number.isSafeInteger(session.state.pid));
   assert.equal(session.state.cwd, cwd);
-  assert.match(out.stderr, /args=\["--fast-code","--no-mtp","--non-interactive","-sys","[^"]*Session mode: Edit/);
+  assert.match(out.stderr, /args=\["--fast-code","--mtp","--non-interactive","-sys","[^"]*Session mode: Edit/);
   assert.ok(out.stderr.includes('info: +DWARFSTAR_WAITING'));
   assert.throws(() => session.send(' '));
   session.send('first\nline');
@@ -199,6 +205,15 @@ test('spawn failure can be recovered without leaving a phantom process', async t
   assert.equal(session.state.phase, 'stopped');
 });
 
+test('a model that fills the memory of the GPU says so, not only where it stopped', async t => {
+  const { session, dir, cwd } = await setup(t);
+  await session.start({ model: 'qwen', launcherDir: dir, cwd });
+  await stateWhen(session, s => s.phase === 'ready');
+  session.send('no-memory');
+  const { detail } = await stateWhen(session, s => s.phase === 'error');
+  assert.equal(detail, 'Exit code 1 · GPU out of memory · ds4-agent: Qwen3.8 prefill failed at token 1561');
+});
+
 test('stopping an active turn closes the old PID before a new session starts', async t => {
   const { session, dir, cwd } = await setup(t);
   const start = model => session.start({ model, launcherDir: dir, cwd });
@@ -230,6 +245,7 @@ test('native session markers survive fragmented stderr and report restore failur
   const events = [];
   session.on('nativeSaved',sha=>events.push(sha));
   session.on('nativeRestore',restored=>events.push(restored));
+  session.on('reread',({done,pictures,tokens})=>events.push([session.state.phase,done,pictures,tokens]));
   await session.start(opts);
   await stateWhen(session,s=>s.phase==='ready');
   session.send('save checkpoint');
@@ -239,7 +255,7 @@ test('native session markers survive fragmented stderr and report restore failur
   await stateWhen(session,s=>s.phase==='ready');
   await session.start({...opts,nativeSession:'b'.repeat(40)});
   await stateWhen(session,s=>s.phase==='ready');
-  assert.deepEqual(events,['a'.repeat(40),true,false]);
+  assert.deepEqual(events,['a'.repeat(40),['loading',0,1,900],['loading',1,1,900],true,false]);
 });
 
 test('a resumed chat keeps its saved context on the ring while the model starts', async t => {
@@ -420,10 +436,11 @@ test('prefill progress markers become events and stay out of diagnostics', async
   const markers = [], diagnostics = [];
   runtime.readProtocol(stream, token => markers.push(token), text => diagnostics.push(text));
   stream.write('+PROXIMA_PREF');
-  stream.write('ILL 512 8112 310\nloading weights\n+PROXIMA_PREFILL x\n');
+  stream.write('ILL 512 8112 310\nloading weights\n+PROXIMA_PREFILL x\n+PROXIMA_RE');
+  stream.write('READ 1 3 111487\n');
   stream.end();
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(markers, ['+PROXIMA_PREFILL 512 8112 310']);
+  assert.deepEqual(markers, ['+PROXIMA_PREFILL 512 8112 310', '+PROXIMA_REREAD 1 3 111487']);
   assert.deepEqual(diagnostics.join(''), 'loading weights\n+PROXIMA_PREFILL x\n');
 });
 

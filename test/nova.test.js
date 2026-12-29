@@ -35,13 +35,15 @@ test('Nova follows live steps, keeps native speed and does not replay effects fr
         await append(event('events') + event('think') + 'Controllo');
         const animation = selector => page.evaluate('getComputedStyle(document.querySelector("' + selector + '")).animationName');
         await send({ type:'activity', activity:{ kind:'thinking', since:Date.now() } });
+        assert.equal(await animation('.stat.now .doing'), 'none', 'the GPU belongs to the model');
+        await send({ type:'activity', activity:{ kind:'tool', label:'$ npm test', since:Date.now() } });
         assert.equal(await animation('.stat.now .doing'), 'nova-shine');
         assert.equal(await animation('.thinking.live .tool-label'), 'none', 'one light at a time');
         await send({ type:'activity' });
         await page.evaluate('starts.length=0');
         await append(event('/think') + run);
         await page.settled();
-        assert.equal(await animation('.running .step-mark'), 'px-halo');
+        assert.equal(await page.evaluate('getComputedStyle(document.querySelector(".running .step-mark"),"::before").animationName'), 'px-halo');
         assert.equal(await page.evaluate('getComputedStyle(document.querySelector("footer"),"::before").animationName'), 'nova-aurora');
         assert.deepEqual(await page.evaluate('starts'), ['nova-travel']);
         for (const rate of [12, 24]) await send({ type: 'usage', usage: { used: 100, capacity: 2048,
@@ -51,10 +53,10 @@ test('Nova follows live steps, keeps native speed and does not replay effects fr
         assert.equal(await page.evaluate('!!document.querySelector("#turn-stats .spark")'), true);
         await append('ok\n' + done + 'Due');
         await append(' test');
-        assert.deepEqual(await page.evaluate('starts'), ['nova-travel', 'nova-success', 'nova-line']);
+        assert.deepEqual(await page.evaluate('starts'), ['nova-travel', 'nova-success']);
         await append('\n' + run + event('done 1 b=0 err why=exit 1') + run + event('done 1 b=0 err why=interrupted'));
         await page.settled();
-        assert.deepEqual(await page.evaluate('starts'), ['nova-travel', 'nova-success', 'nova-line']);
+        assert.deepEqual(await page.evaluate('starts'), ['nova-travel', 'nova-success']);
         await send({ type: 'state', state: { phase: 'ready', model: 'deepseek' } });
         assert.equal(await page.evaluate(energy), '');
         await page.waitFor('the composer glow to fade', 'getComputedStyle(document.querySelector("footer"),"::before").opacity === "0"');
@@ -386,6 +388,118 @@ test('many files keep one row, say what they are and can all be removed and brou
         assert.equal(await page.evaluate('document.activeElement.getAttribute("aria-label")'), 'Rimuovi allegato c.png');
         await send({ type: 'state', state: { phase: 'ready', model: 'deepseek', vision: false, cwd: '/work/app' } });
         assert.match((await tray()).head, /non vede le immagini/, 'said in words, not only on hover');
+    });
+});
+
+test('a warm Mac is named while the agent works, and only then', { skip }, async () => {
+    await withPage(options, async page => {
+        const { send } = await setup(page);
+        const heat = async (thermal, phase = 'busy') => {
+            await send({ type: 'state', state: { phase, model: 'deepseek', canCancel: true } });
+            await send({ type: 'system', system: { pressure: 'normal', footprint: 1, read: 0, swap: 0, swapStart: 0, readRate: 0, throttledShare: 0, thermal } });
+            return page.evaluate('[...document.querySelectorAll("#turn-stats .stat")].filter(n => /scalda|Caldo|Surriscaldato/.test(n.textContent)).map(n => [n.textContent, n.classList.contains("warn")])');
+        };
+        assert.deepEqual(await heat('nominal'), []);
+        assert.deepEqual(await heat('fair'), [['Si scalda', false]]);
+        assert.deepEqual(await heat('fair', 'ready'), []);
+        assert.deepEqual(await heat('serious'), [['Caldo', true]]);
+    });
+});
+
+test('while the model writes nothing moves on its own, and the star turns with the words', { skip }, async () => {
+    await withPage(options, async page => {
+        await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+        const { send, append } = await setup(page);
+        await append(event('events') + event('think') + 'Penso');
+        await send({ type: 'activity', activity: { kind: 'thinking', since: Date.now() } });
+        await page.sleep(700);
+        const star = 'document.querySelector(".thinking.live .step-mark").style.getPropertyValue("--beat")';
+        const turns = new Set();
+        for (let i = 0; i < 4; i++) {
+            await append(' parola '.repeat(20));
+            await send({ type: 'usage', usage: { used: 100 + i, capacity: 2048, metrics: { stage: 'generation', generated: i, generationTps: 12 + 5 * i } } });
+            await page.settled();
+            assert.deepEqual(await page.evaluate('document.getAnimations().filter(a => a.playState === "running").map(a => a.animationName || a.transitionProperty || a.id)'), []);
+            turns.add(await page.evaluate(star));
+        }
+        assert.equal(turns.size, 4, 'the star does not keep the pace of the words');
+        assert.ok(await page.evaluate('(c => c.scrollHeight - c.clientHeight - c.scrollTop < 2)(document.getElementById("conversation"))'), 'the chat does not follow the text');
+        await append(event('/think') + run);
+        await send({ type: 'activity', activity: { kind: 'tool', label: '$ npm test', since: Date.now() } });
+        assert.equal(await page.evaluate('getComputedStyle(document.querySelector(".tool.running .step-mark"),"::before").animationName'), 'px-halo');
+        assert.equal(await page.evaluate('document.querySelector(".thinking .step-mark").style.getPropertyValue("--beat")'), '', 'a finished step keeps no beat');
+    });
+});
+
+// The star used to turn: its point left the trail and the two looked detached.
+test('the star of a running step beats without leaving its trail', { skip }, async () => {
+    await withPage(options, async page => {
+        const { append } = await setup(page);
+        await append(event('events') + run + done + run);
+        const parts = await page.evaluate(`(() => {
+            const mark = [...document.querySelectorAll('.tool.running .step-mark')].at(-1), style = part => getComputedStyle(mark, part);
+            const box = part => { const s = style(part), px = name => parseFloat(s[name]); return { x: px('left') + px('width') / 2, y: px('top') + px('height') / 2, end: px('top') + px('height') }; };
+            const shapes = [0, .5, 1].map(beat => { mark.style.setProperty('--beat', beat); return new DOMMatrix(style('::before').transform); });
+            const halo = [...document.styleSheets].flatMap(sheet => [...sheet.cssRules]).find(rule => rule.name === 'px-halo');
+            return { star: box('::before'), trail: box('::after'), turns: shapes.map(m => m.b), sizes: shapes.map(m => m.a), halo: [...halo.cssRules].map(rule => rule.cssText).join(' ') }; })()`);
+        assert.ok(Math.abs(parts.star.x - parts.trail.x) < .1, 'the trail is not on the axis of the star: ' + JSON.stringify(parts));
+        assert.ok(Math.abs(parts.star.y - parts.trail.end) < .1, 'the trail does not end in the centre of the star: ' + JSON.stringify(parts));
+        assert.deepEqual(parts.turns, [0, 0, 0], 'the star turns off its trail');
+        assert.ok(parts.sizes[0] > parts.sizes[1] && parts.sizes[1] > parts.sizes[2], 'the star does not beat');
+        assert.doesNotMatch(parts.halo, /rotate|opacity/);
+    });
+});
+
+test('a table is a table, and a line has its shape from its first letters', { skip }, async () => {
+    await withPage(options, async page => {
+        const { append } = await setup(page);
+        const read = () => page.evaluate(`[...document.querySelectorAll('article[data-message="3"] .table')].map(table => ({
+            role: table.getAttribute('role'), wide: table.getBoundingClientRect().right <= innerWidth, rows: [...table.children].map(row => [...row.children].map(cell => cell.getAttribute('role')[0] + ':' + cell.textContent)),
+            lefts: new Set([...table.children].map(row => Math.round(row.lastChild.getBoundingClientRect().left))).size }))`);
+        await append(event('events') + 'Ecco:\n\n| File | Righe |\n|:---|---:|\n| src/a.js | 4 |\n| un \\| nome | 12');
+        assert.equal(await page.evaluate('[...document.querySelectorAll("article[data-message=\\"3\\"] p")].some(p => p.offsetHeight && p.textContent.includes("|"))'), false, 'an unfinished row shows its bars');
+        await append(' |\n\nFine\n\nA | B\n-- | :-:\n1 | -\n- | -\n\n| solo | una |\n| due | righe |\n');
+        const [first, second, third] = await read();
+        assert.deepEqual(first, { role: 'table', wide: true, lefts: 1, rows: [['c:File', 'c:Righe'], ['c:src/a.js', 'c:4'], ['c:un | nome', 'c:12']] });
+        assert.deepEqual(second.rows, [['c:A', 'c:B'], ['c:1', 'c:-'], ['c:-', 'c:-']], 'a table without bars at its ends is not a table');
+        assert.deepEqual(third.rows, [['c:solo', 'c:una'], ['c:due', 'c:righe']]);
+        assert.equal(await page.evaluate('document.querySelectorAll("article[data-message=\\"3\\"] .head").length'), 2, 'rows without dashes have no head');
+        assert.equal(await page.evaluate('document.querySelector("article[data-message=\\"3\\"] .cell.end").textContent'), 'Righe');
+        const last = () => page.evaluate('(p => [p.className, p.textContent])([...document.querySelectorAll("article[data-message=\\"3\\"] .render-block > *")].at(-1))');
+        await append('- **uno');
+        assert.deepEqual(await last(), ['list-item', '•**uno']);
+        await append('** e due\n');
+        assert.deepEqual(await last(), ['list-item', '•uno e due']);
+        await append('## Tito'); assert.deepEqual(await last(), ['heading', 'Tito']);
+        await append('lo\n2'); assert.deepEqual(await last(), ['', '2']);
+        await append('. passo'); assert.deepEqual(await last(), ['list-item', '2.passo']);
+        await append('\n-5 gradi\n'); assert.deepEqual(await last(), ['', '-5 gradi']);
+        assert.equal(await page.evaluate('document.querySelectorAll("article[data-message=\\"3\\"] .table").length'), 3);
+    });
+});
+
+test('the composer has one ring of focus and a block of code one name', { skip }, async () => {
+    await withPage(options, async page => {
+        const { append } = await setup(page);
+        await page.evaluate('document.getElementById("draft").focus()');
+        assert.equal(await page.evaluate('getComputedStyle(document.getElementById("draft")).outlineStyle'), 'none');
+        await append(event('events') + '```js\n1\n```\n```css\na{}\n```\n```\nx\n```\n');
+        assert.deepEqual(await page.evaluate('[...document.querySelectorAll("article[data-message=\\"3\\"] .codehead")].map(bar => [bar.querySelector(".code-language").textContent, bar.querySelector(".code-name").textContent])'),
+            [['JS', 'JavaScript'], ['CSS', ''], ['</>', 'Codice']]);
+    });
+});
+
+test('what moves for a whole turn draws few frames and nothing blurs under the composer', { skip }, async () => {
+    await withPage(options, async page => {
+        await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
+        const { send, append } = await setup(page);
+        await append(event('events') + run);
+        await send({ type: 'activity', activity: { kind: 'tool', label: '$ npm test', since: Date.now() } });
+        await page.settled();
+        const endless = await page.evaluate('document.getAnimations().filter(a => a.effect.getTiming().iterations === Infinity).map(a => [a.animationName, getComputedStyle(a.effect.target, a.effect.pseudoElement).animationTimingFunction])');
+        assert.ok(endless.length >= 3, 'the lights of a turn are not running');
+        for (const [name, timing] of endless) assert.match(timing, /^steps\(/, name + ' draws every frame of the screen');
+        assert.equal(await page.evaluate('getComputedStyle(document.querySelector("footer")).backdropFilter'), 'none');
     });
 });
 

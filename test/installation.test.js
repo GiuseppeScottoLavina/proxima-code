@@ -6,6 +6,7 @@ const path = require('node:path');
 const os = require('node:os');
 const {directProfile, dsparkOptions, readableFolders} = require('../src/installation');
 const {AgentSession} = require('../src/runtime');
+const {fieldsFor, modelArgs} = require('../src/tuning');
 
 test('a configured binary receives the selected GGUF and shader paths in the project cwd', async t => {
     const dir = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(),'proxima config ')));
@@ -22,8 +23,20 @@ test('a configured binary receives the selected GGUF and shader paths in the pro
     const config = {get:key=>settings[key]};
     const deep = await directProfile(config,'deepseek');
     assert.ok(deep.baseArgs.includes('--ssd-streaming'));
-    assert.ok(deep.baseArgs.includes('24GB'));
+    assert.ok(deep.baseArgs.includes('32GB'));
     const profile = await directProfile(config,'qwen');
+    // What the panel calls the default is what a project without settings runs with.
+    settings.mistralModel = weights;
+    for (const model of ['qwen','deepseek','mistral']) {
+        const args = modelArgs(model, (await directProfile(config,model)).baseArgs, {});
+        const value = flag => args.includes(flag) ? args[args.lastIndexOf(flag)+1] : undefined;
+        for (const f of fieldsFor(model)) {
+            if (f.key === 'context' || f.key === 'prefill') assert.equal(Number(value(f.flag)), f.initial, model+' '+f.key);
+            if (f.key === 'mtp') assert.equal(args.filter(a=>a==='--mtp').length, f.initial, model+' '+f.key);
+            if (f.key === 'cache') assert.equal(value(f.flag), f.initial+'GB', model+' '+f.key);
+            if (f.key === 'streaming') assert.equal(args.includes('--ssd-streaming'), f.initial !== 0, model+' '+f.key);
+        }
+    }
     let output = '';
     session.on('output',e=>{if(e.stream==='stdout') output+=e.text;});
     const ready = new Promise(resolve=>session.on('state',s=>{if(s.phase==='ready') resolve();}));
@@ -31,8 +44,8 @@ test('a configured binary receives the selected GGUF and shader paths in the pro
     await ready;
     await session.stop();
     const args=output.trim().split('\n');
-    assert.deepEqual(args.slice(0,13),[dir,shader,'--metal','--model',weights,'--ctx','8192','--prefill-chunk','1024','--temp','0','--non-interactive','-sys']);
-    assert.match(args[13],/Session mode: Edit/);
+    assert.deepEqual(args.slice(0,14),[dir,shader,'--metal','--model',weights,'--ctx','32768','--prefill-chunk','512','--mtp','--temp','0','--non-interactive','-sys']);
+    assert.match(args[14],/Session mode: Edit/);
     settings.qwenModel='missing.gguf';
     await assert.rejects(directProfile(config,'qwen'),/qwenModel/);
 });

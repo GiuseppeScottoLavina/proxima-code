@@ -36,7 +36,7 @@ function panelHtml(vscode, webview, mediaUri, language = 'en', preference = 'aut
     <button id="thread-lines" type="button" hidden><span class="a"></span><span class="d"></span></button>
     <span id="turn-spinner" role="img" aria-label="${attribute(t("Working"))}" title="${attribute(t("Working"))}" hidden></span>
     <button id="history" title="${attribute(t("Chat history"))}" aria-label="${attribute(t("Chat history"))}" aria-expanded="false">${icon('M3.5 10a8.5 8.5 0 1 1 1.4 7 M3.5 4.5v5.6h5.6 M12 7.3v5l3.3 2')}</button>
-    <button id="fresh" title="${attribute(t("New chat"))}" aria-label="${attribute(t("New chat"))}"><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="M12 4.5H7a3 3 0 0 0-3 3v9.5a3 3 0 0 0 3 3h9.5a3 3 0 0 0 3-3v-5"/><path class="pencil" d="m10 14 .8-3.5 7.8-7.8a1.5 1.5 0 0 1 2.1 2.1l-7.8 7.8L10 14z"/></svg></button>
+    <button id="fresh" title="${attribute(t("New chat"))}" aria-label="${attribute(t("New chat"))}"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round"><path d="M12 4.5H7a3 3 0 0 0-3 3v9.5a3 3 0 0 0 3 3h9.5a3 3 0 0 0 3-3v-5"/><path class="pencil" d="m10 14 .8-3.5 7.8-7.8a1.5 1.5 0 0 1 2.1 2.1l-7.8 7.8L10 14z"/></svg></button>
     <button id="tune" title="${attribute(t("Model settings"))}" aria-haspopup="dialog" aria-label="${attribute(t("Model settings"))}">${icon(sliders)}</button>
     <details id="tools"><summary title="${attribute(t("Session options"))}" aria-label="${attribute(t("Session options"))}">${icon('M4 12h.01 M12 12h.01 M20 12h.01')}</summary>
         <div class="actions settings-panel">
@@ -69,8 +69,8 @@ function panelHtml(vscode, webview, mediaUri, language = 'en', preference = 'aut
                     <option value="edit" selected>${attribute(t('Edit'))}</option>
                     <option value="full">${attribute(t('Full access'))}</option>
                 </select></div>
-                <div class="menu-setting"><label for="panel-language">${attribute(t('Language'))}</label><select id="panel-language">
-                    <option value="auto"${preference==='auto' ? ' selected' : ''}>${attribute(t('Auto (VS Code)'))}</option>
+                <div class="menu-setting"><label for="panel-language">${attribute(t('Language'))}</label><select id="panel-language" title="${attribute(t('Auto follows the language of VS Code'))}">
+                    <option value="auto"${preference==='auto' ? ' selected' : ''}>${attribute(t('Auto'))}</option>
                     <option value="en"${preference==='en' ? ' selected' : ''}>English</option>
                     <option value="it"${preference==='it' ? ' selected' : ''}>Italiano</option>
                 </select></div>
@@ -119,7 +119,7 @@ function panelHtml(vscode, webview, mediaUri, language = 'en', preference = 'aut
     <div id="messages" role="log" aria-live="off" aria-label="${attribute(t("Messages"))}"></div>
     <div id="notice" role="status" hidden></div>
     <section id="issue" aria-labelledby="issue-title" hidden>
-        <div class="issue-heading"><span aria-hidden="true">ⓘ</span><strong id="issue-title"></strong><button id="issue-close" title="${attribute(t("Dismiss alert"))}" aria-label="${attribute(t("Dismiss alert"))}">×</button></div>
+        <div class="issue-heading">${icon('M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 11.5v5 M12 7.8h.01')}<strong id="issue-title"></strong><button id="issue-close" class="icon" type="button" title="${attribute(t("Dismiss alert"))}" aria-label="${attribute(t("Dismiss alert"))}">${closeIcon}</button></div>
         <p id="issue-message" role="status"></p>
         <div class="issue-actions"><button id="issue-retry" hidden>${attribute(t("Retry"))}</button><button id="issue-logs">${attribute(t("Open Diagnostics"))}</button></div>
     </section>

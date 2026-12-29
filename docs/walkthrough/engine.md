@@ -18,7 +18,7 @@ Download a GGUF file for one of the three profiles:
 | --- | --- |
 | Qwen3.8 Flash Next | Any Apple silicon Mac with enough memory for the weights |
 | DeepSeek V4 Flash | Macs with 64 GB or more; experts stream from the SSD |
-| Mistral 5 Nano | Macs with 64 GB or more; use the balanced GGUF and start at 8K context |
+| Mistral 5 Nano | Macs with 64 GB or more; use the balanced GGUF |
 
 Keep the weights on the internal SSD: DeepSeek reads experts from disk while it generates.
 

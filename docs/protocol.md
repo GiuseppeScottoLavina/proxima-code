@@ -8,7 +8,7 @@ The stock agent already provides the first two stderr markers and the stdin fram
 python3 scripts/build_interrupt.py /absolute/path/to/ds4 --patch docs/proxima-protocol.patch
 ```
 
-`docs/proxima-protocol.patch` is that diff for upstream revision `dd23541a2df726dae82fbba1cbb4fb233a6e5f02`. A weekly CI job applies the patch to the latest upstream revision and compiles it (`build_interrupt.py --check`).
+The panel protocol lives in `ds4_agent.c`. The same patch repairs and speeds up the image encoder of Mistral 5 Nano in `ds4.c` and `ds4_metal.m`; if upstream changes that code, the builder leaves those edits out and says so. `docs/proxima-protocol.patch` is the whole diff for upstream revision `c9f4f1ed436bca455439dc8662e1c5e790bb0251`. A weekly CI job applies the patch to the latest upstream revision and compiles it (`build_interrupt.py --check`).
 
 ## Channels
 
@@ -48,6 +48,7 @@ A marker is a complete line that matches exactly. The reader passes partial line
 | `+PROXIMA_SAVED <sha1>` | panel | Native snapshot saved under that ID |
 | `+PROXIMA_SAVING` | panel | A snapshot save started. It follows `WAITING`: the agent is ready, and a prompt sent now waits for the save |
 | `+PROXIMA_PREFILL <done> <total> <tok/s>` | panel | Prompt processing progress: tokens processed, tokens to process and the current rate. Sent at most four times a second and when processing completes |
+| `+PROXIMA_REREAD <done> <images> <tokens>` | panel | The session to restore has no saved state, so the agent reads it all again: images looked at so far, images in it and tokens in it. Sent at the start and after each image; `PREFILL` follows for the text |
 | `+PROXIMA_SAVE_FAILED` | panel | Snapshot failed; details on the previous stderr line |
 | `+PROXIMA_RESTORED` | panel | `PROXIMA_RESTORE_SHA` loaded |
 | `+PROXIMA_RESTORE_FAILED` | panel | Restore failed; the panel falls back to a transcript excerpt |
@@ -78,6 +79,9 @@ The panel-enabled agent writes events inline on stdout as `ESC ] 7770 ; <event> 
 | `think` | Reasoning starts: sent with its first visible character, so a round that writes no reasoning sends neither `think` nor `/think` |
 | `/think` | Reasoning ends |
 | `think-tool` | The model wrote a tool call inside its reasoning; the agent hides it and does not run it |
+| `loop` | The model was repeating a passage in its reasoning: DwarfStar closed the reasoning and the turn goes on |
+| `loop-round` | Three rounds in a row had the same reasoning, calls and results: DwarfStar asked the model to change approach |
+| `loop-stop` | The fourth round was the same too: the turn ends. The stock agent exits here; with the patch it waits for the next prompt |
 | `run <n> <tool>` | The n-th tool call of the round starts executing |
 | `done <n> b=<bytes> [measure]` | That tool call finished; its output was printed in between. `b` is the size of the result the model received. The measure is `err` for a tool error, followed by `why=<reason>` (the first line of the error, at most 48 bytes, which may contain spaces), `read=<first>-<last>` plus `part` for a partial read (read, more; a continued read also ends with `file=<name>`, at most 32 bytes, which may contain spaces), `entries=<n>` plus `more` when truncated (list), or `matches=<n>` (search). Older panels read only `done <n>` |
 | `events` | Added by the extension at the start of a reply from an event-capable agent |

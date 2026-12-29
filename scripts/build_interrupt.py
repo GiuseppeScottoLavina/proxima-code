@@ -1,5 +1,8 @@
 """Build the panel's native agent using the local Metal build, without editing ds4.
 
+It patches ds4_agent.c for the panel, and the image encoder of Mistral in ds4.c
+and ds4_metal.m. The patched copies are compiled into native/proxima-agent.
+
 Usage: build_interrupt.py /path/to/ds4 [--patch OUT.patch | --check | --test]
 With --patch, write the changes as a unified diff and skip the build.
 With --test, link the local objects and run protocol tests without a model.
@@ -335,6 +338,9 @@ replace('            agent_tool_view_image(w, &calls->v[i], &obs);\n',
             const char *result = obs.parts[obs.part_count - 1].text + (obs.image_count > before ? 0 : offset);
             agent_panel_result(panel_event, sizeof(panel_event), i + 1, "view_image", result);
             agent_panel_event(w, panel_event);
+            char *hint = obs.image_count == before ? agent_panel_path_hint(&calls->v[i]) : NULL;
+            if (hint) agent_tool_observation_puts(&obs, hint);
+            free(hint);
 """)
 replace('        char *res = agent_execute_tool_call(w, &calls->v[i]);\n',
         """        char *res = agent_execute_tool_call(w, &calls->v[i]);
@@ -444,6 +450,58 @@ replace("""    w->status.prefill_tps =
         agent_noninteractive_marker(marker);
     }
 }""")
+# A chat with pictures is saved without the state of the model, so opening it
+# looks at every picture and reads every token again. That takes minutes, and
+# the engine says nothing before the text: +PROXIMA_REREAD <pictures done>
+# <pictures> <tokens>, at the start and after each picture. PREFILL follows.
+replace("""static bool agent_read_image_session(FILE *fp, ds4_engine *engine, uint32_t total,""",
+        """static void agent_panel_reread(uint32_t done, uint32_t pictures, uint32_t tokens) {
+    if (!getenv("PROXIMA_SESSIONS")) return;
+    char marker[80];
+    snprintf(marker, sizeof(marker), "+PROXIMA_REREAD %u %u %u", done, pictures, tokens);
+    agent_noninteractive_marker(marker);
+}
+
+/* The pictures in the stream that starts here. The file stays where it was. */
+static uint32_t agent_panel_count_pictures(FILE *fp, uint32_t total) {
+    const off_t start = ftello(fp);
+    if (start < 0) return 0;
+    uint32_t pictures = 0, id, n, len;
+    for (uint32_t at = 0; at < total && agent_get_u32(fp, &id);) {
+        if (id != UINT32_MAX) {
+            at++;
+            continue;
+        }
+        if (!agent_get_u32(fp, &n) || !n || n > total - at ||
+            !agent_get_u32(fp, &len) || fseeko(fp, (off_t)len, SEEK_CUR) != 0) break;
+        at += n;
+        pictures++;
+    }
+    clearerr(fp);
+    return fseeko(fp, start, SEEK_SET) == 0 ? pictures : 0;
+}
+
+static bool agent_read_image_session(FILE *fp, ds4_engine *engine, uint32_t total,""")
+replace("""    const uint32_t vocab = ds4_engine_vocab_size(engine);
+    while ((uint32_t)tokens->len < total) {
+        uint32_t id, n, len;""", """    const uint32_t vocab = ds4_engine_vocab_size(engine);
+    const uint32_t pictures = agent_panel_count_pictures(fp, total);
+    agent_panel_reread(0, pictures, total);
+    while ((uint32_t)tokens->len < total) {
+        uint32_t id, n, len;""")
+replace("""        agent_images_append(images, span, file);
+    }
+    if (images->count && fgetc(fp) == EOF && !ferror(fp)) return true;""", """        agent_images_append(images, span, file);
+        agent_panel_reread((uint32_t)images->count, pictures, total);
+    }
+    if (images->count && fgetc(fp) == EOF && !ferror(fp)) return true;""")
+replace("""        else
+            ds4_tokenize_rendered_chat(w->engine, text, &rebuilt);
+        expected_tokens = (uint32_t)rebuilt.len;""", """        else {
+            if (expected_sha) agent_panel_reread(0, 0, hdr.tokens);
+            ds4_tokenize_rendered_chat(w->engine, text, &rebuilt);
+        }
+        expected_tokens = (uint32_t)rebuilt.len;""")
 # Reset the interrupt at submission, before the I/O thread can request cancellation.
 prefix, body = source.split("static int worker_run_turn(agent_worker *w, const char *user_text) {")
 source = prefix + "static int worker_run_turn(agent_worker *w, const char *user_text) {" + body.replace("    w->interrupt = false;\n    w->status.error[0]", "    w->status.error[0]", 1)
@@ -483,10 +541,6 @@ replace("""    if (agent_syntax_is_xml_tool_call(agent_tool_syntax_for_engine(en
         agent_append_qwen_tools(engine, tokens, tools_prompt);
     else if (agent_syntax_is_xml_tool_call(agent_tool_syntax_for_engine(engine)))
         ds4_chat_append_message(engine, tokens, "system", tools_prompt);""")
-replace("""        ds4_chat_append_message(w->engine, &w->transcript, "system", reminder);""", """        if (agent_tool_syntax_for_engine(w->engine) == AGENT_TOOL_SYNTAX_QWEN)
-            agent_append_qwen_tools(w->engine, &w->transcript, reminder);
-        else
-            ds4_chat_append_message(w->engine, &w->transcript, "system", reminder);""")
 # Qwen also quotes the marker while it reasons or explains: that is text, not a
 # call, and stopping there cut its reasoning short and ended turns with nothing
 # done. In the reasoning, and in the middle of a line of an answer, a call is
@@ -553,11 +607,7 @@ replace("""                                                     think_mode)) {
                         break;
                     }
                     model_stopped = true;
-                    /* The transcript ends with this same token. Mistral cannot
-                     * step back, so a rewind here would reread the whole chat. */
-                    if (tool_syntax != AGENT_TOOL_SYNTAX_MISTRAL5 || ti + 1 < ntok ||
-                        token != ds4_token_eos(w->engine))
-                        ds4_session_rewind(w->session, block_start + ti);
+                    ds4_session_rewind(w->session, block_start + ti);
 """)
 replace("""        agent_edit_upto_forcer upto_forcer = {0};
 """, """        agent_edit_upto_forcer upto_forcer = {0};
@@ -577,9 +627,8 @@ static int worker_close_think(agent_worker *w, int max_tokens, int *generated, d
     ds4_tokens tokens = {0};
     ds4_tokenize_rendered_chat(w->engine, "\\n</think>\\n\\n", &tokens);
     agent_trace(w, "message ended inside the reasoning: closing it and going on");
-    int rc = 0;
-    for (int i = 0; !rc && i < tokens.len && *generated < max_tokens; i++)
-        rc = worker_accept_generated_token(w, tokens.v[i], generated, t0, stream, err, err_len);
+    if (tokens.len > max_tokens - *generated) tokens.len = max_tokens - *generated;
+    int rc = worker_accept_generated_tokens(w, &tokens, generated, t0, stream, err, err_len);
     ds4_tokens_free(&tokens);
     return rc;
 }
@@ -619,29 +668,490 @@ replace("""            agent_trace(w, "sysprompt kv hit file=%s tokens=%d",
 """, """            if (getenv("PROXIMA_SESSIONS")) utimes(w->sysprompt_path, NULL); /* Recently used. */
             agent_trace(w, "sysprompt kv hit file=%s tokens=%d",
 """)
+# "old text anchor not found" costs a local model a whole round: it reads the
+# file again and writes the edit again. Say where the text is, or show the lines
+# that come closest, so the next call can be the right one.
+replace("""/* Old/new editing is intentionally conservative: exact old text must be unique.
+""", """typedef struct { const char *raw, *text; size_t raw_len, len; } agent_panel_line;
+
+static size_t agent_panel_split(const char *s, size_t n, agent_panel_line **out) {
+    size_t count = 1, k = 0;
+    for (size_t i = 0; i < n; i++) count += s[i] == '\\n';
+    agent_panel_line *v = xmalloc(count * sizeof(*v));
+    for (size_t i = 0; i < n; k++) {
+        const char *nl = memchr(s + i, '\\n', n - i);
+        size_t len = nl ? (size_t)(nl - (s + i)) : n - i, a = 0, b = len;
+        while (a < b && isspace((unsigned char)s[i + a])) a++;
+        while (b > a && isspace((unsigned char)s[i + b - 1])) b--;
+        v[k] = (agent_panel_line){s + i, s + i + a, len, b - a};
+        i += len + 1;
+    }
+    *out = v;
+    return k;
+}
+
+static void agent_panel_edit_hint(agent_buf *b, const agent_tool_call *call) {
+    const char *path = agent_tool_arg_value(call, "path");
+    const char *old = agent_tool_arg_value(call, "old");
+    if (!getenv("PROXIMA_SESSIONS") || !path || !old || !*old || strstr(old, "[upto]")) return;
+    char err[256], note[160];
+    char *data = NULL;
+    size_t len = 0, old_len = strlen(old);
+    if (agent_read_file_bytes(path, &data, &len, err, sizeof(err)) != 0) return;
+
+    int found = 0;
+    size_t line = 1, seen = 0;
+    for (size_t at = 0; at + old_len <= len;) {
+        const char *hit = agent_memmem_simple(data + at, len - at, old, old_len);
+        if (!hit) break;
+        size_t pos = (size_t)(hit - data);
+        for (; seen < pos; seen++) line += data[seen] == '\\n';
+        if (++found > 8) break;
+        snprintf(note, sizeof(note), "%s%zu", found == 1 ? "It is at lines " : ", ", line);
+        agent_buf_puts(b, note);
+        at = pos + 1;
+    }
+    if (found) {
+        agent_buf_puts(b, found > 8 ? " and more" : "");
+        agent_buf_puts(b, ". Add the lines around the one you want to old, so it matches once.\\n");
+        free(data);
+        return;
+    }
+
+    agent_panel_line *file, *want;
+    size_t nf = agent_panel_split(data, len, &file), nw = agent_panel_split(old, old_len, &want);
+    size_t best = 0, best_at = 0, solid = 0;
+    for (size_t j = 0; j < nw; j++) solid += want[j].len > 0;
+    /* Compare without indentation. Very large files are left to a read. */
+    if (nw && nf <= 40000000 / nw) {
+        for (size_t i = 0; i < nf; i++) {
+            size_t score = 0;
+            for (size_t j = 0; j < nw && i + j < nf; j++)
+                score += want[j].len && want[j].len == file[i + j].len &&
+                         !memcmp(want[j].text, file[i + j].text, want[j].len);
+            if (score > best) best = score, best_at = i;
+        }
+    }
+    /* One common line such as a brace is no evidence in a longer text. */
+    if (best && best * 3 >= solid) {
+        size_t last = best_at + nw < nf ? best_at + nw : nf;
+        if (last - best_at > 60) last = best_at + 60;
+        snprintf(note, sizeof(note), "The closest text is at lines %zu-%zu (%zu of %zu lines match apart "
+                 "from indentation). Copy old exactly from it:\\n", best_at + 1, last, best, solid);
+        agent_buf_puts(b, note);
+        size_t used = 0;
+        for (size_t i = best_at; i < last && used + file[i].raw_len < 6000; i++) {
+            agent_buf_append(b, file[i].raw, file[i].raw_len);
+            agent_buf_puts(b, "\\n");
+            used += file[i].raw_len + 1;
+        }
+    } else {
+        agent_buf_puts(b, "No similar text is in this file. Search for it or read the file before editing again.\\n");
+    }
+    free(file);
+    free(want);
+    free(data);
+}
+
+/* Old/new editing is intentionally conservative: exact old text must be unique.
+""")
+replace("""                                  &anchored, err, sizeof(err)))
+    {
+        free(data);
+        agent_buf b = {0};
+        agent_buf_puts(&b, "Tool error: ");
+        agent_buf_puts(&b, err);
+        agent_buf_puts(&b, "\\n");
+        return agent_buf_take(&b);
+""", """                                  &anchored, err, sizeof(err)))
+    {
+        free(data);
+        agent_buf b = {0};
+        agent_buf_puts(&b, "Tool error: ");
+        agent_buf_puts(&b, err);
+        agent_buf_puts(&b, "\\n");
+        agent_panel_edit_hint(&b, call);
+        return agent_buf_take(&b);
+""")
+replace("""                "edit old selector failed before new was generated");
+            agent_tool_observation_puts(&observation, "\\n");
+""", """                "edit old selector failed before new was generated");
+            agent_tool_observation_puts(&observation, "\\n");
+            agent_buf hint = {0};
+            agent_panel_edit_hint(&hint, &dsml.current);
+            if (hint.len) agent_tool_observation_puts(&observation, hint.ptr);
+            free(hint.ptr);
+""")
+# A small model often gets a name nearly right, page.png for pagina.png, and then
+# goes through the folder or gives the file up. Name what is really there: the
+# closest entries, or the part of the path that does not exist.
+replace(dispatch, r"""/* How many letters to change, add or drop to turn one name into the other. */
+static size_t agent_panel_distance(const char *a, const char *b) {
+    size_t n = strlen(a), m = strlen(b), row[129];
+    if (n > 128 || m > 128) return 128;
+    for (size_t j = 0; j <= m; j++) row[j] = j;
+    for (size_t i = 1; i <= n; i++) {
+        size_t corner = row[0];
+        row[0] = i;
+        for (size_t j = 1; j <= m; j++) {
+            size_t same = corner + (tolower((unsigned char)a[i - 1]) != tolower((unsigned char)b[j - 1]));
+            corner = row[j];
+            size_t near = row[j] < row[j - 1] ? row[j] + 1 : row[j - 1] + 1;
+            row[j] = same < near ? same : near;
+        }
+    }
+    return row[m];
+}
+
+/* The hint for a path that does not exist, or NULL. The caller frees it. */
+static char *agent_panel_path_hint(const agent_tool_call *call) {
+    const char *path = agent_tool_arg_value(call, "path");
+    struct stat st;
+    if (!getenv("PROXIMA_SESSIONS") || !path || !*path || strlen(path) >= PATH_MAX ||
+        !stat(path, &st) || errno != ENOENT) return NULL;
+    /* The first part of the path that is missing, and the folder it is not in. */
+    char dir[PATH_MAX], name[PATH_MAX];
+    size_t at = 0, end;
+    for (;;) {
+        while (path[at] == '/') at++;
+        end = at + strcspn(path + at, "/");
+        if (end == at) return NULL;
+        snprintf(name, sizeof(name), "%.*s", (int)end, path);
+        if (stat(name, &st)) break;
+        at = end;
+    }
+    snprintf(dir, sizeof(dir), "%.*s", (int)at, path);
+    snprintf(name, sizeof(name), "%.*s", (int)(end - at), path + at);
+    bool folder = path[end] == '/';
+    /* A new file has no name to correct. */
+    if (!folder && !strcmp(agent_panel_name(call), "write")) return NULL;
+    DIR *d = opendir(*dir ? dir : ".");
+    if (!d) return NULL;
+    struct { char name[256]; size_t far; } best[5];
+    size_t n = 0;
+    const char *ext = strrchr(name, '.');
+    struct dirent *de;
+    for (int seen = 0; (de = readdir(d)) && seen < 5000; seen++) {
+        const char *other = de->d_name, *its = strrchr(other, '.');
+        if ((*other == '.' && *name != '.') || !strcmp(other, ".") || !strcmp(other, "..")) continue;
+        bool plain = strlen(other) < sizeof(best[0].name);
+        for (const char *p = other; *p; p++) plain = plain && (unsigned char)*p >= 32 && *p != 127;
+        size_t far = agent_panel_distance(name, other);
+        size_t longest = strlen(name) > strlen(other) ? strlen(name) : strlen(other);
+        bool kind = !folder && ext && its && !strcasecmp(ext, its);
+        if (!plain || !(far * 2 <= longest || (kind && far < 128))) continue;
+        if (folder) {
+            char full[PATH_MAX + 256];
+            snprintf(full, sizeof(full), "%s%s", dir, other);
+            if (stat(full, &st) || !S_ISDIR(st.st_mode)) continue;
+        }
+        size_t k = n < 5 ? n++ : 5;
+        while (k && best[k - 1].far > far) {
+            if (k < 5) best[k] = best[k - 1];
+            k--;
+        }
+        if (k < 5) snprintf(best[k].name, sizeof(best[k].name), "%s", other), best[k].far = far;
+    }
+    closedir(d);
+    if (!n && !folder) return NULL;
+    agent_buf b = {0};
+    agent_buf_puts(&b, folder ? "There is no folder " : "There is no ");
+    agent_buf_puts(&b, dir);
+    agent_buf_puts(&b, name);
+    for (size_t i = 0; i < n; i++) {
+        agent_buf_puts(&b, i ? ", " : ". The closest names there: ");
+        agent_buf_puts(&b, dir);
+        agent_buf_puts(&b, best[i].name);
+    }
+    agent_buf_puts(&b, ".\n");
+    return agent_buf_take(&b);
+}
+
+static char *agent_panel_path_note(const agent_tool_call *call, char *res) {
+    char *hint = res && !strncmp(res, "Tool error", 10) ? agent_panel_path_hint(call) : NULL;
+    if (!hint) return res;
+    size_t n = strlen(res);
+    res = xrealloc(res, n + strlen(hint) + 1);
+    strcpy(res + n, hint);
+    free(hint);
+    return res;
+}
+
+""" + dispatch)
+# A small model can send the same call again and again, with the same result each
+# time. From the second time on, tell it so. A call in between starts the count
+# again, so a test run after every edit is never blamed. Polling is expected.
+replace(dispatch, r"""static uint64_t agent_panel_hash(uint64_t h, const char *s) {
+    for (; s && *s; s++) h = (h ^ (uint8_t)*s) * 1099511628211ULL;
+    return (h ^ 0xff) * 1099511628211ULL;
+}
+
+static char *agent_panel_repeat_note(const agent_tool_call *call, char *res) {
+    static uint64_t last;
+    static int times;
+    const char *name = agent_panel_name(call);
+    if (!getenv("PROXIMA_SESSIONS") || !res) return res;
+    if (!strncmp(name, "bash_st", 7) || !strcmp(name, "more")) { last = 0; return res; }
+    uint64_t h = agent_panel_hash(1469598103934665603ULL, name);
+    for (int i = 0; i < call->argc; i++)
+        h = agent_panel_hash(agent_panel_hash(h, call->args[i].name), call->args[i].value);
+    /* The header of a bash result has a job number and a time of its own. */
+    const char *body = !strcmp(name, "bash") ? strchr(res, '\n') : res;
+    h = agent_panel_hash(h, body ? body : res);
+    times = h == last ? times + 1 : 1;
+    last = h;
+    if (times < 2) return res;
+    char note[240];
+    snprintf(note, sizeof(note), "%s[This call and its result are the same as the last %d time%s. "
+             "Do not send it again: use what you have, try something different, or say what blocks you.]\n",
+             *res && res[strlen(res) - 1] != '\n' ? "\n" : "", times - 1, times > 2 ? "s" : "");
+    size_t n = strlen(res);
+    res = xrealloc(res, n + strlen(note) + 1);
+    strcpy(res + n, note);
+    return res;
+}
+
+""" + dispatch)
+# An edit that leaves a file the language cannot read is worth knowing at once,
+# not three steps later. The check only parses: it never runs the file. It is
+# silent when the file is fine, when the tool is missing and for JSX.
+replace(dispatch, r"""static char *agent_panel_syntax_note(const agent_tool_call *call, char *res) {
+    const char *name = agent_panel_name(call), *path = agent_tool_arg_value(call, "path");
+    if (!getenv("PROXIMA_SESSIONS") || !res || !path || (strcmp(name, "edit") && strcmp(name, "write")) ||
+        !strncmp(res, "Tool error", 10) || !strncmp(res, "Tool unavailable", 16)) return res;
+    static const struct { const char *ext, *tool, *check; } checks[] = {
+        {".py", "python3", "python3 -I -c 'import ast,sys\ntry: ast.parse(open(sys.argv[1],\"rb\").read())\n"
+                           "except SyntaxError as e: print(f\"line {e.lineno}: {e.msg}\")'"},
+        {".json", "python3", "python3 -I -c 'import json,sys\ntry: json.load(open(sys.argv[1],encoding=\"utf-8-sig\"))\n"
+                             "except ValueError as e: print(e)'"},
+        {".js", "node", "node --check"}, {".mjs", "node", "node --check"}, {".cjs", "node", "node --check"},
+        {".sh", "bash", "bash -n"},
+    };
+    const char *ext = strrchr(path, '.');
+    size_t k = 0, n = sizeof(checks) / sizeof(checks[0]);
+    while (k < n && (!ext || strcmp(ext, checks[k].ext))) k++;
+    if (k == n) return res;
+    char err[256], *data = NULL;
+    size_t len = 0;
+    if (agent_read_file_bytes(path, &data, &len, err, sizeof(err)) != 0) return res;
+    /* Comments are common in configuration files, and Node cannot read JSX. */
+    bool skip = len > 1024 * 1024 ||
+        (!strcmp(ext, ".json") && (agent_memmem_simple(data, len, "//", 2) || agent_memmem_simple(data, len, "/*", 2))) ||
+        (!strcmp(checks[k].tool, "node") &&
+         (agent_memmem_simple(data, len, "/>", 2) || agent_memmem_simple(data, len, "</", 2)));
+    free(data);
+    if (skip) return res;
+    agent_buf cmd = {0};
+    agent_buf_puts(&cmd, "command -v ");
+    agent_buf_puts(&cmd, checks[k].tool);
+    agent_buf_puts(&cmd, " >/dev/null || exit 0; { ");
+    agent_buf_puts(&cmd, checks[k].check);
+    agent_buf_puts(&cmd, *path == '/' ? " '" : " './");
+    for (const char *p = path; *p; p++) {
+        if (*p == '\'') agent_buf_puts(&cmd, "'\\''");
+        else agent_buf_append(&cmd, p, 1);
+    }
+    agent_buf_puts(&cmd, "'; } </dev/null 2>&1");
+    FILE *fp = popen(cmd.ptr, "r");
+    free(cmd.ptr);
+    if (!fp) return res;
+    char out[601];
+    size_t got = fread(out, 1, sizeof(out) - 1, fp);
+    while (fgetc(fp) != EOF) {}
+    pclose(fp);
+    while (got && isspace((unsigned char)out[got - 1])) got--;
+    if (!got) return res;
+    while (got && ((unsigned char)out[got] & 0xc0) == 0x80) got--;
+    agent_buf b = {0};
+    agent_buf_puts(&b, res);
+    if (b.len && b.ptr[b.len - 1] != '\n') agent_buf_puts(&b, "\n");
+    agent_buf_puts(&b, "[The file was saved, but it now has a syntax error. Fix it before going on.]\n");
+    agent_buf_append(&b, out, got);
+    agent_buf_puts(&b, "\n");
+    free(res);
+    return agent_buf_take(&b);
+}
+
+""" + dispatch)
+replace('        char *res = agent_execute_tool_call(w, &calls->v[i]);\n        agent_panel_result(',
+        '        char *res = agent_execute_tool_call(w, &calls->v[i]);\n'
+        '        /* Before our notes: they count the repeats, so no two would be the same. */\n'
+        '        agent_loop_add_result(round, calls->v[i].name, res);\n'
+        '        res = agent_panel_repeat_note(&calls->v[i],\n            agent_panel_syntax_note(&calls->v[i],\n            agent_panel_path_note(&calls->v[i], res)));\n        agent_panel_result(')
+# DwarfStar reads the result for its own guard right after the call, where our
+# notes are already in it: that reading moved above them.
+replace('        agent_loop_add_result(round, calls->v[i].name, res);\n        chatlog_tool(',
+        '        chatlog_tool(')
+# Now and then Mistral 5 Nano drops a word of another alphabet into a sentence:
+# an Arabic word in an Italian reply. DwarfStar's sampling makes it rare; this
+# leaves it to the texts that are written in that alphabet.
+replace('static int worker_sample_with_mode(', '''/* The first bytes of the letters of non-Latin alphabets, Greek left out: its
+ * letters are common in formulas. A token can hold half a letter. */
+static bool agent_panel_foreign(const char *s, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        unsigned char c = (unsigned char)s[i], d = i + 1 < n ? (unsigned char)s[i + 1] : 0;
+        if (c < 0xd0) continue;
+        if (c <= 0xdf || c == 0xe0 || (c >= 0xe3 && c <= 0xe9) || (c >= 0xeb && c <= 0xed)) return true;
+        if ((c == 0xe1 && d && d < 0xb8) || (c == 0xea && d >= 0xb0)) return true;
+        i += c >= 0xf0 ? 3 : 2;
+    }
+    return false;
+}
+
+/* Sampling sometimes drops a word of another alphabet in the middle of a
+ * sentence. Enter one only when it is what the model wants most. */
+static int agent_panel_script(agent_worker *w, int token) {
+    static int enabled = -1;
+    if (enabled < 0) enabled = getenv("PROXIMA_SESSIONS") && ds4_engine_is_mistral5(w->engine);
+    if (!enabled) return token;
+    size_t n = 0;
+    char *text = ds4_token_text(w->engine, token, &n);
+    bool foreign = text && agent_panel_foreign(text, n);
+    free(text);
+    if (!foreign) return token;
+    /* Already inside such a word, or in a text of that alphabet. */
+    for (int i = w->transcript.len - 1; i >= 0 && i >= w->transcript.len - 4; i--) {
+        text = ds4_token_text(w->engine, w->transcript.v[i], &n);
+        foreign = text && agent_panel_foreign(text, n);
+        free(text);
+        if (foreign) return token;
+    }
+    int best = ds4_session_argmax(w->session);
+    if (best != token) agent_trace(w, "foreign script token %d replaced by %d", token, best);
+    return best;
+}
+
+static int worker_sample_with_mode(''')
+replace("""    return ds4_session_sample(w->session,
+                              greedy ? 0.0f : cfg->gen.sampling.temperature,
+                              cfg->gen.sampling.top_k,
+                              greedy ? 1.0f : cfg->gen.sampling.top_p,
+                              greedy ? 0.0f : cfg->gen.sampling.min_p,
+                              rng);""", """    int token = ds4_session_sample(w->session,
+                              greedy ? 0.0f : cfg->gen.sampling.temperature,
+                              cfg->gen.sampling.top_k,
+                              greedy ? 1.0f : cfg->gen.sampling.top_p,
+                              greedy ? 0.0f : cfg->gen.sampling.min_p,
+                              rng);
+    return greedy ? token : agent_panel_script(w, token);""")
+# DwarfStar ends a reasoning that repeats itself. Say so in the panel.
+replace("""    int rc = worker_accept_generated_tokens(w, &forced, generated, t0, stream, err, err_len);
+    ds4_tokens_free(&forced);
+    return rc ? -1 : 1;""", """    int rc = worker_accept_generated_tokens(w, &forced, generated, t0, stream, err, err_len);
+    ds4_tokens_free(&forced);
+    if (!rc) agent_panel_event(w, "loop");
+    return rc ? -1 : 1;""")
+# The same for whole rounds of reasoning, calls and results. DwarfStar asks the
+# model to change approach at the third copy and gives up at the fourth with an
+# error, which ends a non-interactive agent and unloads the model: in the panel
+# only the turn ends, and the chat goes on from there.
+replace('            agent_publish_system_status(w, "Repeated reasoning and tool results. Asking the model to change approach.");',
+        '            agent_publish_system_status(w, "Repeated reasoning and tool results. Asking the model to change approach.");\n'
+        '            agent_panel_event(w, "loop-round");')
+replace('            agent_set_error(w, "Paused after the same reasoning, tool calls and results repeated despite a reminder.");',
+        """            if (getenv("PROXIMA_SESSIONS")) {
+                agent_panel_event(w, "loop-stop");
+                agent_set_status(w, AGENT_WORKER_IDLE);
+                return 0;
+            }
+            agent_set_error(w, "Paused after the same reasoning, tool calls and results repeated despite a reminder.");""")
+# Changes to the engine's image encoder for Mistral, compiled into this agent
+# only: the checkout stays as it is.
+# 1. The batched BF16 product keeps its input in half precision, which ends at
+#    65504. In the last layer one patch of a large picture, such as a
+#    screenshot, can exceed it: the patch turned into NaN and view_image failed.
+#    Multiply a sixteenth and scale back; a power of two keeps the digits.
+# 2. The attention shares its tiles (vision_attention.metal), and the products
+#    before and after the layers run on the GPU. On an M1 Max a 1040x1720
+#    screenshot takes 16 seconds instead of 40.
+kernel = (Path(__file__).resolve().parent / 'vision_attention.metal').read_text()
+literal = '\n'.join('        "' + line.replace('\\', '\\\\').replace('"', '\\"') + '\\n"' for line in kernel.splitlines())
+ENGINE = {
+    'ds4.c': [
+        ("""             ds4_gpu_swiglu_tensor(gate, gate, up, ff, 0.0f, 1.0f) &&
+             M5_VIS_MM(q, gate, ffn_down) && ds4_gpu_add_tensor(x, x, q, n);""",
+         """             ds4_gpu_swiglu_tensor(gate, gate, up, ff, 0.0f, 0.0625f) &&
+             M5_VIS_MM(q, gate, ffn_down) &&
+             ds4_gpu_add_tensor(q, q, q, n) && ds4_gpu_add_tensor(q, q, q, n) &&
+             ds4_gpu_add_tensor(q, q, q, n) && ds4_gpu_add_tensor(q, q, q, n) &&
+             ds4_gpu_add_tensor(x, x, q, n);"""),
+        ('static int mistral5_vision_encode_image(\n', """static void m5_vis_mm(const ds4_model *vm, const ds4_tensor *w, const float *x, float *y,
+                      uint32_t rows, bool gpu) {
+#ifdef DS4_HAS_MISTRAL5_GPU
+    if (gpu && w->type == DS4_TENSOR_BF16 && w->ndim == 2 && rows > 8u) {
+        const uint64_t in = (uint64_t)rows * w->dim[0] * sizeof(float);
+        const uint64_t out = (uint64_t)rows * w->dim[1] * sizeof(float);
+        ds4_gpu_tensor *a = ds4_gpu_tensor_alloc(in), *b = ds4_gpu_tensor_alloc(out);
+        const bool ok = a && b && ds4_gpu_tensor_write(a, 0, x, in) &&
+            ds4_gpu_glm53_matmul_bf16(b, vm->map, vm->size, w->abs_offset,
+                                      (uint32_t)w->dim[0], (uint32_t)w->dim[1], a, rows) &&
+            ds4_gpu_tensor_read(b, 0, y, out);
+        ds4_gpu_tensor_free(a);
+        ds4_gpu_tensor_free(b);
+        if (ok) return;
+    }
+#else
+    (void)gpu;
+#endif
+    m5_vis_mm_mt(vm, w, x, y, rows);
+}
+
+static int mistral5_vision_encode_image(
+"""),
+        ('    m5_vis_mm_mt(vm, vw->patch_conv, patches, h, Np);', '    m5_vis_mm(vm, vw->patch_conv, patches, h, Np, gpu);'),
+        ('    m5_vis_mm_mt(vm, vw->patch_merger, merged_in, merged, Nm);', '    m5_vis_mm(vm, vw->patch_merger, merged_in, merged, Nm, gpu);'),
+        ('    m5_vis_mm_mt(vm, vw->proj0_w, merged, p0, Nm);', '    m5_vis_mm(vm, vw->proj0_w, merged, p0, Nm, gpu);'),
+        ('    m5_vis_mm_mt(vm, vw->proj2_w, p0, p2, Nm);', '    m5_vis_mm(vm, vw->proj2_w, p0, p2, Nm, gpu);'),
+    ],
+    'ds4_metal.m': [
+        ('loaded_path, loaded];\n    }\n    return source;', 'loaded_path, loaded];\n    }\n    [source appendString:@""\n' + literal + '];\n    return source;'),
+        ('    "kernel_m5_vis_attend",', '    "kernel_proxima_m5_vis_attend",'),
+        ('m5_dispatch(M5_K_VIS_ATTEND, &args, sizeof(args), b, 4, grid, MTLSizeMake(32,1,1));',
+         'm5_dispatch(M5_K_VIS_ATTEND, &args, sizeof(args), b, 4,\n                    MTLSizeMake((rows + 31u) / 32u, heads, 1), MTLSizeMake(128,1,1));'),
+    ],
+}
+# Not a reason to stop: a new revision may have repaired or moved this code.
+files = {'ds4_agent.c': (original, source)}
+engine = {name: (root/name).read_text() for name in ENGINE}
+if all(engine[name].count(old) == 1 for name, edits in ENGINE.items() for old, _ in edits):
+    for name, edits in ENGINE.items():
+        text = engine[name]
+        for old, new in edits:
+            text = text.replace(old, new)
+        files[name] = (engine[name], text)
+else:
+    print('Note: the image encoder of Mistral changed upstream; the changes to it were left out. Check that a large screenshot opens.', file=sys.stderr)
 if '--patch' in sys.argv:
     out = Path(sys.argv[sys.argv.index('--patch') + 1])
-    out.write_text(''.join(difflib.unified_diff(original.splitlines(True), source.splitlines(True),
-                                                'a/ds4_agent.c', 'b/ds4_agent.c')))
+    out.write_text(''.join(line for name, (old, new) in sorted(files.items())
+                           for line in difflib.unified_diff(old.splitlines(True), new.splitlines(True), 'a/' + name, 'b/' + name)))
     print(out)
     sys.exit(0)
 commands = subprocess.check_output(['make','-nB','ds4-agent'],cwd=root,text=True).splitlines()
 with TemporaryDirectory(dir=target.parent) as folder:
-    src = Path(folder)/'panel.c'
-    obj = Path(folder)/'panel.o'
-    src.write_text(source)
-    compile_cmd, = [shlex.split(line) for line in commands if line.endswith(' -o ds4_agent.o ds4_agent.c')]
+    objects = {}
+    jobs = []
+    for name, (_, text) in files.items():
+        src = Path(folder)/('panel-' + name)
+        src.write_text(text)
+        stem = name.rsplit('.', 1)[0]
+        command, = [shlex.split(line) for line in commands if line.endswith(f' -o {stem}.o {name}')]
+        if name == 'ds4_agent.c' and '--test' in sys.argv:
+            (Path(folder)/'panel.c').write_text(text)
+            src = Path(__file__).resolve().parents[1] / 'test' / 'companion.c'
+            command[-3:-3] = ['-Wno-unused-function','-I',folder]
+        objects[stem + '.o'] = str(Path(folder)/('panel-' + stem + '.o'))
+        jobs.append(command[:-2]+[objects[stem + '.o'],str(src),'-I',str(root)])
     link_cmd, = [shlex.split(line) for line in commands if ' -o ds4-agent ds4_agent.o ' in line]
-    if '--test' in sys.argv:
-        src = Path(__file__).resolve().parents[1] / 'test' / 'companion.c'
-        compile_cmd[-3:-3] = ['-Wno-unused-function','-I',folder]
-    subprocess.run(compile_cmd[:-2]+[str(obj),str(src),'-I',str(root)],cwd=root,check=True)
+    running = [subprocess.Popen(job,cwd=root) for job in jobs]
+    if any([job.wait() for job in running]):
+        sys.exit('The patched source does not compile')
     if '--check' in sys.argv:
         print('Panel patch applies and compiles against', root)
         sys.exit(0)
     binary = Path(folder) / target.name
     link_cmd[link_cmd.index('ds4-agent')] = str(binary)
-    link_cmd[link_cmd.index('ds4_agent.o')] = str(obj)
+    link_cmd = [objects.get(part, part) for part in link_cmd]
     subprocess.run(link_cmd,cwd=root,check=True)
     if '--test' in sys.argv:
         subprocess.run([str(binary)], cwd=folder, check=True)
