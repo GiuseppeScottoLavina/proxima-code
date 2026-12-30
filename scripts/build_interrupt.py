@@ -169,11 +169,23 @@ static bool agent_panel_new_chat(agent_worker *w, bool save) {
     return true;
 }
 
+/* The size of a chat that a summary makes smaller. Its recent part stays word
+ * for word, so in a shorter one there is nothing to gain from minutes of work.
+ * The rule is the one DwarfStar has for a summary in the middle of a call. */
+static int agent_panel_compact_from(agent_worker *w) {
+    const int ctx = agent_worker_effective_ctx_size(w);
+    ds4_tokens sys = {0};
+    agent_worker_build_cached_prefix(w, &sys);
+    const int from = sys.len + agent_compact_summary_budget(ctx) + 2 * agent_compact_tail_budget(ctx) + 256;
+    ds4_tokens_free(&sys);
+    return from;
+}
+
 /* The chat summarized now, as the engine does by itself when its context is
  * full. The state changes here and not when the worker wakes up: until then an
  * idle agent would say that it is ready. */
 static void agent_panel_compact(agent_worker *w) {
-    if (!agent_worker_has_user_session(w)) return;
+    if (!agent_worker_has_user_session(w) || w->transcript.len <= agent_panel_compact_from(w)) return;
     pthread_mutex_lock(&w->mu);
     w->status.state = AGENT_WORKER_COMPACTING;
     w->compact_requested = true;
@@ -211,7 +223,6 @@ replace('    bool one_shot_submitted = false;',
         agent_noninteractive_marker("+PROXIMA_EVENTS_SUPPORTED");
         agent_noninteractive_marker("+PROXIMA_SUBMIT_SUPPORTED");
         agent_noninteractive_marker("+PROXIMA_NEW_SUPPORTED");
-        agent_noninteractive_marker("+PROXIMA_COMPACT_SUPPORTED");
         agent_noninteractive_marker("+PROXIMA_ROUNDS_SUPPORTED");
         agent_panel_files_init(&worker);
     }
@@ -222,6 +233,8 @@ replace('        if (one_shot && !one_shot_submitted && initialized) {',
             /* The engine can take a smaller batch than asked, or choose it. */
             char chunk[48];
             snprintf(chunk, sizeof(chunk), "+PROXIMA_CHUNK %d", ds4_session_prefill_cap(worker.session));
+            agent_noninteractive_marker(chunk);
+            snprintf(chunk, sizeof(chunk), "+PROXIMA_COMPACT_FROM %d", agent_panel_compact_from(&worker));
             agent_noninteractive_marker(chunk);
             const char *sha = getenv("PROXIMA_RESTORE_SHA");
             if (sha && sha[0]) {

@@ -26,7 +26,7 @@ A prompt is the UTF-8 text the panel writes in one call, followed by `\n`. The s
 | Byte | Meaning | Requires |
 | --- | --- | --- |
 | `0x03` | Interrupt the current turn and drop queued prompts | `+PROXIMA_CANCEL_SUPPORTED` |
-| `0x1a` | Summarize the chat now, as the engine does by itself when the context is full. `0x03` stops it and leaves the chat as it was | `+PROXIMA_COMPACT_SUPPORTED`, and the agent idle |
+| `0x1a` | Summarize the chat now, as the engine does by itself when the context is full. `0x03` stops it and leaves the chat as it was | `+PROXIMA_COMPACT_FROM`, and the agent idle |
 | `0x1c` | Start an empty chat in the loaded model. The agent saves the current one, stops its background commands and goes back to the system prompt | `+PROXIMA_NEW_SUPPORTED`, and the agent idle |
 | `0x1d` | End the prompt now instead of after 200 ms of quiet | `+PROXIMA_SUBMIT_SUPPORTED` |
 | `0x1f` | Allow the pending permission request | a pending `+PROXIMA_APPROVAL` |
@@ -50,8 +50,8 @@ A marker is a complete line that matches exactly. The reader passes partial line
 | `+PROXIMA_NEW_SUPPORTED` | panel | `0x1c` opens an empty chat without a new process |
 | `+PROXIMA_NEW` | panel | The session is empty again; `WAITING` follows |
 | `+PROXIMA_NEW_FAILED` | panel | The session could not be emptied, or the agent was busy; the panel starts a new process |
-| `+PROXIMA_COMPACT_SUPPORTED` | panel | `0x1a` summarizes the chat on request |
-| `+PROXIMA_COMPACTED <before> <after>` | panel | The answer to `0x1a`, before the `WAITING` that follows: tokens in the chat before and after. The same number twice means that nothing changed: there was nothing to summarize, it was interrupted or it failed |
+| `+PROXIMA_COMPACT_FROM <tokens>` | panel | `0x1a` summarizes the chat on request, once it is longer than this. The recent part of a chat stays word for word, so a summary of a shorter one frees nothing. Sent once before the first `WAITING` |
+| `+PROXIMA_COMPACTED <before> <after>` | panel | The answer to `0x1a`, before the `WAITING` that follows: tokens in the chat before and after. The same number twice means that nothing changed: the chat is too short, the summary was interrupted or it failed |
 | `+PROXIMA_ROUNDS_SUPPORTED` | panel | The agent reports each finished round with the marker below |
 | `+PROXIMA_ROUND <round> <prompt> <cached> <prefill ms> <generated> <generation ms>` | panel | One piece of generated text ended: tokens in the prompt, tokens of it the model still had, time to read the others, tokens written and time to write them. A compaction can cut a round in two pieces; an interrupted prefill reports 0 tokens written. It always comes before the `WAITING` of its turn |
 | `+PROXIMA_CHUNK <tokens>` | panel | The prefill chunk the session really uses, sent once before the first `WAITING` |

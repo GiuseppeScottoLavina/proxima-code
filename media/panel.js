@@ -3362,9 +3362,12 @@
         head.append(text, menuNode('b','',u ? percent + '%' : ''));
         const bar = u && el('div','menu-gauge');
         if (bar) { const part = el('i'); part.style.width = percent + '%'; bar.dataset.level = percent>=90 ? 'high' : percent>=70 ? 'mid' : 'low'; bar.append(part); }
-        fill($('context-menu'), head, bar, menuFoot(t('When it fills up, the agent summarizes the chat by itself and goes on.'),
-            active() && state.canCompact && menuButton('compact', t('Summarize now'), () => { closeMenu(true); post('command',{name:'/compact'}); },
-                {disabled:state.phase!=='ready' || !!state.pending}),
+        // A summary keeps the recent part word for word: in a short chat it frees nothing.
+        const from = active() && state.compactFrom, short = from && (!u || u.used <= from);
+        fill($('context-menu'), head, bar, menuFoot(t('When it fills up, the agent summarizes the chat by itself and goes on.') +
+            (short ? ' ' + t('Doing it now helps from') + ' ' + num(Math.ceil(from / 1000) * 1000) + ' ' + t('tokens') + '.' : from ? ' ' + t('Doing it now takes a minute or more.') : ''),
+            from && menuButton('compact', t('Summarize now'), () => { closeMenu(true); post('command',{name:'/compact'}); },
+                {disabled:short || state.phase!=='ready' || !!state.pending}),
             menuButton('fresh', t('New chat'), () => { closeMenu(true); post('fresh'); }, {disabled:modeLocked()})));
     }
 

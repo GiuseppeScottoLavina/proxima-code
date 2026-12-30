@@ -92,7 +92,7 @@ function fakeAgent() {
   marker('+PROXIMA_MODE_SUPPORTED');
   // A new chat without a new process, for an agent that knows how.
   if (process.env.FAKE_NEW) marker('+PROXIMA_NEW_SUPPORTED');
-  if (process.env.FAKE_NEW) marker('+PROXIMA_COMPACT_SUPPORTED');
+  if (process.env.FAKE_NEW) marker('+PROXIMA_COMPACT_FROM 5000');
   // The panel hands back the sha of a session it saved. Whether the engine has
   // it is what decides the context the ring may show, so a test can ask for the
   // restore to fail.

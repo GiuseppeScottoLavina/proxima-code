@@ -633,7 +633,7 @@ function activate(context) {
     });
     session.on('compacted', ({before, after, stopped})=>{
         log.appendLine('Chat summarized on request: '+before+' to '+after+' tokens in '+Math.round((Date.now()-(compacting?.since || Date.now()))/1000)+' s');
-        if (after===before) { showNotice(t(stopped ? 'Summary stopped. The chat is as it was.' : 'There is nothing to summarize yet.')); return; }
+        if (after===before) { showNotice(t(stopped ? 'Summary stopped. The chat is as it was, and the model reads it again with your next message.' : 'This chat is still short: a summary would free nothing.')); return; }
         // A row of its own in the chat, like the one of a summary during a turn.
         assistantId = undefined;
         append('assistant', '\x1b]7770;events\x07\x1b]7770;compacted '+before+' '+after+'\x07');
@@ -961,9 +961,9 @@ function activate(context) {
     /** Free the context now, without waiting until it is full. */
     async function compactChat() {
         await diffTask;
-        const { phase, canCompact } = session.state;
+        const { phase, compactFrom } = session.state;
         if (terminal || phase!=='ready') throw Error(t('The model can summarize the chat when it is ready.'));
-        if (!canCompact) throw Error(t('Rebuild the companion agent to summarize a chat on request.'));
+        if (!compactFrom) throw Error(t('Rebuild the companion agent to summarize a chat on request.'));
         compacting = {since:Date.now()};
         if (!session.compact()) compacting = undefined;
         publishActivity();

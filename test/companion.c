@@ -563,8 +563,14 @@ static void check_compact(agent_worker *w) {
     agent_panel_compact(w);
     AGENT_TEST_ASSERT(worker_is_idle(w) && !w->compact_requested); /* Nothing was said yet. */
     w->user_activity = true;
+    const int from = agent_panel_compact_from(w), before = w->transcript.len;
+    AGENT_TEST_ASSERT(from > 456 && before < from);
+    agent_panel_compact(w);
+    AGENT_TEST_ASSERT(worker_is_idle(w) && !w->compact_requested); /* Too short to gain. */
+    while (w->transcript.len <= from) ds4_tokens_push(&w->transcript, 900);
     agent_panel_compact(w);
     AGENT_TEST_ASSERT(!worker_is_idle(w) && worker_take_compact_requested(w));
+    w->transcript.len = before;
     w->initialized = initialized;
     w->user_activity = activity;
     w->status.state = state;

@@ -39,7 +39,6 @@ const NEW_SUPPORTED = '+PROXIMA_NEW_SUPPORTED';
 const NEW_CHAT = '+PROXIMA_NEW';
 const NEW_FAILED = '+PROXIMA_NEW_FAILED';
 const ROUNDS_SUPPORTED = '+PROXIMA_ROUNDS_SUPPORTED';
-const COMPACT_SUPPORTED = '+PROXIMA_COMPACT_SUPPORTED';
 const LEGACY_WEB_APPROVAL = '+PROXIMA_WEB_APPROVAL';
 const APPROVAL = '+PROXIMA_APPROVAL ';
 const APPROVAL_PAYLOAD = /^[a-z][a-z0-9.-]{0,47} (?:[a-f0-9]{2}){1,255}$/;
@@ -50,14 +49,15 @@ const PREFILL = '+PROXIMA_PREFILL ';
 const REREAD = '+PROXIMA_REREAD ';
 const ROUND = '+PROXIMA_ROUND ';
 const CHUNK = '+PROXIMA_CHUNK ';
+const COMPACT_FROM = '+PROXIMA_COMPACT_FROM ';
 const COMPACTED = '+PROXIMA_COMPACTED ';
 // Markers followed by whole numbers, and how many.
-const NUMBERS = Object.freeze({ [PREFILL]: 3, [REREAD]: 3, [ROUND]: 6, [CHUNK]: 1, [COMPACTED]: 2 });
+const NUMBERS = Object.freeze({ [PREFILL]: 3, [REREAD]: 3, [ROUND]: 6, [CHUNK]: 1, [COMPACT_FROM]: 1, [COMPACTED]: 2 });
 const isNumbers = token => Object.entries(NUMBERS).some(([name, count]) => token.startsWith(name) &&
   new RegExp('^\\d{1,9}(?: \\d{1,9}){' + (count - 1) + '}$').test(token.slice(name.length)));
 const mayBeNumbers = line => Object.entries(NUMBERS).some(([name, count]) => name.startsWith(line) ||
   (line.startsWith(name) && line.length <= name.length + count * 10 && /^[\d ]*\r?$/.test(line.slice(name.length))));
-const markers = [WAITING, QUEUED, CANCEL_SUPPORTED, CANCEL_ACK, RESTORED, RESTORE_FAILED, SAVE_FAILED, SAVING, QUEUE_SUPPORTED, MODE_SUPPORTED, EVENTS_SUPPORTED, SUBMIT_SUPPORTED, NEW_SUPPORTED, NEW_CHAT, NEW_FAILED, ROUNDS_SUPPORTED, COMPACT_SUPPORTED, LEGACY_WEB_APPROVAL];
+const markers = [WAITING, QUEUED, CANCEL_SUPPORTED, CANCEL_ACK, RESTORED, RESTORE_FAILED, SAVE_FAILED, SAVING, QUEUE_SUPPORTED, MODE_SUPPORTED, EVENTS_SUPPORTED, SUBMIT_SUPPORTED, NEW_SUPPORTED, NEW_CHAT, NEW_FAILED, ROUNDS_SUPPORTED, LEGACY_WEB_APPROVAL];
 
 // Preserve diagnostic chunks, including unterminated progress lines. Only buffer
 // a possible control marker at the beginning of a stderr line.
@@ -332,7 +332,7 @@ class AgentSession extends EventEmitter {
   _phase(phase, detail) {
     const { model, cwd, mode } = this.state;
     const pid = this.record?.child.pid || null;
-    this.state = { model, cwd, mode, pid, phase, canCancel:Boolean(this.record?.canCancel), canQueue:Boolean(this.record?.canQueue), canEvents:Boolean(this.record?.canEvents), canNew:Boolean(this.record?.canNew), canCompact:Boolean(this.record?.canCompact), compacting:Boolean(this.record?.compacting), queued:Boolean(this.record?.queued), ...(this.record?.usage ? {usage:this.record.usage} : {}), ...(detail ? { detail } : {}) };
+    this.state = { model, cwd, mode, pid, phase, canCancel:Boolean(this.record?.canCancel), canQueue:Boolean(this.record?.canQueue), canEvents:Boolean(this.record?.canEvents), canNew:Boolean(this.record?.canNew), compactFrom:this.record?.compactFrom, compacting:Boolean(this.record?.compacting), queued:Boolean(this.record?.queued), ...(this.record?.usage ? {usage:this.record.usage} : {}), ...(detail ? { detail } : {}) };
     this.emit('state', this.state);
   }
 
@@ -437,7 +437,7 @@ class AgentSession extends EventEmitter {
         if (record.stopping) return;
         if (token === ROUNDS_SUPPORTED) { record.canRounds = true; return; }
         if (token === NEW_SUPPORTED) { record.canNew = true; return; }
-        if (token === COMPACT_SUPPORTED) { record.canCompact = true; return; }
+        if (token.startsWith(COMPACT_FROM)) { record.compactFrom = Number(token.slice(COMPACT_FROM.length)); return; }
         if (token.startsWith(COMPACTED)) {
           const [before, after] = token.slice(COMPACTED.length).split(' ').map(Number);
           if (record.compacting) this.emit('compacted', { before, after, stopped:Boolean(record.cancelRequested) });
@@ -585,7 +585,7 @@ class AgentSession extends EventEmitter {
    */
   compact() {
     const record = this.record;
-    if (this.state.phase !== 'ready' || !record?.canCompact || record.opening || !record.child.stdin.writable) return false;
+    if (this.state.phase !== 'ready' || !record?.compactFrom || record.opening || !record.child.stdin.writable) return false;
     record.compacting = true;
     record.beginTurn?.();
     this._phase('busy');

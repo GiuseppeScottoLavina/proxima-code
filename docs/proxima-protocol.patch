@@ -1633,7 +1633,7 @@
  }
  
  static int agent_read_stdin_available(agent_input_buf *in, bool *eof) {
-@@ -14088,11 +15053,86 @@
+@@ -14088,11 +15053,97 @@
   * stdin protocol: announce readiness on stderr, collect bytes until stdin has
   * been quiet for 200 ms, submit that buffer as one prompt, and keep reading so
   * later input can be queued while the model is still working. */
@@ -1676,11 +1676,23 @@
 +    return true;
 +}
 +
++/* The size of a chat that a summary makes smaller. Its recent part stays word
++ * for word, so in a shorter one there is nothing to gain from minutes of work.
++ * The rule is the one DwarfStar has for a summary in the middle of a call. */
++static int agent_panel_compact_from(agent_worker *w) {
++    const int ctx = agent_worker_effective_ctx_size(w);
++    ds4_tokens sys = {0};
++    agent_worker_build_cached_prefix(w, &sys);
++    const int from = sys.len + agent_compact_summary_budget(ctx) + 2 * agent_compact_tail_budget(ctx) + 256;
++    ds4_tokens_free(&sys);
++    return from;
++}
++
 +/* The chat summarized now, as the engine does by itself when its context is
 + * full. The state changes here and not when the worker wakes up: until then an
 + * idle agent would say that it is ready. */
 +static void agent_panel_compact(agent_worker *w) {
-+    if (!agent_worker_has_user_session(w)) return;
++    if (!agent_worker_has_user_session(w) || w->transcript.len <= agent_panel_compact_from(w)) return;
 +    pthread_mutex_lock(&w->mu);
 +    w->status.state = AGENT_WORKER_COMPACTING;
 +    w->compact_requested = true;
@@ -1713,14 +1725,13 @@
 +        agent_noninteractive_marker("+PROXIMA_EVENTS_SUPPORTED");
 +        agent_noninteractive_marker("+PROXIMA_SUBMIT_SUPPORTED");
 +        agent_noninteractive_marker("+PROXIMA_NEW_SUPPORTED");
-+        agent_noninteractive_marker("+PROXIMA_COMPACT_SUPPORTED");
 +        agent_noninteractive_marker("+PROXIMA_ROUNDS_SUPPORTED");
 +        agent_panel_files_init(&worker);
 +    }
      bool one_shot_submitted = false;
      bool stdin_eof = false;
      bool waiting_announced = false;
-@@ -14116,6 +15156,24 @@
+@@ -14116,6 +15167,26 @@
          bool initialized = worker_is_initialized(&worker, NULL);
          bool idle = worker_is_idle(&worker);
  
@@ -1729,6 +1740,8 @@
 +            /* The engine can take a smaller batch than asked, or choose it. */
 +            char chunk[48];
 +            snprintf(chunk, sizeof(chunk), "+PROXIMA_CHUNK %d", ds4_session_prefill_cap(worker.session));
++            agent_noninteractive_marker(chunk);
++            snprintf(chunk, sizeof(chunk), "+PROXIMA_COMPACT_FROM %d", agent_panel_compact_from(&worker));
 +            agent_noninteractive_marker(chunk);
 +            const char *sha = getenv("PROXIMA_RESTORE_SHA");
 +            if (sha && sha[0]) {
@@ -1745,7 +1758,7 @@
          if (one_shot && !one_shot_submitted && initialized) {
              if (worker_submit(&worker, cfg->gen.prompt))
                  one_shot_submitted = true;
-@@ -14136,7 +15194,24 @@
+@@ -14136,7 +15207,24 @@
          if (!one_shot && initialized && idle && !queue.len &&
              input.len == 0 && !stdin_eof && !waiting_announced)
          {
@@ -1770,7 +1783,7 @@
              waiting_announced = true;
          }
  
-@@ -14170,10 +15245,63 @@
+@@ -14170,10 +15258,63 @@
                  rc = 1;
                  break;
              }
@@ -1834,7 +1847,7 @@
          }
  
          char *out = NULL;
-@@ -14186,6 +15314,23 @@
+@@ -14186,6 +15327,23 @@
          }
          free(out);
  
@@ -1858,7 +1871,7 @@
          if (worker_take_queued_user_drain_request(&worker)) {
              char *queued = agent_prompt_queue_take_all(&queue);
              worker_answer_queued_user_drain(&worker, queued);
-@@ -14203,7 +15348,9 @@
+@@ -14203,7 +15361,9 @@
          {
              char *prompt = agent_input_buf_take(&input);
              if (worker_is_idle(&worker) && queue.len == 0) {
@@ -1869,7 +1882,7 @@
                      agent_prompt_queue_push(&queue, prompt);
                      agent_noninteractive_marker("+DWARFSTAR_QUEUED");
                  }
-@@ -14217,8 +15364,11 @@
+@@ -14217,8 +15377,11 @@
  
          if (one_shot && one_shot_submitted && worker_is_idle(&worker)) break;
          if (!one_shot && stdin_eof && input.len == 0 &&

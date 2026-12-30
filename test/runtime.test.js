@@ -39,7 +39,7 @@ if (process.env.PROXIMA_RESTORE_SHA) {
     ? '+PROXIMA_RESTORED\n' : '+PROXIMA_RESTORE_FAILED\n');
 }
 if (process.env.FAKE_NEW) stderr.write('+PROXIMA_NEW_SUPPORTED\n+PROXIMA_ROUNDS_SUPPORTED\n+PROXIMA_CHUNK 2048\n');
-if (process.env.FAKE_COMPACT) stderr.write('+PROXIMA_COMPACT_SUPPORTED\n');
+if (process.env.FAKE_COMPACT) stderr.write('+PROXIMA_COMPACT_FROM 5000\n');
 if (args.includes('--trace')) {
   // The context trace the panel reads for its ring, written on fd 3.
   const fs = require('node:fs');
@@ -353,10 +353,11 @@ test('a summary on request keeps the session busy until it is done', async t => 
   const seen = [];
   session.on('compacted',value=>seen.push([session.state.phase,value]));
   const start = async env => { await session.start({model:'qwen',launcherDir:dir,cwd,env}); return stateWhen(session,s=>s.phase==='ready'); };
-  assert.equal((await start({})).canCompact,false);
+  assert.equal((await start({})).compactFrom,undefined);
   assert.equal(session.compact(),false,'an agent without the command');
   assert.equal(session.state.phase,'ready');
-  const {pid} = await start({FAKE_COMPACT:'800'});
+  const {pid,compactFrom} = await start({FAKE_COMPACT:'800'});
+  assert.equal(compactFrom,5000);
   assert.equal(session.compact(),true);
   assert.deepEqual([session.state.phase,session.state.compacting],['busy',true]);
   assert.equal(session.compact(),false);
