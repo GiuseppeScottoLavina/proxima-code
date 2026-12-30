@@ -38,6 +38,7 @@ if (process.env.PROXIMA_RESTORE_SHA) {
   stderr.write(process.env.PROXIMA_RESTORE_SHA === 'a'.repeat(40)
     ? '+PROXIMA_RESTORED\n' : '+PROXIMA_RESTORE_FAILED\n');
 }
+if (process.env.FAKE_NEW) stderr.write('+PROXIMA_NEW_SUPPORTED\n+PROXIMA_ROUNDS_SUPPORTED\n+PROXIMA_CHUNK 2048\n');
 if (args.includes('--trace')) {
   // The context trace the panel reads for its ring, written on fd 3.
   const fs = require('node:fs');
@@ -52,6 +53,19 @@ process.stdin.on('data', text => {
   if (text.includes('\x1d')) { stderr.write('submit-now\n'); text = text.replace(/\x1d/g, ''); }
   if (text.includes('\x03')) {
     stderr.write(WAITING+'\n+PROXIMA_CANCEL_ACK\n'+WAITING+'\n');
+    return;
+  }
+  if (text === '\x1c') {
+    const answer = process.env.FAKE_NEW === 'ok' ? '+PROXIMA_SAVED ' + 'c'.repeat(40) + '\n+PROXIMA_NEW\n' : '+PROXIMA_NEW_FAILED\n';
+    if (process.env.FAKE_NEW === 'die') process.exit(0);
+    if (process.env.FAKE_NEW === 'slow') return;
+    stderr.write(answer.slice(0, 55));
+    setTimeout(() => stderr.write(answer.slice(55) + WAITING + '\n'), 15);
+    return;
+  }
+  if (text.startsWith('rounds')) {
+    stderr.write('+PROXIMA_ROUND 0 5000 4000 1200 7 350\n+PROXIMA_ROUND 1 5100 5007 90 30');
+    setTimeout(() => stderr.write('0 9000\n' + WAITING + '\n'), 15);
     return;
   }
   if (text.startsWith('no-memory')) {
@@ -277,6 +291,69 @@ test('a resumed chat keeps its saved context on the ring while the model starts'
   await stateWhen(session,s=>s.phase==='ready');
   await new Promise(r=>setTimeout(r,200));
   assert.equal(samples.at(-1).used, 150);
+});
+
+test('a new chat opens in the running process, after the chat before it is saved', async t => {
+  const {session,dir,cwd} = await setup(t);
+  const seen = [];
+  for (const event of ['nativeSaved','usage','chunk']) session.on(event, value => seen.push([event, value]));
+  await session.start({model:'qwen',launcherDir:dir,cwd,measureContext:true,env:{FAKE_NEW:'ok'}});
+  const {pid, canNew} = await stateWhen(session,s=>s.phase==='ready');
+  assert.equal(canNew,true);
+  assert.deepEqual(seen.find(([event])=>event==='chunk'),['chunk',2048]);
+  await new Promise(r=>setTimeout(r,150));
+  seen.length = 0;
+  for (let i = 0; i < 10; i++) {
+    const opening = session.newChat();
+    // Nothing reaches the agent while it changes chat.
+    assert.equal(session.state.phase,'busy');
+    assert.throws(()=>session.send('too early'),/ready/);
+    assert.throws(()=>session.enqueue('too early'),/queued prompt/);
+    assert.equal(session.interrupt(),false);
+    assert.equal(await session.newChat(),false);
+    const opened = await opening;
+    assert.ok(opened);
+    assert.equal(session.state.phase,'busy');
+    opened.ready();
+    assert.equal(session.state.phase,'ready');
+    assert.equal(session.state.pid,pid);
+  }
+  assert.equal(seen.filter(([event])=>event==='nativeSaved').length,10);
+  assert.deepEqual(seen.filter(([event])=>event==='usage').at(-1)[1],{used:150,capacity:8192});
+  session.send('after');
+  assert.equal((await stateWhen(session,s=>s.phase==='ready')).pid,pid);
+});
+
+test('a new chat that cannot open says so and never hangs', async t => {
+  const {session,dir,cwd} = await setup(t);
+  const start = async env => { await session.start({model:'qwen',launcherDir:dir,cwd,env}); await stateWhen(session,s=>s.phase==='ready'); };
+  await start({});
+  assert.equal(await session.newChat(),false,'an agent without the command');
+  assert.equal(session.state.phase,'ready');
+  await start({FAKE_NEW:'fail'});
+  assert.equal(await session.newChat(),false);
+  assert.equal(session.state.phase,'ready');
+  await start({FAKE_NEW:'die'});
+  assert.equal(await session.newChat(),false);
+  await start({FAKE_NEW:'slow'});
+  const waiting = session.newChat();
+  await session.stop();
+  assert.equal(await waiting,false,'a stop ends the wait');
+});
+
+test('rounds arrive before the end of the turn, whole', async t => {
+  const {session,dir,cwd} = await setup(t);
+  const seen = [];
+  session.on('round',round=>seen.push([session.state.phase,round]));
+  await session.start({model:'qwen',launcherDir:dir,cwd,env:{FAKE_NEW:'ok'}});
+  await stateWhen(session,s=>s.phase==='ready');
+  session.send('rounds');
+  await stateWhen(session,s=>s.phase==='ready');
+  assert.deepEqual(seen,[
+    ['busy',{round:0,prompt:5000,cached:4000,prefillMs:1200,generated:7,generationMs:350}],
+    ['busy',{round:1,prompt:5100,cached:5007,prefillMs:90,generated:300,generationMs:9000}]
+  ]);
+  assert.throws(()=>session.send('a control \x1c byte'),/Invalid/);
 });
 
 test('a busy session forwards one queued prompt and keeps the process alive', async t => {
@@ -529,4 +606,46 @@ test('system prompt caches keep the most recent and touch no other file', async 
     assert.deepEqual(fs.readdirSync(dir).sort(), [...others, name(4), name(5)].sort());
     await pruneSystemCaches(path.join(dir, 'missing'));
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('pictures kept for the encoder stay within their quota and their month', async () => {
+  const fs = require('node:fs'), path = require('node:path');
+  const { pruneSystemCaches } = require('../src/runtime');
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'proxima-pictures-'));
+  try {
+    const name = n => 'vision.proxima-' + String(n).padStart(40, '0') + '.emb';
+    const now = Date.now() / 1000, day = 86400;
+    const add = (file, age) => { fs.writeFileSync(path.join(dir, file), 'x'.repeat(100)); fs.utimesSync(path.join(dir, file), now - age, now - age); };
+    const others = ['a'.repeat(40) + '.kv', 'a'.repeat(40) + '.proxima-state', 'vision.mine.emb'];
+    for (const file of others) add(file, 400 * day);
+    for (let n = 1; n <= 5; n++) add(name(n), n * 60);
+    add(name(6), 31 * day);
+    add(name(7) + '.tmp.aB3xYz', 31 * day);
+    await pruneSystemCaches(dir, 2, 10000);
+    assert.deepEqual(fs.readdirSync(dir).sort(), [...others, ...[1, 2, 3, 4, 5].map(name)].sort());
+    await pruneSystemCaches(dir, 2, 250);
+    assert.deepEqual(fs.readdirSync(dir).sort(), [...others, name(1), name(2)].sort());
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('the saved session of one chat goes, and only that', async () => {
+  const fs = require('node:fs'), path = require('node:path');
+  const { removeNativeSession } = require('../src/runtime');
+  const dir = fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'proxima-native-'));
+  try {
+    const a = 'a'.repeat(40), b = 'b'.repeat(40);
+    for (const file of [a + '.kv', a + '.proxima-state', b + '.kv', 'sysprompt.kv']) fs.writeFileSync(path.join(dir, file), '');
+    for (const wrong of [undefined, '', '../' + a, a.slice(1), a + 'a']) await removeNativeSession(wrong, dir);
+    assert.equal(fs.readdirSync(dir).length, 4);
+    await removeNativeSession(a, dir);
+    assert.deepEqual(fs.readdirSync(dir).sort(), [b + '.kv', 'sysprompt.kv']);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('the note about a changed mode carries the rules that hold now', () => {
+  const { modeNote } = require('../src/runtime');
+  assert.match(modeNote('edit', false), /^\[The session mode changed\.[\s\S]*Session mode: Edit\. You can write only inside the project[\s\S]*\]\n\n$/);
+  assert.match(modeNote('plan', false, true), /Session mode: Plan\. Only read, more, list, search and view_image work/);
+  assert.match(modeNote('full', false), /Full access/);
+  assert.match(modeNote('full', true), /stays read-only/);
 });

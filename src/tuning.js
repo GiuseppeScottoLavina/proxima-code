@@ -9,9 +9,12 @@ function fieldsFor(model) {
     // Qwen in memory writes nearly twice as fast with MTP; with SSD streaming
     // MTP gains little and reads prompts slower. DeepSeek reads twice as fast
     // in chunks of 2048 as in chunks of 512, and its context costs little.
+    /** @type {any[]} */
     const fields = [
         {key:'context', title:'Context window · tokens', flag:'--ctx', initial:mistral?131072:qwen?32768:65536, choices:[8192,12288,16384,24576,32768,65536,131072,...(qwen?[196608,262144]:[])]},
-        {key:'prefill', title:'Prefill chunk · tokens', flag:'--prefill-chunk', initial:qwen?512:2048, choices:[256,512,1024,2048]},
+        // Without the flag the engine picks Nano's chunk itself: 2048 in memory,
+        // 4096 when the experts stream from the SSD, less when it does not fit.
+        {key:'prefill', title:'Prefill chunk · tokens', flag:'--prefill-chunk', initial:mistral?0:qwen?512:2048, choices:[...(mistral?[0]:[]),256,512,1024,2048], ...(mistral?{labels:{0:'Automatic'}}:{})},
         {key:'power', title:'GPU power · %', flag:'--power', initial:100, choices:qwen?[100]:[50,75,90,100]}
     ];
     if (qwen || mistral) fields.push({key:"mtp", title:"Multi-token prediction (MTP)", flag:"--mtp", initial:1, choices:[0,1], labels:{0:"Disabled",1:"Enabled"}});

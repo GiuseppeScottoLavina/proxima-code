@@ -5,7 +5,7 @@ const test = require('node:test');
 const fs = require('node:fs/promises');
 const os = require('node:os');
 const path = require('node:path');
-const { checkpoint, loadHistory, messageText, renameCheckpoint, recentTranscript, savedContext } = require('../src/history');
+const { checkpoint, loadHistory, messageText, renameCheckpoint, recentTranscript, savedContext, savedMemory } = require('../src/history');
 
 test('chat resume bounds large transcripts and keeps the latest Unicode text', () => {
     const messages = [
@@ -108,4 +108,17 @@ test('a saved chat gives back the context it was left with, and an old file give
     assert.equal(savedContext({ id, nativeSession: session, context: { used: 'many', capacity: 8192 } }), undefined);
     assert.equal(savedContext({ id, nativeSession: session, context: { used: 5000 } }), undefined);
     assert.equal(savedContext(undefined), undefined);
+});
+
+test('a saved chat knows how much of it the saved session covers', () => {
+    const sha = 'a'.repeat(40), messages = [1, 2, 3, 4].map(id => ({ id, role: 'user', text: 'x' }));
+    const context = { used: 10, capacity: 100 };
+    assert.deepEqual(savedMemory({ nativeSession: sha, nativeMessages: 2, nativeMode: 'plan', context, messages }),
+        { sha, count: 2, told: 'plan', usage: context });
+    // A file of an older version, and numbers that cannot be right, cover it all.
+    for (const nativeMessages of [undefined, -1, 5, 1.5, '2'])
+        assert.equal(savedMemory({ nativeSession: sha, nativeMessages, messages }).count, 4);
+    assert.equal(savedMemory({ nativeSession: sha, messages }).told, undefined);
+    assert.equal(savedMemory({ nativeMessages: 2, messages }), undefined);
+    assert.equal(savedMemory(undefined), undefined);
 });

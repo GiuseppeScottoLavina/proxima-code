@@ -14,6 +14,7 @@ const { TextDecoder } = require('node:util');
 const MAX_UNTRACKED_BYTES = 1024 * 1024;
 const MAX_TEXT_BYTES = 1024 * 1024;
 const MAX_CHANGES = 400;
+const MAX_BATCH_BYTES = 32 * 1024 * 1024;
 const TIMEOUT_MS = 15000;
 const binaryExtension = /\.(?:gguf|safetensors|pt|pth|onnx|npy|npz|bin|exe|dll|so|dylib|o|a|class|pyc|wasm|pak|zip|gz|bz2|xz|7z|tar|vsix|jar|pdf|png|jpe?g|gif|ico|webp|avif|heic|mp[34]|mov|mkv|wav|woff2?|ttf|otf|sqlite3?|db|dmg)$/i;
 
@@ -81,11 +82,32 @@ function text(buffer) {
     try { return decoder.decode(buffer); } catch { return undefined; }
 }
 
-// Submodule entries and other non-blobs yield undefined, marking the
-// comparison partial instead of failing it.
-async function blob(cwd, tree, relativePath) {
-    try { return text(await git(cwd, ['cat-file', 'blob', tree + ':./' + relativePath], { encoding: 'buffer' })); }
-    catch { return undefined; }
+// The texts of these objects, by name, from two Git processes however many
+// files a turn changed. Submodule entries, other non-blobs, binary files and
+// very large ones are missing from the result, which marks the comparison
+// partial instead of failing it.
+async function blobs(cwd, names) {
+    const texts = new Map(), sizes = [];
+    if (!names.size) return texts;
+    const listed = await git(cwd, ['cat-file', '--batch-check'], { input: [...names].join('\n') + '\n' });
+    for (const line of listed.split('\n')) {
+        const [name, type, size] = line.split(' ');
+        if (type === 'blob' && Number(size) <= MAX_TEXT_BYTES) sizes.push([name, Number(size)]);
+    }
+    while (sizes.length) {
+        const batch = [];
+        for (let total = 0; sizes.length && total <= MAX_BATCH_BYTES; total += batch.at(-1)[1]) batch.push(sizes.shift());
+        const data = await git(cwd, ['cat-file', '--batch'], { encoding: 'buffer', input: batch.map(([name]) => name).join('\n') + '\n' });
+        let at = 0;
+        for (const [name, size] of batch) {
+            const start = data.indexOf(10, at) + 1; // After "<name> blob <size>".
+            if (!start || data.toString('latin1', at, start - 1) !== name + ' blob ' + size) throw Error('Git returned an unexpected object.');
+            const content = text(data.subarray(start, start + size));
+            if (content !== undefined) texts.set(name, content);
+            at = start + size + 1;
+        }
+    }
+    return texts;
 }
 
 async function compareGit(before) {
@@ -94,14 +116,19 @@ async function compareGit(before) {
     let partial = before.partial || after.partial;
     const changes = [];
     if (after.tree === before.tree) return { changes, partial };
-    const fields = (await git(before.root, ['diff-tree', '-r', '-z', '--no-renames', '--name-status', '--relative', before.tree, after.tree]))
+    const fields = (await git(before.root, ['diff-tree', '-r', '-z', '--no-renames', '--raw', '--no-abbrev', '--relative', before.tree, after.tree]))
         .split('\0').filter(Boolean);
+    const found = [];
     for (let i = 0; i + 1 < fields.length; i += 2) {
-        const status = fields[i][0], relativePath = fields[i + 1];
-        if (changes.length >= MAX_CHANGES) { partial = true; break; }
-        const kind = status === 'A' ? 'created' : status === 'D' ? 'deleted' : 'modified';
-        const oldText = kind === 'created' ? '' : await blob(before.root, before.tree, relativePath);
-        const newText = kind === 'deleted' ? '' : await blob(before.root, after.tree, relativePath);
+        if (found.length >= MAX_CHANGES) { partial = true; break; }
+        const [, , oldName, newName, status] = fields[i].split(' ');
+        found.push({ oldName, newName, relativePath: fields[i + 1], kind: status[0] === 'A' ? 'created' : status[0] === 'D' ? 'deleted' : 'modified' });
+    }
+    const texts = await blobs(before.root, new Set(found.flatMap(({ kind, oldName, newName }) =>
+        [...(kind === 'created' ? [] : [oldName]), ...(kind === 'deleted' ? [] : [newName])])));
+    for (const { oldName, newName, relativePath, kind } of found) {
+        const oldText = kind === 'created' ? '' : texts.get(oldName);
+        const newText = kind === 'deleted' ? '' : texts.get(newName);
         if (oldText === undefined || newText === undefined) { partial = true; continue; }
         if (oldText === newText) continue; // Mode-only change.
         changes.push({ relativePath, before: oldText, after: newText, kind });

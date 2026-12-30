@@ -8,6 +8,9 @@ const EVENT_PREFIX = '\x1b]7770;';
 const EVENT = /\x1b\]7770;([^\x07\x1b]{1,90})\x07/g;
 const TOOL_PREFIX = '🛠️ ';
 const MAX_LABEL = 90;
+// Tools that leave the project as it was. A command, and a job left in the
+// background by one, can change anything.
+const READ_ONLY = new Set(['read', 'more', 'list', 'search', 'view_image', 'google_search', 'visit_page']);
 
 // Keep panel events, drop every other terminal control sequence, and hold back
 // an event or escape sequence that is split across two chunks.
@@ -129,7 +132,12 @@ class TurnActivity {
         this.lastRun = 0;
         this.running = 0;
         this.toolStarted = 0;
-        this.stats = { started: 0, firstOutput: 0, tools: 0, rounds: new Map() };
+        this.toolName = '';
+        // True once a tool that can change files has run; whoever compares the
+        // files sets it back.
+        this.wrote = false;
+        this.stats = { started: 0, firstOutput: 0, tools: 0, toolMs: 0, rounds: 0, lastRound: -1, tokens: 0, live: undefined,
+            readMs: 0, readTokens: 0, writeMs: 0, prompt: undefined, cached: undefined };
     }
 
     begin(kind = 'prefill') {
@@ -167,10 +175,13 @@ class TurnActivity {
                 this.inTool = true;
                 this.stats.tools++;
                 this.toolStarted = this.now();
+                this.toolName = match[2];
                 this.set({ kind: 'tool', label: this.headers[index - 1] || match[2] });
             } else if ((match = /^done (\d+)(?: |$)/.exec(event)) && Number(match[1]) === this.running) {
                 this.running = 0;
                 this.inTool = false;
+                this.stats.toolMs += this.now() - this.toolStarted;
+                if (!READ_ONLY.has(this.toolName)) this.wrote = true;
                 log.push('Tool ' + match[1] + ' (' + (this.current?.label || 'tool') + '): ' + Math.round(this.now() - this.toolStarted) + ' ms');
                 this.set({ kind: 'results' });
             }
@@ -205,27 +216,56 @@ class TurnActivity {
             this.set({ kind: 'results' });
         } else if (metrics.stage === 'generation') {
             this.inTool = false;
-            if (typeof metrics.generated === 'number') this.stats.rounds.set(metrics.round, metrics.generated);
+            if (typeof metrics.generated === 'number') this.stats.live = { round: metrics.round, generated: metrics.generated };
             if (!this.thinking && ['prefill', 'results'].includes(this.current?.kind)) this.set({ kind: this.thinking ? 'thinking' : 'writing' });
-        } else if (metrics.stage === 'finished' && typeof metrics.generated === 'number') {
-            this.stats.rounds.set(metrics.round, metrics.generated);
         } else if (metrics.stage === 'compacting') {
             this.set({ kind: 'compacting' });
         }
     }
 
+    /**
+     * One finished piece of generated text. A round that a compaction cuts in
+     * two sends two, so they add up. `at` comes with the trace of an older
+     * agent: a piece from before this turn began is not part of it.
+     * @returns {boolean} whether this turn counted it
+     */
+    round({ round, prompt, cached, prefillMs, generated, generationMs, at }) {
+        const stats = this.stats;
+        if (!stats.started || (at !== undefined && at < stats.started)) return false;
+        // How much of the chat the model still had when the turn began.
+        if (!stats.rounds++) { stats.prompt = prompt; stats.cached = cached; }
+        stats.lastRound = round;
+        stats.tokens += generated;
+        stats.readMs += prefillMs;
+        stats.readTokens += Math.max(0, prompt - cached);
+        stats.writeMs += generationMs;
+        return true;
+    }
+
     summary() {
-        const { started, firstOutput, tools, rounds } = this.stats;
+        const { started, firstOutput, tools, toolMs, tokens, live, lastRound, rounds, readMs, readTokens, writeMs, prompt, cached } = this.stats;
         if (!started) return undefined;
-        let tokens = 0;
-        for (const count of rounds.values()) tokens += count;
         return {
             duration: this.now() - started,
             firstOutput: firstOutput ? firstOutput - started : undefined,
             tools,
-            tokens
+            // A process that ends in the middle of a round never reports it.
+            tokens: tokens + (live && live.round > lastRound ? live.generated : 0),
+            ...(rounds ? { phases: { readMs, readTokens, writeMs, toolMs, prompt, cached } } : {})
         };
     }
+}
+
+/**
+ * A finished turn in one line of the log: what it took, and where the time went.
+ * @param {{duration: number, firstOutput?: number, tools: number, tokens: number, phases?: any}} summary
+ */
+function turnText({ duration, firstOutput, tools, tokens, phases: p }) {
+    const s = ms => (ms / 1000).toFixed(1) + ' s';
+    const rate = (count, ms) => count > 0 && ms > 0 ? ' (' + (count * 1000 / ms).toFixed(1) + ' tok/s)' : '';
+    return s(duration) + ', first output ' + (firstOutput === undefined ? '-' : s(firstOutput)) + ', ' + tools + ' tools, ' + tokens + ' tokens' + (p ?
+        ', read ' + p.readTokens + ' tokens in ' + s(p.readMs) + rate(p.readTokens, p.readMs) + ', wrote for ' + s(p.writeMs) + rate(tokens, p.writeMs) +
+        ', tools ' + s(p.toolMs) + (p.prompt > 0 ? ', already in memory ' + p.cached + '/' + p.prompt : '') : '');
 }
 
 /**
@@ -239,4 +279,4 @@ function stopText({ chat, saved, off }) {
     return 'Model stopped, but the session was not saved. The chat is kept, and the next start continues from its recent text.';
 }
 
-module.exports = { stopText, StreamParser, TurnActivity, visibleText, excerptText, answerText, toolOutput, EVENT_PREFIX };
+module.exports = { stopText, turnText, StreamParser, TurnActivity, visibleText, excerptText, answerText, toolOutput, EVENT_PREFIX };

@@ -11,7 +11,7 @@ const SLASH_COMMANDS = Object.freeze([
     ['/file', 'Attach files from your Mac'],
     ['/commit', 'Commit the files of the last turn'],
     ['/rewind', 'Take the files back to the start of an earlier turn'],
-    ['/clear', 'Start the session again with an empty chat'],
+    ['/clear', 'Start an empty chat'],
     ['/reset', 'Close this session and restart the model'],
     ['/help', 'List the commands']
 ]);

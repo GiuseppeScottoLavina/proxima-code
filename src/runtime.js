@@ -35,16 +35,27 @@ const QUEUE_SUPPORTED = '+PROXIMA_QUEUE_SUPPORTED';
 const EVENTS_SUPPORTED = '+PROXIMA_EVENTS_SUPPORTED';
 const SUBMIT_SUPPORTED = '+PROXIMA_SUBMIT_SUPPORTED';
 const SAVING = '+PROXIMA_SAVING';
+const NEW_SUPPORTED = '+PROXIMA_NEW_SUPPORTED';
+const NEW_CHAT = '+PROXIMA_NEW';
+const NEW_FAILED = '+PROXIMA_NEW_FAILED';
+const ROUNDS_SUPPORTED = '+PROXIMA_ROUNDS_SUPPORTED';
 const LEGACY_WEB_APPROVAL = '+PROXIMA_WEB_APPROVAL';
 const APPROVAL = '+PROXIMA_APPROVAL ';
 const APPROVAL_PAYLOAD = /^[a-z][a-z0-9.-]{0,47} (?:[a-f0-9]{2}){1,255}$/;
 const APPROVAL_PREFIX = /^[a-z][a-z0-9.-]{0,47}(?: [a-f0-9]{0,510}\r?)?$/;
-const INVALID_INPUT = /[\0\x03\x1d\x1e\x1f]/;
+const INVALID_INPUT = /[\0\x03\x1c\x1d\x1e\x1f]/;
 const SAVED = '+PROXIMA_SAVED ';
 const PREFILL = '+PROXIMA_PREFILL ';
-const PREFILL_PAYLOAD = /^\d{1,9} \d{1,9} \d{1,9}$/;
 const REREAD = '+PROXIMA_REREAD ';
-const markers = [WAITING, QUEUED, CANCEL_SUPPORTED, CANCEL_ACK, RESTORED, RESTORE_FAILED, SAVE_FAILED, SAVING, QUEUE_SUPPORTED, MODE_SUPPORTED, EVENTS_SUPPORTED, SUBMIT_SUPPORTED, LEGACY_WEB_APPROVAL];
+const ROUND = '+PROXIMA_ROUND ';
+const CHUNK = '+PROXIMA_CHUNK ';
+// Markers followed by whole numbers, and how many.
+const NUMBERS = Object.freeze({ [PREFILL]: 3, [REREAD]: 3, [ROUND]: 6, [CHUNK]: 1 });
+const isNumbers = token => Object.entries(NUMBERS).some(([name, count]) => token.startsWith(name) &&
+  new RegExp('^\\d{1,9}(?: \\d{1,9}){' + (count - 1) + '}$').test(token.slice(name.length)));
+const mayBeNumbers = line => Object.entries(NUMBERS).some(([name, count]) => name.startsWith(line) ||
+  (line.startsWith(name) && line.length <= name.length + count * 10 && /^[\d ]*\r?$/.test(line.slice(name.length))));
+const markers = [WAITING, QUEUED, CANCEL_SUPPORTED, CANCEL_ACK, RESTORED, RESTORE_FAILED, SAVE_FAILED, SAVING, QUEUE_SUPPORTED, MODE_SUPPORTED, EVENTS_SUPPORTED, SUBMIT_SUPPORTED, NEW_SUPPORTED, NEW_CHAT, NEW_FAILED, ROUNDS_SUPPORTED, LEGACY_WEB_APPROVAL];
 
 // Preserve diagnostic chunks, including unterminated progress lines. Only buffer
 // a possible control marker at the beginning of a stderr line.
@@ -61,7 +72,7 @@ function readProtocol(stream, marker, diagnostic) {
         if (markers.includes(token) ||
             (token.startsWith(SAVED) && /^[a-f0-9]{40}$/.test(token.slice(SAVED.length))) ||
             (token.startsWith(APPROVAL) && APPROVAL_PAYLOAD.test(token.slice(APPROVAL.length))) ||
-            [PREFILL, REREAD].some(name => token.startsWith(name) && PREFILL_PAYLOAD.test(token.slice(name.length)))) {
+            isNumbers(token)) {
           marker(token);
           continue;
         }
@@ -71,7 +82,7 @@ function readProtocol(stream, marker, diagnostic) {
             APPROVAL.startsWith(line) ||
             (line.startsWith(APPROVAL) && APPROVAL_PREFIX.test(line.slice(APPROVAL.length))) ||
             SAVED.startsWith(line) || (line.startsWith(SAVED) && /^[a-f0-9]{0,40}\r?$/.test(line.slice(SAVED.length))) ||
-            [PREFILL, REREAD].some(name => name.startsWith(line) || (line.startsWith(name) && /^[\d ]{0,29}\r?$/.test(line.slice(name.length)))))) {
+            mayBeNumbers(line))) {
         prefix = line;
       } else {
         diagnostic(line);
@@ -228,6 +239,15 @@ function sessionRules(mode, protectedRoot, intro, vision) {
   return intro + ' Session mode: Edit. You can write only inside the project and temporary folders.' + offline + ' Do not retry network steps or diagnose the network: say what needs the network or files outside the project and ask the user to switch Session mode to Full access.';
 }
 /**
+ * A chat keeps the system text it began with, also when it is opened again in
+ * another mode. This tells the model what holds now, once.
+ * @param {string} mode @param {boolean} protectedRoot @param {boolean} [vision]
+ */
+function modeNote(mode, protectedRoot, vision) {
+  return '[The session mode changed. This replaces what the start of the conversation says about it.' +
+    sessionRules(mode, protectedRoot, '', vision) + ']\n\n';
+}
+/**
  * @param {string} executable @param {string[]} args
  * @param {{protectedRoot?: string, mode?: string, cwd?: string, home?: string, readable?: string[]}} [options]
  *   `readable` hides the rest of the user's home from file reads: only the
@@ -265,17 +285,32 @@ function launchCommand(executable, args, { protectedRoot, mode = 'full', cwd, ho
 
 // The agent keeps the system prompt it has read, one file for each model, mode
 // and set of instructions. The ones not used for longest go first.
+// It also keeps what the encoder made of each picture, 10 to 40 MB for one, so
+// that a chat with pictures opens without encoding them again: up to 1 GiB, and
+// for a month after the last use. Only files with our own names are touched.
 const SYSTEM_CACHE = /^sysprompt\.proxima-[0-9a-f]{16}\.kv$/;
-async function pruneSystemCaches(dir = path.join(os.homedir(), '.ds4', 'kvcache'), keep = 6) {
+const VISION_CACHE = /^vision\.proxima-[0-9a-f]{40}\.emb(?:\.tmp\.\w{6})?$/;
+const VISION_BYTES = 2 ** 30, VISION_AGE = 30 * 24 * 60 * 60 * 1000;
+const nativeDir = () => path.join(os.homedir(), '.ds4', 'kvcache');
+async function pruneSystemCaches(dir = nativeDir(), keep = 6, visionBytes = VISION_BYTES) {
   const fs = require('node:fs/promises');
-  const files = [];
+  const prompts = [], pictures = [];
   for (const name of await fs.readdir(dir).catch(() => [])) {
-    if (!SYSTEM_CACHE.test(name)) continue;
-    const info = await fs.lstat(path.join(dir, name)).catch(() => undefined);
-    if (info?.isFile()) files.push({ name, used: info.mtimeMs });
+    const list = SYSTEM_CACHE.test(name) ? prompts : VISION_CACHE.test(name) ? pictures : undefined;
+    const info = list && await fs.lstat(path.join(dir, name)).catch(() => undefined);
+    if (info?.isFile()) list.push({ name, used: info.mtimeMs, size: info.size });
   }
-  files.sort((a, b) => b.used - a.used);
-  for (const { name } of files.slice(keep)) await fs.unlink(path.join(dir, name)).catch(() => {});
+  const newest = (a, b) => b.used - a.used;
+  let total = 0;
+  const old = pictures.sort(newest).filter(file => (total += file.size) > visionBytes || Date.now() - file.used > VISION_AGE);
+  for (const { name } of [...prompts.sort(newest).slice(keep), ...old]) await fs.unlink(path.join(dir, name)).catch(() => {});
+}
+
+/** Remove what the agent saved of one chat: its session, and its state when it has pictures. */
+async function removeNativeSession(sha, dir = nativeDir()) {
+  if (!/^[a-f0-9]{40}$/.test(sha || '')) return;
+  for (const suffix of ['.kv', '.proxima-state'])
+    await require('node:fs/promises').rm(path.join(dir, sha + suffix), { force: true }).catch(() => {});
 }
 
 class AgentSession extends EventEmitter {
@@ -295,7 +330,7 @@ class AgentSession extends EventEmitter {
   _phase(phase, detail) {
     const { model, cwd, mode } = this.state;
     const pid = this.record?.child.pid || null;
-    this.state = { model, cwd, mode, pid, phase, canCancel:Boolean(this.record?.canCancel), canQueue:Boolean(this.record?.canQueue), canEvents:Boolean(this.record?.canEvents), queued:Boolean(this.record?.queued), ...(this.record?.usage ? {usage:this.record.usage} : {}), ...(detail ? { detail } : {}) };
+    this.state = { model, cwd, mode, pid, phase, canCancel:Boolean(this.record?.canCancel), canQueue:Boolean(this.record?.canQueue), canEvents:Boolean(this.record?.canEvents), canNew:Boolean(this.record?.canNew), queued:Boolean(this.record?.queued), ...(this.record?.usage ? {usage:this.record.usage} : {}), ...(detail ? { detail } : {}) };
     this.emit('state', this.state);
   }
 
@@ -363,9 +398,14 @@ class AgentSession extends EventEmitter {
             this.state = {...this.state, usage};
             this.emit('usage', usage);
           }
-        }, savedUsage);
+        }, savedUsage, round => {
+          // An agent that reports its rounds on stderr has them in order with
+          // the end of the turn. The trace is another pipe, which can be late.
+          if (this.record === record && !record.canRounds) this.emit('round', round);
+        });
         record.beginTurn = observer.beginTurn;
         record.contextRestored = observer.restored;
+        record.contextEmptied = observer.emptied;
       }
       this._phase('loading');
       const spawned = new Promise((resolve, reject) => {
@@ -387,7 +427,20 @@ class AgentSession extends EventEmitter {
           if (!record.stopping) this.emit('prefill', { done, total, rate });
           return;
         }
+        if (token.startsWith(ROUND)) {
+          const [round, prompt, cached, prefillMs, generated, generationMs] = token.slice(ROUND.length).split(' ').map(Number);
+          this.emit('round', { round, prompt, cached, prefillMs, generated, generationMs });
+          return;
+        }
         if (record.stopping) return;
+        if (token === ROUNDS_SUPPORTED) { record.canRounds = true; return; }
+        if (token === NEW_SUPPORTED) { record.canNew = true; return; }
+        if (token === NEW_CHAT || token === NEW_FAILED) {
+          if (token === NEW_CHAT) record.contextEmptied?.();
+          if (record.opening) record.opening.opened = token === NEW_CHAT;
+          return;
+        }
+        if (token.startsWith(CHUNK)) { this.emit('chunk', Number(token.slice(CHUNK.length))); return; }
         if (token.startsWith(REREAD)) {
           const [done, pictures, tokens] = token.slice(REREAD.length).split(' ').map(Number);
           this.emit('reread', { done, pictures, tokens });
@@ -428,6 +481,9 @@ class AgentSession extends EventEmitter {
             return;
           }
           if (record.awaitingQueue) return;
+          // Ready again after a new chat: whoever asked for it says so, once
+          // the chat on the screen is the new one too.
+          if (record.opening) { record.opening.settle(record.opening.opened === true); return; }
           record.approval?.();
           record.cancelRequested = false;
           record.queued = false;
@@ -459,6 +515,7 @@ class AgentSession extends EventEmitter {
             this._phase('error', [reason, full && 'GPU out of memory', lastLine].filter(Boolean).join(' · '));
           }
         }
+        record.opening?.settle(false);
         resolveEnded(); // A failed spawn closes without an exit event.
         resolveClosed();
       });
@@ -478,7 +535,7 @@ class AgentSession extends EventEmitter {
 
   enqueue(text) {
     const record = this.record;
-    if (this.state.phase!=='busy' || !record?.canQueue || record.queued || record.cancelRequested)
+    if (this.state.phase!=='busy' || !record?.canQueue || record.queued || record.cancelRequested || record.opening)
       throw Error('The agent cannot accept another queued prompt.');
     if (typeof text !== 'string' || !text.trim() || INVALID_INPUT.test(text)) throw Error('Invalid message.');
     record.queued = true;
@@ -487,9 +544,33 @@ class AgentSession extends EventEmitter {
     this._phase('busy');
   }
 
+  /**
+   * An empty chat in the model that is already loaded. The agent saves the chat
+   * it leaves, forgets it and starts again from its system prompt. Resolves to
+   * false when it cannot: the caller then starts the model again. Until
+   * `ready()` is called the session stays busy, so nothing can be sent to the
+   * new chat while the old one is still on the screen.
+   * @returns {Promise<false | {ready: () => void}>}
+   */
+  async newChat() {
+    const record = this.record;
+    if (this.state.phase !== 'ready' || !record?.canNew || record.opening || !record.child.stdin.writable) return false;
+    this._phase('busy');
+    const opened = await new Promise(settle => {
+      record.opening = { settle };
+      record.child.stdin.write('\x1c');
+    });
+    record.opening = undefined;
+    if (this.record !== record || record.stopping || record.exited || record.failure) return false;
+    const ready = () => { if (this.record === record && !record.stopping && this.state.phase === 'busy') this._phase('ready'); };
+    if (opened) return { ready };
+    ready();
+    return false;
+  }
+
   interrupt() {
     const record = this.record;
-    if (!record || this.state.phase !== 'busy' || record.cancelRequested) return false;
+    if (!record || this.state.phase !== 'busy' || record.cancelRequested || record.opening) return false;
     if (!record.canCancel) throw Error('The selected launcher does not support turn interruption.');
     record.cancelRequested = true;
     record.awaitingCancelAck = true;
@@ -535,4 +616,4 @@ class AgentSession extends EventEmitter {
   }
 }
 
-module.exports = { pruneSystemCaches, launchCommand, AgentSession, MODES, PROFILES, resolveLauncher, sessionBrief, readProtocol };
+module.exports = { pruneSystemCaches, removeNativeSession, modeNote, launchCommand, AgentSession, MODES, PROFILES, resolveLauncher, sessionBrief, readProtocol };

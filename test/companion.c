@@ -1,13 +1,33 @@
 /* Run the generated agent's parser and dispatch with no second model loaded.
- * The substitutes are the architecture check, which normally reads the GGUF, and
- * an image encoder that makes three tokens of any picture. */
+ * The substitutes are the architecture check, which normally reads the GGUF, an
+ * image encoder that makes three tokens of any picture, and a session that is
+ * only its tokens, for the files a chat is saved in. */
 #define DS4_AGENT_TEST
 #define DS4_AGENT_TEST_NO_MAIN
 #define ds4_engine_is_mistral5 test_is_mistral
 #define ds4_engine_vocab_size test_vocab_size
 #define ds4_engine_vision_encode_memory test_encode
 #define ds4_prompt_append_vision test_append_vision
+#define ds4_engine_embd_dim test_embd_dim
+#define ds4_engine_has_vision test_has_vision
+#define ds4_engine_routed_quant_bits test_quant_bits
+#define ds4_engine_model_id test_model_id
+#define ds4_kvstore_render_tokens_text test_render
+#define ds4_tokenize_rendered_chat test_tokenize_rendered
+#define ds4_session_ctx test_ctx
+#define ds4_session_tokens test_tokens
+#define ds4_session_pos test_pos
+#define ds4_session_common_prefix test_common_prefix
+#define ds4_chat_begin test_chat_begin
+#define ds4_chat_append_message test_chat_append
+#define ds4_session_sync test_sync
+#define ds4_session_sync_multimodal test_sync_multimodal
+#define ds4_session_save_payload test_save_payload
+#define ds4_session_load_payload test_load_payload
+#define ds4_session_set_test_images test_set_images
+#define ds4_session_invalidate test_invalidate
 #include "panel.c"
+#include <sys/resource.h>
 
 static bool mistral;
 bool test_is_mistral(ds4_engine *engine) {
@@ -206,6 +226,8 @@ static void check_foreign(void) {
     }
 }
 
+static int encoded; /* Pictures that reached the encoder. */
+
 int test_vocab_size(ds4_engine *engine) {
     (void)engine;
     return 1000;
@@ -213,8 +235,14 @@ int test_vocab_size(ds4_engine *engine) {
 
 int test_encode(ds4_engine *engine, const uint8_t *bytes, size_t len, ds4_vision_embedding *out,
                 char *err, size_t err_len) {
-    (void)engine; (void)bytes; (void)len; (void)err; (void)err_len;
+    (void)engine; (void)err; (void)err_len;
+    encoded++;
     out->token_count = 3;
+    out->width = 30;
+    out->data = malloc(12 * sizeof(float));
+    for (int i = 0; i < 12; i++) out->data[i] = (float)bytes[0] + (float)i / 3;
+    if (len == 13) out->data[5] = NAN; /* A picture the encoder fails on. */
+    out->fingerprint[0] = bytes[0];
     return 1;
 }
 
@@ -227,8 +255,313 @@ int test_append_vision(ds4_engine *engine, ds4_tokens *tokens, ds4_vision_span *
     return 1;
 }
 
-/* Opening a chat with pictures says how many there are before the first one,
- * then counts them, and reads the same tokens as before. */
+int test_embd_dim(ds4_engine *engine) { (void)engine; return 4; }
+bool test_has_vision(ds4_engine *engine) { (void)engine; return true; }
+int test_quant_bits(ds4_engine *engine) { (void)engine; return 2; }
+int test_model_id(ds4_engine *engine) { (void)engine; return 7; }
+
+/* The session: its tokens, the pictures it has seen and what it did. */
+static ds4_tokens live;
+static size_t live_images;
+static int synced, fail_payload;
+int test_ctx(ds4_session *s) { (void)s; return 1000; }
+const ds4_tokens *test_tokens(ds4_session *s) { (void)s; return &live; }
+int test_pos(ds4_session *s) { (void)s; return live.len; }
+int test_common_prefix(ds4_session *s, const ds4_tokens *tokens) {
+    (void)s;
+    int i = 0;
+    while (i < live.len && i < tokens->len && live.v[i] == tokens->v[i]) i++;
+    return i;
+}
+void test_chat_begin(ds4_engine *engine, ds4_tokens *out) { (void)engine; ds4_tokens_push(out, 1); }
+void test_chat_append(ds4_engine *engine, ds4_tokens *out, const char *role, const char *text) {
+    (void)engine;
+    ds4_tokens_push(out, role[0]);
+    ds4_tokens_push(out, (int)strlen(text));
+}
+void test_invalidate(ds4_session *s) { (void)s; live.len = 0; }
+void test_set_images(ds4_session *s, const ds4_vision_span *images, size_t n) {
+    (void)s; (void)images;
+    live_images = n;
+}
+int test_sync(ds4_session *s, const ds4_tokens *tokens, char *err, size_t err_len) {
+    (void)s; (void)err; (void)err_len;
+    synced++;
+    ds4_tokens_free(&live);
+    ds4_tokens_copy(&live, tokens);
+    return 0;
+}
+int test_sync_multimodal(ds4_session *s, const ds4_tokens *tokens, const ds4_vision_span *images,
+                         size_t n, char *err, size_t err_len) {
+    test_set_images(s, images, n);
+    return test_sync(s, tokens, err, err_len);
+}
+int test_save_payload(ds4_session *s, FILE *fp, char *err, size_t err_len) {
+    (void)s;
+    for (int i = 0; i < live.len; i++) if (!agent_put_u32(fp, (uint32_t)live.v[i])) return 1;
+    if (fail_payload) snprintf(err, err_len, "no room for the state");
+    return fail_payload;
+}
+int test_load_payload(ds4_session *s, FILE *fp, uint64_t bytes, char *err, size_t err_len) {
+    (void)s; (void)err; (void)err_len;
+    live.len = 0;
+    for (uint32_t id; bytes; bytes -= 4) {
+        if (bytes < 4 || !agent_get_u32(fp, &id)) return 1;
+        ds4_tokens_push(&live, (int)id);
+    }
+    return 0;
+}
+char *test_render(ds4_engine *engine, const ds4_tokens *tokens, size_t *len) {
+    (void)engine;
+    agent_buf b = {0};
+    for (int i = 0; i < tokens->len; i++) {
+        char id[16];
+        snprintf(id, sizeof(id), "%d ", tokens->v[i]);
+        agent_buf_puts(&b, id);
+    }
+    *len = b.len;
+    return agent_buf_take(&b);
+}
+void test_tokenize_rendered(ds4_engine *engine, const char *text, ds4_tokens *out) {
+    (void)engine;
+    for (char *end; ; text = end) {
+        long id = strtol(text, &end, 10);
+        if (end == text) return;
+        ds4_tokens_push(out, (int)id);
+    }
+}
+
+/* What a call writes to stderr. The caller frees nothing: one at a time. */
+static int said_console;
+static FILE *said_file;
+static void said_start(void) {
+    fflush(stderr);
+    said_file = tmpfile();
+    said_console = dup(STDERR_FILENO);
+    dup2(fileno(said_file), STDERR_FILENO);
+}
+static const char *said_end(void) {
+    static char text[2000];
+    fflush(stderr);
+    dup2(said_console, STDERR_FILENO);
+    close(said_console);
+    rewind(said_file);
+    text[fread(text, 1, sizeof(text) - 1, said_file)] = 0;
+    fclose(said_file);
+    return text;
+}
+
+static int files_in(const char *dir, const char *part, char *found) {
+    int n = 0;
+    DIR *d = opendir(dir);
+    for (struct dirent *e; d && (e = readdir(d));)
+        if (strstr(e->d_name, part)) n++, found ? (void)snprintf(found, 200, "%s/%s", dir, e->d_name) : (void)0;
+    if (d) closedir(d);
+    return n;
+}
+
+static void overwrite(const char *path, long at, const void *bytes, size_t n) {
+    FILE *fp = fopen(path, "r+b");
+    AGENT_TEST_ASSERT(fp && !fseek(fp, at, at < 0 ? SEEK_END : SEEK_SET) && fwrite(bytes, 1, n, fp) == n);
+    if (fp) fclose(fp);
+}
+
+/* A picture is encoded once for each model, and again when its file is damaged. */
+static void check_vision_cache(agent_worker *w) {
+    const uint8_t a[] = "a picture", b[] = "b picture", bad[13] = "c";
+    char err[80], path[200];
+    ds4_vision_embedding first = {0}, again = {0};
+    encoded = 0;
+    AGENT_TEST_ASSERT(!agent_panel_vision_cached(NULL, a, sizeof(a), &first));
+    AGENT_TEST_ASSERT(agent_panel_vision_encode(NULL, a, sizeof(a), &first, err, sizeof(err)) && encoded == 1);
+    AGENT_TEST_ASSERT(files_in("cache", ".emb", path) == 1 && !files_in("cache", ".tmp", NULL));
+    AGENT_TEST_ASSERT(agent_panel_vision_cached(NULL, a, sizeof(a), &again) && encoded == 1);
+    AGENT_TEST_ASSERT(again.token_count == 3 && again.width == 30 && again.data != first.data &&
+                      !memcmp(again.data, first.data, 12 * sizeof(float)) &&
+                      !memcmp(again.fingerprint, first.fingerprint, sizeof(first.fingerprint)));
+    ds4_vision_embedding_free(&again);
+    AGENT_TEST_ASSERT(!agent_panel_vision_cached(NULL, b, sizeof(b), &again));
+    /* One wrong byte in the rows, then a file cut short: gone, both times. */
+    for (int cut = 0; cut < 2; cut++) {
+        if (cut) AGENT_TEST_ASSERT(!truncate(path, 100));
+        else overwrite(path, -7, "x", 1);
+        AGENT_TEST_ASSERT(!agent_panel_vision_cached(NULL, a, sizeof(a), &again) && !again.data);
+        AGENT_TEST_ASSERT(!files_in("cache", ".emb", NULL));
+        ds4_vision_embedding_free(&first);
+        AGENT_TEST_ASSERT(agent_panel_vision_encode(NULL, a, sizeof(a), &first, err, sizeof(err)));
+    }
+    ds4_vision_embedding_free(&first);
+    /* Numbers that are not finite are given back and never stored. */
+    AGENT_TEST_ASSERT(agent_panel_vision_encode(NULL, bad, sizeof(bad), &first, err, sizeof(err)));
+    AGENT_TEST_ASSERT(files_in("cache", ".emb", NULL) == 1);
+    ds4_vision_embedding_free(&first);
+    /* Another model file is another picture. */
+    w->cfg->engine.model_path = "edit.py";
+    agent_panel_files_init(w);
+    AGENT_TEST_ASSERT(!agent_panel_vision_cached(NULL, a, sizeof(a), &again));
+    w->cfg->engine.model_path = "two words.txt";
+    agent_panel_files_init(w);
+    unlink(path);
+}
+
+static bool same_tokens(const ds4_tokens *a, int n, int first) {
+    if (a->len != n) return false;
+    for (int i = 0; i < n; i++) if (a->v[i] != first + i) return false;
+    return true;
+}
+
+/* A chat goes to the disk in one piece, with the bytes DwarfStar expects, and a
+ * save that fails leaves the one before it. */
+static void check_saved_chat(agent_worker *w) {
+    const char *path = "cache/chat.kv";
+    ds4_tokens tokens = {0}, loaded = {0};
+    agent_kv_session_meta meta = {0};
+    char sha[41], err[200] = {0}, before[41], after[41];
+    char *data;
+    size_t len;
+    for (int i = 0; i < 40; i++) ds4_tokens_push(&tokens, 100 + i);
+    test_sync(NULL, &tokens, NULL, 0);
+    AGENT_TEST_ASSERT(agent_kv_save_path(w, path, &tokens, "agent-session", sha, "a title", 5, err, sizeof(err)));
+    FILE *fp = fopen(path, "rb");
+    ds4_kvstore_entry hdr = {0};
+    uint32_t text_bytes = 0;
+    AGENT_TEST_ASSERT(fp && ds4_kvstore_read_header(fp, &hdr, &text_bytes));
+    AGENT_TEST_ASSERT(hdr.payload_bytes == 160 && hdr.tokens == 40 && hdr.created_at == 5);
+    if (fp) fclose(fp);
+    live.len = 0;
+    AGENT_TEST_ASSERT(agent_kv_load_path(w, path, sha, NULL, 0, &loaded, &meta, err, sizeof(err)));
+    AGENT_TEST_ASSERT(same_tokens(&loaded, 40, 100) && !strcmp(meta.title, "a title"));
+    AGENT_TEST_ASSERT(!agent_read_file_bytes(path, &data, &len, err, sizeof(err)));
+    ds4_kvstore_sha1_bytes_hex(data, len, before);
+    free(data);
+    /* The engine gives up half way, then the disk is full. */
+    struct rlimit room, old;
+    getrlimit(RLIMIT_FSIZE, &old);
+    signal(SIGXFSZ, SIG_IGN);
+    for (int full = 0; full < 2; full++) {
+        fail_payload = !full;
+        room = old;
+        room.rlim_cur = 300;
+        if (full) setrlimit(RLIMIT_FSIZE, &room);
+        err[0] = 0;
+        bool ok = agent_kv_save_path(w, path, &tokens, "agent-session", sha, "another title", 5, err, sizeof(err));
+        setrlimit(RLIMIT_FSIZE, &old);
+        AGENT_TEST_ASSERT(!ok && err[0] && !files_in("cache", ".tmp", NULL));
+        AGENT_TEST_ASSERT(!agent_read_file_bytes(path, &data, &len, err, sizeof(err)));
+        ds4_kvstore_sha1_bytes_hex(data, len, after);
+        free(data);
+        AGENT_TEST_ASSERT(!strcmp(before, after));
+    }
+    fail_payload = 0;
+    unlink(path);
+    agent_kv_session_meta_free(&meta);
+    ds4_tokens_free(&loaded);
+    ds4_tokens_free(&tokens);
+}
+
+/* A chat with pictures opens from its state, and from its files when the state
+ * is missing, damaged or of another chat. */
+static void check_image_state(agent_worker *w) {
+    const char *path = "cache/pictures.kv", *state = "cache/pictures.proxima-state";
+    char sha[41], err[200] = {0};
+    encoded = 0;
+    for (int i = 0; i < 9; i++) ds4_tokens_push(&w->transcript, i % 5 < 2 ? 20 + i : 7);
+    for (uint32_t i = 0; i < 2; i++) {
+        agent_image_file file = {(uint8_t *)xstrdup(i ? "second" : "first"), 6};
+        ds4_vision_span span = {.token_start = 2 + 5 * i};
+        test_encode(NULL, file.data, 6, &span.embedding, NULL, 0);
+        if (!i) agent_images_append(&w->images, span, file);
+        else { /* The last picture ends the chat. */
+            w->transcript.len = 7;
+            for (int k = 0; k < 3; k++) ds4_tokens_push(&w->transcript, 7);
+            agent_images_append(&w->images, span, file);
+        }
+    }
+    ds4_tokens chat = {0}, loaded = {0};
+    ds4_tokens_copy(&chat, &w->transcript);
+    synced = 0;
+    AGENT_TEST_ASSERT(agent_kv_save_path(w, path, &w->transcript, "agent-session", sha, "a title", 5, err, sizeof(err)));
+    AGENT_TEST_ASSERT(synced == 1 && !access(state, R_OK) && !files_in("cache", ".tmp", NULL));
+    /* 0: the pictures are not stored yet. 1: they are. 2 to 4: a state that is
+     * damaged, cut short or gone. 5: one with a wrong count of its bytes. */
+    for (int round = 0; round < 6; round++) {
+        if (round == 2) overwrite(state, 20, "z", 1);
+        if (round == 3) AGENT_TEST_ASSERT(!truncate(state, 70));
+        if (round == 4) unlink(state);
+        if (round == 5) overwrite(state, 48, "\x01", 1);
+        agent_kv_session_meta meta = {0};
+        live.len = 0; live_images = 0; synced = 0; encoded = 0;
+        said_start();
+        bool ok = agent_kv_load_path(w, path, sha, NULL, 0, &loaded, &meta, err, sizeof(err));
+        const char *text = said_end();
+        if (!ok) fprintf(stderr, "round %d: %s\n", round, err);
+        AGENT_TEST_ASSERT(ok && agent_tokens_equal(&loaded, &chat) && agent_tokens_equal(&live, &chat));
+        AGENT_TEST_ASSERT(meta.images.count == 2 && live_images == 2);
+        AGENT_TEST_ASSERT(encoded == (round ? 0 : 2) && synced == (round > 1));
+        AGENT_TEST_ASSERT(!!strstr(text, "+PROXIMA_REREAD 0 2 10\n") == !round);
+        AGENT_TEST_ASSERT(!!strstr(text, "+PROXIMA_REREAD 2 2 10\n") == (round > 1));
+        agent_kv_session_meta_free(&meta);
+        /* Written again for the next round. */
+        if (round) agent_panel_state_save(w, path, &w->transcript);
+    }
+    /* The same tokens with another picture are another chat. */
+    w->images.spans[1].embedding.fingerprint[0]++;
+    AGENT_TEST_ASSERT(!agent_panel_state_load(w, path, &w->transcript, &w->images));
+    w->images.spans[1].embedding.fingerprint[0]--;
+    w->images.spans[1].token_start--;
+    AGENT_TEST_ASSERT(!agent_panel_state_load(w, path, &w->transcript, &w->images));
+    w->images.spans[1].token_start++;
+    AGENT_TEST_ASSERT(agent_panel_state_load(w, path, &w->transcript, &w->images));
+    /* A state that cannot be written is no reason to lose the chat. */
+    fail_payload = 1;
+    said_start();
+    AGENT_TEST_ASSERT(agent_kv_save_path(w, path, &w->transcript, "agent-session", sha, "a title", 5, err, sizeof(err)));
+    AGENT_TEST_ASSERT(strstr(said_end(), "image chat state not saved: no room for the state"));
+    AGENT_TEST_ASSERT(access(state, F_OK) && !access(path, R_OK));
+    fail_payload = 0;
+    agent_images_free(&w->images);
+    ds4_tokens_free(&w->transcript);
+    ds4_tokens_free(&chat);
+    ds4_tokens_free(&loaded);
+}
+
+/* A new chat keeps nothing of the one before it. */
+static void check_new_chat(agent_worker *w) {
+    const char *note = "[This call and its result are the same as the last ";
+    expect(run_json(w, "list", "{\"path\":\".\"}"), "edit.py", NULL);
+    expect(run_json(w, "list", "{\"path\":\".\"}"), note, NULL);
+    expect(run_json(w, "read", "{\"path\":\"two words.txt\"}"), "lines 1-120", NULL);
+    expect(run_json(w, "bash", "{\"command\":\"echo $$ > job.pid; sleep 60\",\"refresh_sec\":1}"), "job=", NULL);
+    char err[80], *pid = NULL;
+    size_t len = 0;
+    AGENT_TEST_ASSERT(w->bash_jobs && w->more_valid && !agent_read_file_bytes("job.pid", &pid, &len, err, sizeof(err)));
+    ds4_tokens_push(&w->transcript, 900);
+    said_start();
+    bool ok = agent_panel_new_chat(w, true);
+    const char *text = said_end();
+    AGENT_TEST_ASSERT(ok && !strstr(text, "+PROXIMA_SAVED")); /* Nothing was said in this chat. */
+    AGENT_TEST_ASSERT(w->transcript.len == 3 && w->transcript.v[0] == 1 && agent_tokens_equal(&live, &w->transcript));
+    AGENT_TEST_ASSERT(!w->bash_jobs && !w->next_bash_job_id && !w->more_valid && !w->more_path[0]);
+    AGENT_TEST_ASSERT(pid && kill((pid_t)atoi(pid), 0) != 0 && errno == ESRCH);
+    free(pid);
+    agent_tool_call more = {.name = xstrdup("more")};
+    char *result = agent_tool_more(w, &more);
+    AGENT_TEST_ASSERT(!strstr(result, "file contents"));
+    free(result);
+    agent_tool_call_free(&more);
+    expect(run_json(w, "list", "{\"path\":\".\"}"), "edit.py", note);
+}
+
+/* Markers are whole lines, also the longest one. */
+static void check_round_marker(void) {
+    said_start();
+    agent_panel_round(3, 111487, 111000, 1234.4, 256, 9999.6);
+    agent_noninteractive_marker("+PROXIMA_NEW");
+    AGENT_TEST_ASSERT(!strcmp(said_end(), "+PROXIMA_ROUND 3 111487 111000 1234 256 10000\n+PROXIMA_NEW\n"));
+}
+
+/* Opening a chat with pictures says how many there are before each one that has
+ * to be encoded, and reads the same tokens as before. */
 static void check_reread(void) {
     FILE *session = tmpfile(), *said = tmpfile();
     if (!session || !said) exit(1);
@@ -249,15 +582,55 @@ static void check_reread(void) {
     rewind(said);
     AGENT_TEST_ASSERT(fread(text, 1, sizeof(text) - 1, said) > 0);
     AGENT_TEST_ASSERT(ok && tokens.len == 9 && images.count == 2);
-    AGENT_TEST_ASSERT(!strcmp(text, "+PROXIMA_REREAD 0 2 9\n+PROXIMA_REREAD 1 2 9\n+PROXIMA_REREAD 2 2 9\n"));
+    AGENT_TEST_ASSERT(!strcmp(text, "+PROXIMA_REREAD 0 2 9\n+PROXIMA_REREAD 1 2 9\n"));
     agent_images_free(&images);
     ds4_tokens_free(&tokens);
     fclose(session);
     fclose(said);
 }
 
+/* Whether the random number of this state falls on this token, when the tokens
+ * that pass min-p stand in a row, each as wide as its probability. The sums of
+ * the engine are floats, so the edges have a little room. */
+static bool chosen(const float *logits, int n, float temperature, float min_p, uint64_t state, int token) {
+    double max = -1e30, sum = 0.0, before = 0.0, width = -1.0;
+    for (int i = 0; i < n; i++) if (logits[i] > max) max = logits[i];
+    for (int i = 0; i < n; i++) {
+        const double p = exp((logits[i] - max) / temperature);
+        if (i == token) { before = sum; width = p; }
+        if (p >= min_p) sum += p;
+    }
+    /* sample_rng_f32 */
+    state ^= state >> 12; state ^= state << 25; state ^= state >> 27;
+    const double at = (double)((state * 2685821657736338717ULL) >> 40) / 16777216.0 * sum, room = 1e-3 * sum;
+    return width >= min_p * 0.9999 && at >= before - room && at <= before + width + room;
+}
+
+/* Leaving blocks of the vocabulary out must not change the choice. */
+static void check_sampling(void) {
+    enum { VOCAB = 131072 };
+    float *logits = malloc(VOCAB * sizeof(*logits));
+    AGENT_TEST_ASSERT(logits);
+    uint64_t seed = 7;
+    for (int t = 0; t < 240; t++) {
+        const int n = t % 4 ? VOCAB : VOCAB - 777;
+#define NEXT (seed = seed * 6364136223846793005ULL + 1442695040888963407ULL, (float)(seed >> 40) / 16777216.0f)
+        const float spread = 1.0f + 12.0f * NEXT;
+        for (int i = 0; i < n; i++) logits[i] = spread * NEXT;
+        /* From one sure token to a few dozens in doubt, some of them equal. */
+        for (int i = 0, many = t % 40; i < many; i++) logits[(int)(NEXT * n)] = spread + (float)(i / 3) * 0.7f;
+#undef NEXT
+        const float temperature = t % 3 ? 0.7f : 1.0f, min_p = t % 5 ? 0.005f : 0.05f;
+        uint64_t state = seed;
+        const int token = ds4_sample_logits(logits, n, temperature, 0, 1.0f, min_p, &state);
+        AGENT_TEST_ASSERT(state != seed && chosen(logits, n, temperature, min_p, seed, token));
+    }
+    free(logits);
+}
+
 int main(void) {
     check_sysprompt_path();
+    check_sampling();
     setenv("PROXIMA_SESSIONS", "1", 1);
     setenv("PROXIMA_MODE", "edit", 1);
     ds4_agent_unit_tests_run();
@@ -291,7 +664,19 @@ int main(void) {
     check_syntax_note(&w);
     check_foreign();
     check_reread();
+    check_round_marker();
+    AGENT_TEST_ASSERT(!agent_panel_files.dir);
+    w.cache_dir = "cache";
+    cfg.engine.model_path = "two words.txt";
+    agent_panel_files_init(&w);
+    AGENT_TEST_ASSERT(agent_panel_files.dir);
+    check_vision_cache(&w);
+    check_saved_chat(&w);
+    check_image_state(&w);
+    check_new_chat(&w);
     mistral = false;
+    agent_panel_files_init(&w);
+    AGENT_TEST_ASSERT(!agent_panel_files.dir); /* Only Mistral has these files. */
     check_read(&w, "{\"path\":\"two words.txt\"}", "lines 1-500 ");
     free(w.out);
     pthread_mutex_destroy(&w.mu);

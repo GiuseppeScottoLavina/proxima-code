@@ -411,14 +411,14 @@
     $('context-meter').onclick=()=>showTip($('context-meter'));
     // Live activity from the extension: kind, optional label and start time.
     let activity, ticker;
-    const LIVE = new Set(['loading','saving','waitingSave','prefill','thinking','preparing','tool','results','writing','compacting','finalizing','stopping']);
+    const LIVE = new Set(['loading','saving','waitingSave','prefill','thinking','preparing','tool','results','writing','compacting','finalizing','stopping','opening']);
     // These usually end within a blink, and a name that flashes by tells nothing.
     const BRIEF = new Set(['saving','finalizing']);
     let brief;
     const activityNames = {
         stopping:t('Stopping the turn'), loading:t('Loading model'), saving:t('Saving session'), waitingSave:t('Waiting for the session save'), prefill:t('Reading your request'),
         thinking:t('Thinking'), preparing:t('Preparing'), tool:t('Running'), results:t('Reading the results'), writing:t('Writing the reply'),
-        compacting:t('Making room in the context'), finalizing:t('Checking the changed files')
+        compacting:t('Making room in the context'), finalizing:t('Checking the changed files'), opening:t('Opening a new chat')
     };
     function activityText(a) {
         return (activityNames[a.kind] || '') + (a.label && a.kind!=='loading' ? ': ' + a.label : '');
@@ -454,7 +454,7 @@
     }
     // The steps the model spends on the GPU. The panel rests in them and moves
     // only with the words; while a tool runs the GPU is free, and it lights up.
-    const ON_GPU = new Set(['prefill','thinking','preparing','results','writing','compacting']);
+    const ON_GPU = new Set(['prefill','thinking','preparing','results','writing','compacting','opening']);
     function applyActivity(next) {
         const wasLive = activity && LIVE.has(activity.kind) && activity.kind !== 'loading';
         if (wasLive && next?.kind === 'idle' && next.summary)
@@ -466,6 +466,26 @@
         if (!live && ticker) { clearInterval(ticker); ticker = undefined; }
         refreshControls();
         if (next?.kind === 'idle') showRecap(next.summary, wasLive);
+    }
+    // Where the time of a turn went, as a small bar in the line of the recap.
+    // The words and the numbers are its tooltip and its name.
+    function turnPhases(summary) {
+        const p = summary.phases;
+        if (!p || !(summary.duration > 0)) return;
+        const parts = [['read', t('Prompt reading'), p.readMs], ['write', t('Writing'), p.writeMs], ['tool', t('Tools'), p.toolMs]].filter(part => part[2] >= 100);
+        if (summary.duration < 2000 || !parts.length) return;
+        const rest = summary.duration - parts.reduce((sum, part) => sum + part[2], 0);
+        if (rest >= 1000) parts.push(['rest', t('Other'), rest]);
+        const bar = el('span','phase-bar');
+        for (const [kind,, ms] of parts) { const part = el('i'); part.dataset.phase = kind; part.style.flexGrow = String(ms); bar.append(part); }
+        const lines = parts.map(([, name, ms]) => name + ' ' + duration(ms) + ' · ' + Math.round(100 * ms / Math.max(summary.duration, summary.duration - rest)) + '%');
+        if (p.writeMs >= 500 && summary.tokens) lines.push(num(summary.tokens) + ' ' + t('tokens') + ' · ' + decimal(summary.tokens * 1000 / p.writeMs) + ' tok/s');
+        if (p.prompt > 0) lines.push(t('Already in memory: ') + Math.floor(100 * p.cached / p.prompt) + '%' + t(' of ') + num(p.prompt) + ' ' + t('tokens'));
+        bar.dataset.tip = lines.join('\n');
+        bar.tabIndex = 0;
+        bar.setAttribute('role','img');
+        bar.setAttribute('aria-label', t('Time of the turn') + ': ' + lines.join(', '));
+        return bar;
     }
     function showRecap(summary, live) {
         if (summary?.replyId == null || state.phase !== 'ready') return;
@@ -488,6 +508,8 @@
             row.append(files, lineCounts(diff.added,diff.removed));
         }
         if (diff?.partial) row.append('· ' + t('partial'));
+        const phases = turnPhases(summary);
+        if (phases) row.append(phases);
         record.recap = row;
         if (record.actions) record.actions.before(row); else record.article.append(row);
         if (live && canAnimate()) row.animate([{opacity:0,translate:'0 3px'},{opacity:1,translate:'0 0'}],
@@ -555,8 +577,7 @@
             progress.replaceChildren(el('span'), el('small'));
             if (again) {
                 const why = el('small','why');
-                why.textContent = again.pictures ? t('A chat with images is saved without the state of the model, so every start reads all of it.')
-                    : t('This chat was saved without the state of the model, so this start reads all of it.');
+                why.textContent = t('This chat was saved without the state of the model, so this start reads all of it.');
                 const fresh = el('button','secondary');
                 fresh.type = 'button'; fresh.textContent = t('Start a new chat instead');
                 fresh.dataset.tip = t('It starts in seconds. This chat stays in the history.');
@@ -623,8 +644,22 @@
     }
     const unit = text => { const u = el('span','unit'); u.textContent = text; return u; };
     const pair = (...parts) => { const f = document.createDocumentFragment(); f.append(...parts); return f; };
-    // Generation speed over the turn, drawn as a sparkline.
-    let speedSamples = [], speedTurn;
+    // Generation speed over the turn, drawn as a sparkline: one sample for each
+    // second of writing, whatever else makes the panel draw itself.
+    let speedSamples = [], speedAt = -Infinity, speedTurn;
+    function newSpeedTurn() {
+        const turn = activity?.turnStarted || (state.phase==='busy' || sentDraft!==null ? 'busy' : undefined);
+        if (turn === speedTurn) return;
+        speedTurn = turn; speedSamples = []; speedAt = -Infinity; prefill = undefined;
+    }
+    function sampleSpeed(m) {
+        newSpeedTurn();
+        const rate = m?.stage==='generation' ? m.currentTps || m.generationTps : 0;
+        if (!(rate > 0) || performance.now() - speedAt < 950) return;
+        speedAt = performance.now();
+        speedSamples.push(rate);
+        if (speedSamples.length > 30) speedSamples.shift();
+    }
     // Live prompt processing from the companion agent: {done, total, rate, at}.
     let prefill;
     function sparkline(values) {
@@ -775,23 +810,22 @@
         let step;
         if (u) details.push(t('Context ') + num(u.used) + ' / ' + num(u.capacity) + ' (' + percent + '%)');
         if (m && busy) {
-            if (m.prompt!==undefined) details.push(t('Prompt ') + num(m.prompt) + t(' tokens · ') + num(m.cached) + t(' cached'));
+            if (m.prompt!==undefined) details.push(t('Prompt ') + num(m.prompt) + t(' tokens · ') + num(m.cached) + t(' cached') + (m.cached>0 ? ' (' + Math.floor(100*m.cached/m.prompt) + '%)' : ''));
             if (m.prefillTps>0) details.push(t('Prefill ') + decimal(m.prefillTps) + ' tok/s');
             if (m.stage==='generation' || m.stage==='finished') details.push(t('Generated ') + num(m.generated) + t(' tokens'));
             if (m.round>0) details.push(t('Tool round ') + m.round);
         }
-        // Sample generation speed once per second during the turn.
-        const turnKey = activity?.turnStarted || (busy ? 'busy' : undefined);
-        if (turnKey !== speedTurn) { speedTurn = turnKey; speedSamples = []; prefill = undefined; }
+        newSpeedTurn();
         const generating = busy && m?.stage==='generation' && m.generationTps>0;
-        if (generating) { speedSamples.push(m.generationTps); if (speedSamples.length > 30) speedSamples.shift(); }
+        const speed = generating ? m.currentTps || m.generationTps : 0;
         // Keep the accent tied to the latest native sample. A stale sample from
         // a previous turn must not light the composer when generation stops.
         const composer = document.querySelector('footer');
-        if (generating && Number.isFinite(m.generationTps))
-            composer.style.setProperty('--nova-energy', String(Math.min(1, m.generationTps / 40)));
+        if (generating && Number.isFinite(speed))
+            composer.style.setProperty('--nova-energy', String(Math.min(1, speed / 40)));
         else composer.style.removeProperty('--nova-energy');
-        const speedChip = () => chip('zap', pair(decimal(m.generationTps), unit('tok/s'), ...(speedSamples.length > 1 ? [sparkline(speedSamples)] : [])), t('Generation') + ' ' + decimal(m.generationTps) + ' tok/s' + (details.length ? '\n' + details.join('\n') : ''));
+        const speedChip = () => chip('zap', pair(decimal(speed), unit('tok/s'), ...(speedSamples.length > 1 ? [sparkline(speedSamples)] : [])),
+            t('Generation') + ' ' + decimal(speed) + ' tok/s' + (m.currentTps ? ' · ' + t('average') + ' ' + decimal(m.generationTps) : '') + (details.length ? '\n' + details.join('\n') : ''));
         if (live) {
             const {verb, what, info, mono} = doing(activity);
             const key = [activity.kind, verb, what].join('\n');
@@ -802,7 +836,7 @@
                 step = el('span','stat now');
                 step.dataset.step = key;
                 step.append(el('span','spinner'));
-                step.insertAdjacentHTML('beforeend', glyph(info ? info.icon : ({thinking:'think', writing:'edit', compacting:'fold', stopping:'stop', saving:'disk', waitingSave:'disk', finalizing:'file'})[activity.kind] || 'read', info?.kind));
+                step.insertAdjacentHTML('beforeend', glyph(info ? info.icon : ({thinking:'think', writing:'edit', compacting:'fold', stopping:'stop', saving:'disk', waitingSave:'disk', finalizing:'file', opening:'think'})[activity.kind] || 'read', info?.kind));
                 const text = el('span','label');
                 const name = el('span','doing');
                 name.textContent = verb;
@@ -1369,6 +1403,7 @@
             const block = blockByElement.get(entry.target);
             if (!block) continue;
             block.near = entry.isIntersecting;
+            block.shown = entry.boundingClientRect.height > 0;
             updateBlock(block);
         }
     }
@@ -1377,6 +1412,23 @@
         root:conversation,rootMargin:'1000px 0px'
     });
 
+    function inUse(element) {
+        const selection = window.getSelection();
+        return element.contains(document.activeElement) || (selection && !selection.isCollapsed && selection.containsNode(element,true));
+    }
+    // The blocks that leave in one frame are measured before any of them goes:
+    // one layout of the chat, not one for each block.
+    const toUnload = new Set();
+    function unloadBlocks() {
+        const leaving = [...toUnload].filter(block => !block.near && !block.pending && block.element.hasChildNodes() && !inUse(block.element));
+        toUnload.clear();
+        const heights = leaving.map(({element}) => element.getBoundingClientRect().height);
+        leaving.forEach(({element}, index) => {
+            if (!heights[index]) return;
+            element.style.height = heights[index]+'px';
+            element.replaceChildren();
+        });
+    }
     function updateBlock(block) {
         waitingWrites.delete(block);
         if (cacheFailed || block.pending) return;
@@ -1385,14 +1437,10 @@
             block.pending = true;
             post('renderCacheRead',{id});
         } else if (!block.near && element.hasChildNodes()) {
-            const selection = window.getSelection();
-            if (element.contains(document.activeElement) ||
-                (selection && !selection.isCollapsed && selection.containsNode(element,true))) return;
-            const height = element.getBoundingClientRect().height;
-            if (!height) return;
+            if (!block.shown || inUse(element)) return;
             if (block.saved) {
-                element.style.height = height+'px';
-                element.replaceChildren();
+                if (!toUnload.size) requestAnimationFrame(unloadBlocks);
+                toUnload.add(block);
             } else if (activeWrites < 4) {
                 activeWrites++;
                 block.pending = true;
@@ -1874,17 +1922,41 @@
     // there, so the measure settles on either side of it.
     // It is measured only while folded, so an open prompt keeps the button that folds it
     // again, and only while laid out, so a hidden panel does not mark every prompt long.
-    function updatePromptFold(record) {
+    // A measure makes the browser lay out the whole chat again if anything
+    // changed since the last one. So a measure is two steps, a reading that
+    // returns its writing, and those of one moment go together: all the readings,
+    // then all the writings. A chat that opens is built first and measured once.
+    let measures;
+    function measureAll(readings) {
+        for (const write of readings.map(read => read())) write?.();
+    }
+    function measure(node, reading) {
+        if (measures) measures.set(node, () => reading(node));
+        else reading(node)?.();
+    }
+    function builtTogether(build) {
+        measures = new Map();
+        try { build(); }
+        finally { const readings = [...measures.values()]; measures = undefined; measureAll(readings); }
+    }
+    const measuring = (reading, of = node => node) => new ResizeObserver(entries => {
+        measureAll(entries.map(entry => () => { const node = of(entry.target); return node && reading(node); }));
+    });
+    const overflows = node => node.scrollHeight > node.clientHeight + 1;
+    function readPromptFold(record) {
         const toggle = record.promptToggle;
         if (!toggle) return;
         const box = record.article, body = record.body;
         const expanded = box.classList.contains('prompt-expanded');
-        if (!expanded && body.clientHeight)
-            box.toggleAttribute('data-prompt-long', body.scrollHeight > body.clientHeight + 1);
-        toggle.parentElement.hidden = !box.hasAttribute('data-prompt-long');
-        toggle.firstElementChild.textContent = t(expanded ? 'Show less' : 'Show more');
-        toggle.setAttribute('aria-expanded', String(expanded));
+        const long = !expanded && body.clientHeight ? overflows(body) : box.hasAttribute('data-prompt-long');
+        return () => {
+            box.toggleAttribute('data-prompt-long', long);
+            toggle.parentElement.hidden = !long;
+            toggle.firstElementChild.textContent = t(expanded ? 'Show less' : 'Show more');
+            toggle.setAttribute('aria-expanded', String(expanded));
+        };
     }
+    function updatePromptFold(record) { measure(record, readPromptFold); }
     function setPromptExpanded(record, open) {
         record.article.classList.toggle('prompt-expanded', open);
         if (!open) record.article.scrollTop = 0;
@@ -1892,12 +1964,7 @@
     }
     // Width changes rewrap the prompt, and a panel shown again lays it out for the first time.
     const promptRecords = new WeakMap();
-    const promptObserver = new ResizeObserver(entries => {
-        for (const entry of entries) {
-            const record = promptRecords.get(entry.target);
-            if (record) updatePromptFold(record);
-        }
-    });
+    const promptObserver = measuring(readPromptFold, node => promptRecords.get(node));
     // Finish the current line and continue the reply inside another container.
     function moveBody(record, container) {
         if (record.preview) finishLine(record, false);
@@ -2000,16 +2067,20 @@
         }
         if (info.path) name.title = info.path;
     }
-    function measureToolPreview(preview) {
-        if (!preview.isConnected || !preview.clientHeight) {
-            preview.removeAttribute('data-long');
-            return;
-        }
-        preview.toggleAttribute('data-long', preview.scrollHeight > preview.clientHeight + 1);
+    function readToolPreview(preview) {
+        const long = preview.isConnected && preview.clientHeight > 0 && overflows(preview);
+        return () => { preview.toggleAttribute('data-long', long); };
     }
-    const toolPreviewObserver = new ResizeObserver(entries => {
-        for (const entry of entries) measureToolPreview(entry.target);
-    });
+    const toolPreviewObserver = measuring(readToolPreview);
+    const changedPreviews = new Set();
+    function measurePreviewSoon(preview) {
+        if (!changedPreviews.size) requestAnimationFrame(() => {
+            const readings = [...changedPreviews].map(node => () => readToolPreview(node));
+            changedPreviews.clear();
+            measureAll(readings);
+        });
+        changedPreviews.add(preview);
+    }
     // The closed row shows two lines and fades: the head of the output is enough,
     // and a command that prints thousands of lines must not copy them all per line.
     const PREVIEW_CHARS = 2000;
@@ -2027,7 +2098,7 @@
         else tool.preview.removeAttribute('title');
         tool.preview.removeAttribute('data-long');
         showCard(tool);
-        if (output) requestAnimationFrame(() => measureToolPreview(tool.preview));
+        if (output) measurePreviewSoon(tool.preview);
     }
     // The extension of a file names its language for the highlighter, which
     // knows the usual ones and leaves the others plain.
@@ -2065,12 +2136,14 @@
     // An open tool shows its output in a box of limited height. When there is
     // more, Show more opens the box in place and Open in editor puts the whole
     // output in a tab of its own, where it can be searched and copied.
-    function measureTool(body) {
+    function readTool(body) {
         const details = body.parentElement;
         if (!details?.open || details.classList.contains('output-open')) return;
-        body.toggleAttribute('data-long', body.scrollHeight > body.clientHeight + 1);
+        const long = overflows(body);
+        return () => { body.toggleAttribute('data-long', long); };
     }
-    const toolBodyObserver = new ResizeObserver(entries => { for (const entry of entries) measureTool(entry.target); });
+    function measureTool(body) { measure(body, readTool); }
+    const toolBodyObserver = measuring(readTool);
     function foldTool(tool, record) {
         const {details, body} = tool;
         const bar = el('div','more-bar');
@@ -2155,13 +2228,14 @@
         let restoredOpen = details.open && !record.streaming;
         foldTool(tool, record);
         details.addEventListener('toggle', () => {
+            // A step restored open was measured with the chat it came back with.
+            if (restoredOpen) { restoredOpen = false; return; }
             measureTool(body);
-            if (details.open && !restoredOpen && canAnimate())
+            if (details.open && canAnimate())
                 body.animate([{opacity:.5, translate:'0 -2px'}, {opacity:1, translate:'0 0'}],
                     {duration:160, easing:EASE, id:'nova-open'});
-            restoredOpen = false;
-            measureToolPreview(preview);
-            requestAnimationFrame(() => measureToolPreview(preview));
+            readToolPreview(preview)();
+            measurePreviewSoon(preview);
         });
         setStepState(details,'pending');
         moveBody(record, body);
@@ -2410,12 +2484,14 @@
     // Finished reasoning shows its first lines and fades, like the output of
     // a tool: the answer stays close to the prompt, and Show more opens the
     // rest. Rewrapping, a block loaded back and a font change measure again.
-    function measureThinking(body) {
+    function readThinking(body) {
         const details = body.parentElement;
         if (!details || details.classList.contains('think-open')) return;
-        body.toggleAttribute('data-long', !details.classList.contains('live') && body.scrollHeight > body.clientHeight + 1);
+        const long = !details.classList.contains('live') && overflows(body);
+        return () => { body.toggleAttribute('data-long', long); };
     }
-    const thinkingObserver = new ResizeObserver(entries => { for (const entry of entries) measureThinking(entry.target); });
+    function measureThinking(body) { measure(body, readThinking); }
+    const thinkingObserver = measuring(readThinking);
     function foldThinking(details) {
         const body = details.querySelector(':scope > .think-body');
         if (!body || details.querySelector(':scope > .think-more')) return;
@@ -2681,6 +2757,7 @@
         promptObserver.disconnect();
         cachedBlocks.clear();
         waitingWrites.clear();
+        toUnload.clear();
         activeWrites = 0;
         post('renderCacheReset');
         records.clear(); delete $('thread-title').dataset.named; delete $('thread-title').dataset.full; delete $('thread-title').dataset.custom; $('thread-title').classList.remove('echo'); drawTitle();
@@ -3010,10 +3087,11 @@
     // Within a section, the setting changed most often comes first.
     const SECTIONS=[['Context',['context']],['Memory',['streaming','cache','vision']],['Performance',['effort','mtp','dspark','prefill','power']]];
     const HINTS={streaming:'Streaming saves RAM. Disk reads can slow generation.',cache:'Streaming saves RAM. Disk reads can slow generation.',dspark:'DSpark needs a matching support GGUF.',vision:'Lets Qwen see pictures. Its encoder takes 0.6 GB of GPU memory.',effort:'Low answers sooner. Max reasons longer on hard tasks.'};
-    let tuningFields=[], tuningSaved={}, tuningProfile;
+    let tuningFields=[], tuningSaved={}, tuningProfile, tuningRunning;
     const budgetField=f=>f.key==='streaming'||f.key==='cache';
     const switchField=f=>!budgetField(f)&&f.choices.length===2&&f.choices.includes(0)&&f.choices.includes(1);
-    const choiceText=(f,n)=>(f.labels?.[n]?t(f.labels[n]):n.toLocaleString(language))+(n===f.initial?t(' · default'):'');
+    const choiceName=(f,n)=>f.labels?.[n]?t(f.labels[n]):n.toLocaleString(language);
+    const choiceText=(f,n)=>choiceName(f,n)+(n===f.initial?t(' · default'):'');
     function readField(f) {
         const control=$('tuning-'+f.key);
         if(budgetField(f)) return $('tuning-'+f.key+'-on').checked?Number(control.value):0;
@@ -3035,6 +3113,15 @@
             const on=$('tuning-'+f.key+'-on').checked;
             $('tuning-'+f.key).disabled=!on;
             $('tuning-'+f.key).closest('.setting-row').classList.toggle('off',!on);
+        }
+        // A model that is running keeps the settings it started with.
+        for(const f of tuningFields) {
+            const note=$('tuning-'+f.key+'-running'); if(!note) continue;
+            const used=tuningRunning?.values?.[f.key], chunk=f.key==='prefill'&&tuningRunning?.chunk;
+            const differs=used!==undefined&&used!==readField(f);
+            note.textContent=differs?t('Running with ')+(chunk?chunk.toLocaleString(language):switchField(f)?t(used?'Enabled':'Disabled'):choiceName(f,used)):
+                chunk&&!used?t('Now ')+chunk.toLocaleString(language):'';
+            note.hidden=!note.textContent;
         }
         $('tuning-save').disabled=!tuningFields.length||!tuningDirty();
         $('tuning-reset').disabled=!tuningFields.length||tuningFields.every(f=>readField(f)===f.initial);
@@ -3077,6 +3164,7 @@
         const row=el('div','setting-row'), text=el('div','setting-text');
         const [name,unit]=t(f.title).split(' · ');
         const id='tuning-'+f.key;
+        const using=el('small','setting-running'); using.id=id+'-running'; using.hidden=true;
         if(budgetField(f)) {
             // The switch says whether weights stream from the SSD; the row
             // under it sizes the cache in RAM and is idle while it is off.
@@ -3084,7 +3172,7 @@
             const hint=el('small','setting-hint'); hint.id=id+'-hint'; hint.textContent=t(HINTS[f.key]);
             const toggle=el('input','switch'); toggle.type='checkbox'; toggle.id=id+'-on'; toggle.setAttribute('role','switch');
             toggle.setAttribute('aria-describedby',hint.id);
-            text.append(label); row.append(text,hint,toggle);
+            text.append(label); row.append(text,hint,toggle,using);
             const sub=el('div','setting-row sub'), subText=el('div','setting-text');
             const subLabel=el('label'); subLabel.htmlFor=id; subLabel.textContent=t('Expert cache in RAM');
             const select=el('select'); select.id=id;
@@ -3113,11 +3201,13 @@
             for(const n of f.choices) select.add(new Option(choiceText(f,n),String(n)));
             row.append(select);
         }
+        row.append(using);
         return [row];
     }
     function populateTuning(data) {
         if(data.model!==tuningProfile) return;
         tuningFields=data.fields;
+        tuningRunning=data.running;
         tuningSaved=Object.fromEntries(tuningFields.map(f=>[f.key,data.values[f.key]??f.initial]));
         const container=$('tuning-fields'); container.replaceChildren();
         for(const [title,keys] of SECTIONS) {
@@ -3321,11 +3411,13 @@
                 activity = data.activity || undefined;
                 applyState(data.state,data.model);
                 setActivity(activity);
-                for (const item of data.messages || []) message(item);
+                builtTogether(() => {
+                    for (const item of data.messages || []) message(item);
+                    if (state.phase !== 'busy') finishLast();
+                });
                 // A chat the user renamed keeps its own title in the header, even
                 // with one prompt, where the header would otherwise show the folder.
                 if (data.named) { const head = $('thread-title'); head.dataset.full = String(data.named).slice(0, 80); head.dataset.custom = '1'; drawTitle(); }
-                if (state.phase !== 'busy') finishLast();
                 if (activity?.kind === 'idle') showRecap(activity.summary, false);
                 setChanges(data.changes, data.partial);
                 drawLines(data.lines);
@@ -3365,7 +3457,15 @@
                 persist();
                 break;
             }
-            case 'usage': state={...state,usage:data.usage}; renderUsage();break;
+            case 'usage': {
+                const before = state.usage?.metrics, now = data.usage?.metrics;
+                state={...state,usage:data.usage};
+                sampleSpeed(now);
+                // The numbers of a reply being written change ten times a second.
+                // The tick of each second draws them: more would only cost frames.
+                if (!ticker || !(before?.generationTps > 0) || now?.stage!==before.stage || now?.round!==before.round) renderUsage();
+                break;
+            }
             case 'activity': setActivity(data.activity);break;
             case 'setup': setup = data.setup; refreshControls(); break;
             case 'system': system = data.system || undefined; renderUsage(); renderProgress(); break;

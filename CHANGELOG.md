@@ -1,5 +1,26 @@
 # Changelog
 
+## 1.3.0
+
+**When you update, rebuild the companion agent** as the manual describes: most of what follows needs it. An older agent keeps working as before.
+
+- **New chat** and **/clear** keep the model loaded. With Mistral 5 Nano on a 64 GB M1 Max a new chat opens in 0.01 seconds instead of 2.2. The model starts again only when its settings, the session mode or the project instructions have changed, or when the agent cannot empty its session.
+- A chat with pictures opens again without looking at them and reading everything from the start. On the same Mac, one with three large screenshots took 158 seconds and now takes 2. Chats saved by earlier versions open as before, and are fast from their next save.
+- A picture the model has already seen is not encoded again, in any chat.
+- Saving a chat writes it once instead of twice, and replaces the previous save only when the new one is complete. An error or a full disk leaves the previous save as it was. A chat of 14,000 tokens is saved in 0.15 seconds instead of 0.3.
+- A save that ends after your next message no longer passes for a save of that message. After a stop, the model gets the messages its saved session does not have.
+- A chat that comes back in another mode, for example after **Implement plan**, tells the model which mode holds now. Until now it kept the rules of the mode it was saved in.
+- The model writes a little faster. The choice of each token kept the GPU waiting for 6% of the time with Mistral 5 Nano, and now for 0.1%: on a cool M1 Max it wrote 40 tokens per second instead of 37. The tokens are the same.
+- **GPU power** works with Mistral 5 Nano. It had no effect. A lower value keeps the Mac cooler and does not make it faster: at 50%, on the same Mac already warm, the model read about a third slower and wrote a quarter slower. A stop does not wait for the pauses.
+- Tokens and speeds count every round of a turn. Fast rounds could go missing from the totals.
+- The recap of a turn shows where the time went: reading, writing and tools. Its tooltip gives the writing speed and how much of the chat the model still had in memory. The speed above the composer is the one of the last two seconds, with one point of the sparkline for each second.
+- Opening a long chat no longer blocks the panel. A chat of 40 turns with 480 steps took about 7 seconds in a test and now takes 0.2; the time used to grow with the square of the length.
+- **Model settings** say what the running model uses when it differs from what is saved. The prefill chunk of Mistral 5 Nano is **Automatic** at first: the engine chooses it, and the settings show the value.
+- **/status** has a **Details** button that writes the settings in use, the last turn and the memory to the diagnostics log.
+- Comparing the files of a turn takes a fixed number of Git processes instead of two for each file, and reading or searching no longer starts a comparison.
+- Deleting a chat also removes what the agent saved for it.
+- `scripts/benchmark.js` measures the companion agent, and compares two builds of it.
+
 ## 1.2.0
 
 **When you update, rebuild the companion agent** as the manual describes: the Mistral fix, the faster launches and the tool events come with it.

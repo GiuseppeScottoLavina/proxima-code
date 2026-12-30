@@ -37,6 +37,7 @@ test('activity follows thinking, tools, results and writing', () => {
   activity.usage({ stage: 'generation', round: 1, generated: 3 });
   feed('All tests pass.\n');
   assert.equal(activity.current.kind, 'writing');
+  activity.round({ round: 1, prompt: 200, cached: 150, prefillMs: 20, generated: 30, generationMs: 900 });
   activity.usage({ stage: 'finished', round: 1, generated: 30 });
   const summary = activity.summary();
   assert.equal(summary.tools, 2);
@@ -92,4 +93,41 @@ test('stopping the model says whether the session is safe, in both languages', (
   const italian = translations('it');
   for (const text of [says(false, false, false), says(true, true, false), says(true, false, false), says(true, false, true)])
     assert.ok(italian[text], 'not translated: ' + text);
+});
+
+test('a turn adds up every piece of generated text, once', () => {
+  let clock = 5000;
+  const activity = new TurnActivity(() => clock);
+  activity.begin();
+  const piece = (round, generated, more = {}) => ({ round, prompt: 1000, cached: 900, prefillMs: 100, generated, generationMs: 1000, ...more });
+  assert.equal(activity.round(piece(0, 2)), true);
+  activity.round(piece(1, 40));
+  // A compaction cuts round 1 in two: its second part counts as well.
+  activity.round(piece(1, 5, { prompt: 300, cached: 0 }));
+  // A live sample of a finished round, late on its own pipe, adds nothing.
+  activity.usage({ stage: 'generation', round: 1, generated: 5 });
+  // The trace of an older agent can still hold the end of the turn before.
+  assert.equal(activity.round(piece(9, 500, { at: 4999 })), false);
+  let summary = activity.summary();
+  assert.equal(summary.tokens, 47);
+  assert.deepEqual(summary.phases, { readMs: 300, readTokens: 500, writeMs: 3000, toolMs: 0, prompt: 1000, cached: 900 });
+  // The process ended in the middle of round 2: what it wrote is counted.
+  activity.usage({ stage: 'generation', round: 2, generated: 7 });
+  assert.equal(activity.summary().tokens, 54);
+  activity.begin();
+  summary = activity.summary();
+  assert.equal(summary.tokens, 0);
+  assert.equal(summary.phases, undefined);
+});
+
+test('only a tool that can change files asks for a comparison', () => {
+  const activity = new TurnActivity();
+  activity.begin();
+  const run = name => activity.feed(new StreamParser().feed(E('run 1 ' + name) + E('done 1')));
+  for (const name of ['read', 'more', 'list', 'search', 'view_image', 'google_search', 'visit_page']) run(name);
+  assert.equal(activity.wrote, false);
+  for (const name of ['edit', 'write', 'bash', 'bash_status', 'tool']) {
+    activity.wrote = false; run(name);
+    assert.equal(activity.wrote, true, name);
+  }
 });

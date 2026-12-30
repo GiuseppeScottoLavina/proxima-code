@@ -137,6 +137,25 @@ function recentTranscript(messages, maxBytes = 6000, read = message=>message.tex
     return tail.reverse().join('').trimEnd();
 }
 /**
+ * What the agent saved of a chat: the session on the disk, how many messages of
+ * the chat it covers, the context it was left with and the session mode the
+ * model was last told. The chat can go on after the save, so the messages that
+ * follow are the ones the model has to be told again. A file of an older
+ * version has only the session, which then covered the whole chat.
+ * @returns {{sha:string, count:number, usage?:{used:number,capacity:number}, told?:string}|undefined}
+ */
+function savedMemory(chat) {
+    const sha = chat?.nativeSession;
+    if (!/^[a-f0-9]{40}$/.test(sha || '')) return undefined;
+    const total = (chat.messages || []).length, count = chat.nativeMessages;
+    return {
+        sha, usage: savedContext(chat),
+        count: Number.isSafeInteger(count) && count >= 0 && count <= total ? count : total,
+        told: typeof chat.nativeMode === 'string' ? chat.nativeMode : undefined
+    };
+}
+
+/**
  * Put a saved chat in the history, newest activity first. Opening or
  * switching chats saves them too, so an unchanged chat keeps the time of its
  * last message instead of jumping to the top.
@@ -149,4 +168,4 @@ function placeChat(history, current, previous) {
     history.splice(at < 0 ? history.length : at, 0, current);
 }
 
-module.exports={loadHistory,checkpoint,recentTranscript,messageText,removeCheckpoint,placeChat,renameCheckpoint,savedContext};
+module.exports={loadHistory,checkpoint,recentTranscript,messageText,removeCheckpoint,placeChat,renameCheckpoint,savedContext,savedMemory};

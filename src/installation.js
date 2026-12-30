@@ -46,7 +46,7 @@ async function directProfile(config, model) {
     }
     if (!Object.keys(env).length) throw Error('No .metal shaders found in '+shaders);
     const profile = model==='qwen' ? ['--ctx','32768','--prefill-chunk','512','--mtp','--temp','0'] :
-        model==='mistral' ? ['--ctx','131072','--prefill-chunk','2048','--mtp'] :
+        model==='mistral' ? ['--ctx','131072','--mtp'] :
         ['--ssd-streaming','--ssd-streaming-cache-experts','32GB','--ctx','65536','--prefill-chunk','2048'];
     return {launcher,runtime,env,modelFile:weights,baseArgs:['--metal','--model',weights,...profile]};
 }

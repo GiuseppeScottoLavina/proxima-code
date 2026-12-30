@@ -11,6 +11,7 @@ linking. CI uses this against the latest upstream revision; it needs no
 prebuilt engine objects."""
 from pathlib import Path
 from tempfile import TemporaryDirectory
+import hashlib
 import subprocess
 import sys
 import shlex
@@ -20,6 +21,12 @@ root = Path(sys.argv[1]).resolve()
 target = Path(__file__).resolve().parents[1] / 'native' / 'proxima-agent'
 target.parent.mkdir(exist_ok=True)
 source = original = (root/'ds4_agent.c').read_text()
+here = Path(__file__).resolve().parent
+# The key of a stored picture covers the code that encodes it.
+head, _, tail = (root/'ds4.c').read_text().partition('static void *m5_vis_mm_worker(')[2].partition('static int mistral5_vision_encode_image(')
+encoder = hashlib.sha1((head + tail.partition('\n}\n')[0] + (root/'ds4_image.c').read_text() +
+                        (here/'vision_attention.metal').read_text()).encode()).hexdigest()[:12]
+state = f'#define AGENT_PANEL_ENCODER "{encoder}"\n' + (here/'panel_state.c').read_text()
 def replace(old, new):
     global source
     if source.count(old) != 1:
@@ -72,12 +79,24 @@ replace('            if (input.len != old_len) {', '''
                         }
                     } else if (byte == 0x1d && panel_sessions) {
                         panel_submit_now = true;
+                    } else if (byte == 0x1c && panel_sessions) {
+                        panel_new_chat = true;
                     } else {
                         input.ptr[write_pos++] = input.ptr[i];
                     }
                 }
                 input.len = write_pos;
                 if (input.ptr) input.ptr[input.len] = 0;
+            }
+            if (panel_new_chat) {
+                /* Only between turns, with nothing waiting to be sent. */
+                panel_new_chat = false;
+                const bool ready = initialized && worker_is_idle(&worker) && !queue.len &&
+                                   !input.len && !stdin_eof && !approval_pending;
+                agent_noninteractive_marker(ready && agent_panel_new_chat(&worker, panel_cadence >= 0) ?
+                                            "+PROXIMA_NEW" : "+PROXIMA_NEW_FAILED");
+                panel_turns_since_save = 0;
+                waiting_announced = false;
             }
             if (input.len != old_len) {''')
 # 0x1d ends a prompt at once: the panel writes each prompt in one call, so the
@@ -114,6 +133,32 @@ replace('static int run_agent_non_interactive(ds4_engine *engine, agent_config *
     }
 }
 
+/* What a new process would start with, without loading the model again. The
+ * chat before this one is saved, its commands are stopped, and nothing of it is
+ * left: tokens, pictures, position of a partial read, count of repeated calls. */
+static bool agent_panel_new_chat(agent_worker *w, bool save) {
+    const double started = now_sec();
+    if (save && agent_worker_needs_save(w)) {
+        agent_noninteractive_marker("+PROXIMA_SAVING");
+        agent_panel_save(w);
+    }
+    agent_bash_jobs_free(w);
+    w->next_bash_job_id = 0;
+    w->more_valid = w->more_bare = w->more_mid_line = false;
+    w->more_path[0] = 0;
+    w->more_next_line = 0;
+    w->more_byte_offset = 0;
+    agent_panel_last_call = 0;
+    panel_think_worker = NULL;
+    char err[160] = {0};
+    if (!agent_worker_reset_to_sysprompt(w, err, sizeof(err))) {
+        fprintf(stderr, "ds4-agent: new chat failed: %s\\n", err);
+        return false;
+    }
+    fprintf(stderr, "ds4-agent: new chat in %.0f ms\\n", (now_sec() - started) * 1000.0);
+    return true;
+}
+
 static int run_agent_non_interactive(ds4_engine *engine, agent_config *cfg) {""")
 replace('    bool one_shot_submitted = false;',
         """    const bool panel_sessions = !one_shot && getenv("PROXIMA_SESSIONS") != NULL;
@@ -123,6 +168,7 @@ replace('    bool one_shot_submitted = false;',
     bool panel_restore_pending = panel_sessions;
     bool approval_pending = false;
     bool panel_submit_now = false;
+    bool panel_new_chat = false;
     const char *approval_protocol = getenv("PROXIMA_APPROVALS");
     const bool structured_approvals = approval_protocol && !strcmp(approval_protocol, "1");
     if (panel_sessions) {
@@ -130,11 +176,18 @@ replace('    bool one_shot_submitted = false;',
         agent_noninteractive_marker("+PROXIMA_MODE_SUPPORTED");
         agent_noninteractive_marker("+PROXIMA_EVENTS_SUPPORTED");
         agent_noninteractive_marker("+PROXIMA_SUBMIT_SUPPORTED");
+        agent_noninteractive_marker("+PROXIMA_NEW_SUPPORTED");
+        agent_noninteractive_marker("+PROXIMA_ROUNDS_SUPPORTED");
+        agent_panel_files_init(&worker);
     }
     bool one_shot_submitted = false;""")
 replace('        if (one_shot && !one_shot_submitted && initialized) {',
         """        if (panel_restore_pending && initialized && idle) {
             panel_restore_pending = false;
+            /* The engine can take a smaller batch than asked, or choose it. */
+            char chunk[48];
+            snprintf(chunk, sizeof(chunk), "+PROXIMA_CHUNK %d", ds4_session_prefill_cap(worker.session));
+            agent_noninteractive_marker(chunk);
             const char *sha = getenv("PROXIMA_RESTORE_SHA");
             if (sha && sha[0]) {
                 char err[512] = {0};
@@ -449,6 +502,14 @@ replace("""    w->status.prefill_tps =
         snprintf(marker, sizeof(marker), "+PROXIMA_PREFILL %d %d %.0f", done, progress_total, panel_tps);
         agent_noninteractive_marker(marker);
     }
+}
+
+static void agent_panel_round(int round, int prompt, int cached, double prefill_ms, int generated, double generation_ms) {
+    if (!getenv("PROXIMA_SESSIONS")) return;
+    char marker[160];
+    snprintf(marker, sizeof(marker), "+PROXIMA_ROUND %d %d %d %.0f %d %.0f",
+             round, prompt, cached, prefill_ms, generated, generation_ms);
+    agent_noninteractive_marker(marker);
 }""")
 # A chat with pictures is saved without the state of the model, so opening it
 # looks at every picture and reads every token again. That takes minutes, and
@@ -481,20 +542,142 @@ static uint32_t agent_panel_count_pictures(FILE *fp, uint32_t total) {
     return fseeko(fp, start, SEEK_SET) == 0 ? pictures : 0;
 }
 
-static bool agent_read_image_session(FILE *fp, ds4_engine *engine, uint32_t total,""")
+""" + state + """static bool agent_read_image_session(FILE *fp, ds4_engine *engine, uint32_t total,""")
 replace("""    const uint32_t vocab = ds4_engine_vocab_size(engine);
     while ((uint32_t)tokens->len < total) {
         uint32_t id, n, len;""", """    const uint32_t vocab = ds4_engine_vocab_size(engine);
     const uint32_t pictures = agent_panel_count_pictures(fp, total);
-    agent_panel_reread(0, pictures, total);
     while ((uint32_t)tokens->len < total) {
         uint32_t id, n, len;""")
-replace("""        agent_images_append(images, span, file);
+replace("""        if (!ds4_engine_vision_encode_memory(engine, file.data, len, &embedding, err, err_len) ||
+            !ds4_prompt_append_vision(engine, &layout, &span, &embedding, err, err_len)) {""",
+        """        /* A picture seen before costs a read of its file, and no notice. */
+        bool seen = agent_panel_vision_cached(engine, file.data, len, &embedding);
+        if (!seen) agent_panel_reread((uint32_t)images->count, pictures, total);
+        if ((!seen && !agent_panel_vision_encode(engine, file.data, len, &embedding, err, err_len)) ||
+            !ds4_prompt_append_vision(engine, &layout, &span, &embedding, err, err_len)) {""")
+replace("""        if (ok && agent_worker_sync_tokens(w, &rebuilt, &images, true, err, err_len) != 0) {""",
+        """        const bool restored = ok && has_images && agent_panel_state_load(w, path, &rebuilt, &images);
+        if (ok && has_images && !restored)
+            agent_panel_reread((uint32_t)images.count, (uint32_t)images.count, hdr.tokens);
+        if (ok && !restored && agent_worker_sync_tokens(w, &rebuilt, &images, true, err, err_len) != 0) {""")
+replace("""        !ds4_engine_vision_encode_memory(w->engine, file.data, file.len,
+                                        &embedding, err, sizeof(err))) {""",
+        """        !(agent_panel_vision_cached(w->engine, file.data, file.len, &embedding) ||
+          agent_panel_vision_encode(w->engine, file.data, file.len,
+                                    &embedding, err, sizeof(err)))) {""")
+# DwarfStar writes the state of a chat to /tmp and copies it into the saved chat.
+# The panel saves after every turn, so write it in place: the size enters the
+# header at the end. A temporary file still replaces the saved chat only when it
+# is complete.
+replace("""    if (!skip_kv && ds4_session_stage_payload(w->session, &staged,
+                                  save_err, sizeof(save_err)) != 0) {""",
+        """    const bool direct = !skip_kv && agent_panel_direct_payload(w);
+    if (!skip_kv && !direct && ds4_session_stage_payload(w->session, &staged,
+                                  save_err, sizeof(save_err)) != 0) {""")
+replace("""              (skip_kv || ds4_session_write_staged_payload(&staged, fp,
+                                               save_err, sizeof(save_err)) == 0) &&""",
+        """              (skip_kv || (direct ?
+                  agent_panel_write_payload(w, fp, &payload_bytes, save_err, sizeof(save_err)) :
+                  ds4_session_write_staged_payload(&staged, fp,
+                                               save_err, sizeof(save_err)) == 0)) &&""")
+replace("""              (!has_images || agent_write_image_session(fp, tokens, &w->images)) &&
+              fflush(fp) == 0;
+    int saved_errno = errno;""", """              (!has_images || agent_write_image_session(fp, tokens, &w->images)) &&
+              fflush(fp) == 0;
+    if (ok && direct) {
+        ds4_kvstore_fill_header(h, (uint8_t)model_id, (uint8_t)quant_bits,
+                                ds4_kvstore_reason_code(reason),
+                                session_identity ? DS4_KVSTORE_EXT_SESSION_TITLE : 0,
+                                (uint32_t)tokens->len, 0,
+                                (uint32_t)ds4_session_ctx(w->session),
+                                created_at, now, payload_bytes);
+        ok = fseeko(fp, 0, SEEK_SET) == 0 && fwrite(h, 1, sizeof(h), fp) == sizeof(h) &&
+             fflush(fp) == 0;
     }
-    if (images->count && fgetc(fp) == EOF && !ferror(fp)) return true;""", """        agent_images_append(images, span, file);
-        agent_panel_reread((uint32_t)images->count, pictures, total);
+    int saved_errno = errno;""")
+replace("""                 (save_err[0] ? save_err : "failed to write KV file"));
+        unlink(tmp);
     }
-    if (images->count && fgetc(fp) == EOF && !ferror(fp)) return true;""")
+""", """                 (save_err[0] ? save_err : "failed to write KV file"));
+        unlink(tmp);
+    }
+    if (ok && has_images) agent_panel_state_save(w, path, tokens);
+""")
+# The panel measures a turn from these: one line for each piece of generated
+# text, in order with the other markers and before +DWARFSTAR_WAITING.
+# +PROXIMA_ROUND <round> <prompt tokens> <cached> <prefill ms> <generated> <generation ms>.
+# A compaction in the middle of a round gives the same round a second line.
+replace("""        agent_trace(w, "generation finished tool_round=%d generated=%d carried=%d context_limited=%d",
+                    tool_round, generated, carried_generation, context_limited);
+""", """        agent_trace(w, "generation finished tool_round=%d generated=%d carried=%d context_limited=%d",
+                    tool_round, generated, carried_generation, context_limited);
+        agent_panel_round(tool_round, prompt_for_sync_len, cached, (t_sync1 - t_sync0) * 1000.0,
+                          generated, (now_sec() - t0) * 1000.0);
+""")
+replace("""        int suffix = prompt_for_sync->len - cached;
+        agent_trace(w, "prefill tool_round=%d transcript""", """        int suffix = prompt_for_sync->len - cached;
+        const int prompt_for_sync_len = prompt_for_sync->len; /* The transcript grows. */
+        agent_trace(w, "prefill tool_round=%d transcript""")
+replace("""        if (sync_rc == DS4_SESSION_SYNC_INTERRUPTED) {
+            agent_publish_system_status(
+                w, "Model reading interrupted;""", """        if (sync_rc == DS4_SESSION_SYNC_INTERRUPTED) {
+            agent_panel_round(tool_round, prompt_for_sync_len, cached, (t_sync1 - t_sync0) * 1000.0, 0, 0.0);
+            agent_publish_system_status(
+                w, "Model reading interrupted;""")
+# The trace of the panel is a pipe the extension reads for the live counters. It
+# needs the numbers: no text of the chat, and not a line for every token read.
+replace("""static void agent_trace_escaped(FILE *fp, const char *s, size_t n) {""",
+        """static bool agent_panel_light_trace(void) {
+    static int light = -1;
+    if (light < 0) light = getenv("PROXIMA_SESSIONS") != NULL;
+    return light;
+}
+
+static void agent_trace_escaped(FILE *fp, const char *s, size_t n) {""")
+replace("""                              size_t text_len, int index) {
+    if (!w || !w->trace) return;
+    pthread_mutex_lock(&w->mu);
+""", """                              size_t text_len, int index) {
+    if (!w || !w->trace) return;
+    if (agent_panel_light_trace()) {
+        static double last;
+        const double now = now_sec();
+        if (now - last < 0.1) return;
+        last = now;
+        agent_trace(w, "token index=%d id=%d bytes=%zu", index, token, text_len);
+        return;
+    }
+    pthread_mutex_lock(&w->mu);
+""")
+replace("""                start, tokens->len);
+    for (int i = start; i < tokens->len; i++) {
+        size_t text_len = 0;
+        char *text = ds4_token_text(w->engine, tokens->v[i], &text_len);
+        agent_trace_token(""", """                start, tokens->len);
+    if (agent_panel_light_trace()) return;
+    for (int i = start; i < tokens->len; i++) {
+        size_t text_len = 0;
+        char *text = ds4_token_text(w->engine, tokens->v[i], &text_len);
+        agent_trace_token(""")
+replace("""                             const char *text, size_t len) {
+    if (!w || !w->trace) return;
+    pthread_mutex_lock(&w->mu);
+    agent_trace_time(w->trace);
+    fprintf(w->trace, " %s=""", """                             const char *text, size_t len) {
+    if (!w || !w->trace || agent_panel_light_trace()) return;
+    pthread_mutex_lock(&w->mu);
+    agent_trace_time(w->trace);
+    fprintf(w->trace, " %s=""")
+# Two threads write markers: in one piece each, or their lines can mix.
+replace("""static void agent_noninteractive_marker(const char *msg) {
+    write_all(STDERR_FILENO, msg, strlen(msg));
+    write_all(STDERR_FILENO, "\\n", 1);
+}""", """static void agent_noninteractive_marker(const char *msg) {
+    char line[256];
+    int size = snprintf(line, sizeof(line), "%s\\n", msg);
+    if (size > 0 && (size_t)size < sizeof(line)) write_all(STDERR_FILENO, line, (size_t)size);
+}""")
 replace("""        else
             ds4_tokenize_rendered_chat(w->engine, text, &rebuilt);
         expected_tokens = (uint32_t)rebuilt.len;""", """        else {
@@ -886,20 +1069,21 @@ replace(dispatch, r"""static uint64_t agent_panel_hash(uint64_t h, const char *s
     return (h ^ 0xff) * 1099511628211ULL;
 }
 
+static uint64_t agent_panel_last_call; /* Zero: the next call is the first. */
+
 static char *agent_panel_repeat_note(const agent_tool_call *call, char *res) {
-    static uint64_t last;
     static int times;
     const char *name = agent_panel_name(call);
     if (!getenv("PROXIMA_SESSIONS") || !res) return res;
-    if (!strncmp(name, "bash_st", 7) || !strcmp(name, "more")) { last = 0; return res; }
+    if (!strncmp(name, "bash_st", 7) || !strcmp(name, "more")) { agent_panel_last_call = 0; return res; }
     uint64_t h = agent_panel_hash(1469598103934665603ULL, name);
     for (int i = 0; i < call->argc; i++)
         h = agent_panel_hash(agent_panel_hash(h, call->args[i].name), call->args[i].value);
     /* The header of a bash result has a job number and a time of its own. */
     const char *body = !strcmp(name, "bash") ? strchr(res, '\n') : res;
     h = agent_panel_hash(h, body ? body : res);
-    times = h == last ? times + 1 : 1;
-    last = h;
+    times = h == agent_panel_last_call ? times + 1 : 1;
+    agent_panel_last_call = h;
     if (times < 2) return res;
     char note[240];
     snprintf(note, sizeof(note), "%s[This call and its result are the same as the last %d time%s. "
@@ -1064,7 +1248,7 @@ replace('            agent_set_error(w, "Paused after the same reasoning, tool c
 # 2. The attention shares its tiles (vision_attention.metal), and the products
 #    before and after the layers run on the GPU. On an M1 Max a 1040x1720
 #    screenshot takes 16 seconds instead of 40.
-kernel = (Path(__file__).resolve().parent / 'vision_attention.metal').read_text()
+kernel = (here/'vision_attention.metal').read_text()
 literal = '\n'.join('        "' + line.replace('\\', '\\\\').replace('"', '\\"') + '\\n"' for line in kernel.splitlines())
 ENGINE = {
     'ds4.c': [
@@ -1110,17 +1294,133 @@ static int mistral5_vision_encode_image(
          'm5_dispatch(M5_K_VIS_ATTEND, &args, sizeof(args), b, 4,\n                    MTLSizeMake((rows + 31u) / 32u, heads, 1), MTLSizeMake(128,1,1));'),
     ],
 }
+# --power has no effect on Mistral: only the graph of DeepSeek V4 sleeps between
+# its commands. The same duty cycle here, after each pass of the model. A pass
+# over a long prompt takes seconds, and so does its pause: a stop ends it.
+POWER = {'ds4.c': [
+    ("""static bool m5_graph_forward_tokens_ex(ds4_m5_gpu_graph *g, const ds4_model *m, const ds4_weights *w,
+                                       const int *tokens, uint32_t n_tokens, bool all_logits,
+                                       float *logits_out, int32_t *argmax_out) {
+""", """static bool m5_graph_forward_tokens_run(ds4_m5_gpu_graph *g, const ds4_model *m, const ds4_weights *w,
+                                       const int *tokens, uint32_t n_tokens, bool all_logits,
+                                       float *logits_out, int32_t *argmax_out) {
+"""),
+    ('            return m5_graph_forward_tokens_ex(g, m, w, tokens, n_tokens, all_logits, logits_out, argmax_out);',
+     '            return m5_graph_forward_tokens_run(g, m, w, tokens, n_tokens, all_logits, logits_out, argmax_out);'),
+    ('static double now_sec(void) {', 'static int m5_power_percent = 100;\nstatic ds4_session_cancel_fn m5_power_cancel;\nstatic void *m5_power_cancel_ud;\n\nstatic double now_sec(void) {'),
+    ("""static bool m5_graph_forward_tokens(ds4_m5_gpu_graph *g, const ds4_model *m, const ds4_weights *w,
+                                    const int *tokens, uint32_t n_tokens, bool all_logits, float *logits_out) {
+""", """static bool m5_graph_forward_tokens_ex(ds4_m5_gpu_graph *g, const ds4_model *m, const ds4_weights *w,
+                                       const int *tokens, uint32_t n_tokens, bool all_logits,
+                                       float *logits_out, int32_t *argmax_out) {
+    const double started = now_sec();
+    const bool ok = m5_graph_forward_tokens_run(g, m, w, tokens, n_tokens, all_logits, logits_out, argmax_out);
+    if (ok && m5_power_percent < 100) {
+        double rest = (now_sec() - started) * (100 - m5_power_percent) / m5_power_percent;
+        for (; rest > 0.0 && !(m5_power_cancel && m5_power_cancel(m5_power_cancel_ud)); rest -= 0.05)
+            sleep_sec(rest < 0.05 ? rest : 0.05);
+    }
+    return ok;
+}
+
+static bool m5_graph_forward_tokens(ds4_m5_gpu_graph *g, const ds4_model *m, const ds4_weights *w,
+                                    const int *tokens, uint32_t n_tokens, bool all_logits, float *logits_out) {
+"""),
+    ('    if (e->power_percent > 100) e->power_percent = 100;\n', '    if (e->power_percent > 100) e->power_percent = 100;\n    m5_power_percent = e->power_percent;\n'),
+    ('    s->cancel = fn;\n    s->cancel_ud = ud;\n', '    s->cancel = fn;\n    s->cancel_ud = ud;\n    m5_power_cancel = fn;\n    m5_power_cancel_ud = ud;\n'),
+    ('    s->engine->power_percent = power_percent;\n', '    s->engine->power_percent = power_percent;\n    m5_power_percent = power_percent;\n'),
+]}
+# Choosing a token looks at the whole vocabulary several times: about a
+# millisecond, twice for each step with MTP, while the GPU waits. With min-p only
+# a few tokens count, and most blocks of the vocabulary hold none of them.
+SAMPLING = {'ds4.c': [
+    ("""static int sample_full_vocab(
+""", """/* The token sample_full_vocab chooses with top-p off, from the same random
+ * number, without the blocks of the vocabulary where nothing passes min-p.
+ * -1, before the random number is drawn, when that needs the long way. */
+static int sample_min_p_blocks(const float *logits, uint32_t n_vocab, float temperature,
+                               float min_p, uint64_t *rng, float *prob_scratch) {
+    enum { BLOCK = 512, BLOCKS = 1024 };
+    float top[BLOCKS];
+    const uint32_t blocks = (n_vocab + BLOCK - 1u) / BLOCK;
+    if (blocks > BLOCKS || !(min_p > 1e-6f && min_p < 1.0f)) return -1;
+    float max_logit = DS4_NEG_INF;
+    for (uint32_t b = 0; b < blocks; b++) {
+        const uint32_t from = b * BLOCK, to = from + BLOCK < n_vocab ? from + BLOCK : n_vocab;
+        float m = DS4_NEG_INF;
+        for (uint32_t i = from; i < to; i++) m = logits[i] > m ? logits[i] : m;
+        top[b] = m;
+        if (m > max_logit) max_logit = m;
+    }
+    if (!(max_logit > -1e29f && max_logit < 1e29f)) return -1;
+    /* A little below the boundary: what is above it is checked one by one. */
+    const float reach = max_logit + temperature * (logf(min_p) - 0.01f);
+    float sum = 0.0f;
+    for (uint32_t b = 0; b < blocks; b++) {
+        if (top[b] < reach) continue;
+        const uint32_t from = b * BLOCK, to = from + BLOCK < n_vocab ? from + BLOCK : n_vocab;
+        for (uint32_t i = from; i < to; i++) {
+            const float v = logits[i];
+            prob_scratch[i] = -1.0f;
+            if (!isfinite(v) || v < reach) continue;
+            const float p = expf((v - max_logit) / temperature);
+            if (p < min_p) continue;
+            prob_scratch[i] = p;
+            sum += p;
+        }
+    }
+    if (!(sum > 0.0f) || !isfinite(sum)) return -1;
+    float r = sample_rng_f32(rng) * sum;
+    int best = 0;
+    bool found = false;
+    for (uint32_t b = 0; b < blocks; b++) {
+        if (top[b] < reach) continue;
+        const uint32_t from = b * BLOCK, to = from + BLOCK < n_vocab ? from + BLOCK : n_vocab;
+        for (uint32_t i = from; i < to; i++) {
+            const float p = prob_scratch[i];
+            if (p < 0.0f) continue;
+            if (!found && logits[i] == max_logit) {
+                best = (int)i;
+                found = true;
+            }
+            r -= p;
+            if (r <= 0.0f) return (int)i;
+        }
+    }
+    return best;
+}
+
+static int sample_full_vocab(
+"""),
+    ("""        float       *prob_scratch) {
+    float max_logit = DS4_NEG_INF;
+    int best = 0;
+    uint32_t finite = 0;
+""", """        float       *prob_scratch) {
+    if (top_p >= 1.0f) {
+        const int token = sample_min_p_blocks(logits, n_vocab, temperature, min_p, rng, prob_scratch);
+        if (token >= 0) return token;
+    }
+    float max_logit = DS4_NEG_INF;
+    int best = 0;
+    uint32_t finite = 0;
+"""),
+]}
 # Not a reason to stop: a new revision may have repaired or moved this code.
 files = {'ds4_agent.c': (original, source)}
-engine = {name: (root/name).read_text() for name in ENGINE}
-if all(engine[name].count(old) == 1 for name, edits in ENGINE.items() for old, _ in edits):
-    for name, edits in ENGINE.items():
+for edits, missing in (
+        (ENGINE, 'the image encoder of Mistral changed upstream; the changes to it were left out. Check that a large screenshot opens.'),
+        (POWER, 'the graph of Mistral changed upstream; GPU power below 100% may not slow it down.'),
+        (SAMPLING, 'the choice of a token changed upstream; the faster one was left out.')):
+    engine = {name: files[name][1] if name in files else (root/name).read_text() for name in edits}
+    if not all(engine[name].count(old) == 1 for name, pairs in edits.items() for old, _ in pairs):
+        print('Note: ' + missing, file=sys.stderr)
+        continue
+    for name, pairs in edits.items():
         text = engine[name]
-        for old, new in edits:
+        for old, new in pairs:
             text = text.replace(old, new)
-        files[name] = (engine[name], text)
-else:
-    print('Note: the image encoder of Mistral changed upstream; the changes to it were left out. Check that a large screenshot opens.', file=sys.stderr)
+        files[name] = (files[name][0] if name in files else engine[name], text)
 if '--patch' in sys.argv:
     out = Path(sys.argv[sys.argv.index('--patch') + 1])
     out.write_text(''.join(line for name, (old, new) in sorted(files.items())

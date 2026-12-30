@@ -47,6 +47,7 @@ Everything the agent does runs as your user, with your account's permissions, an
 | Chat transcripts and prompt recall | VS Code workspace storage of the extension |
 | Render cache for long replies | A private temporary folder, deleted when the view closes |
 | Native session snapshots (KV state) | `~/.ds4/kvcache`, managed by DwarfStar |
+| What the model made of the pictures of a chat, and its state for chats with pictures | `~/.ds4/kvcache`, files `vision.proxima-*.emb` and `*.proxima-state`, readable only by your user. The state goes with its chat; the pictures go after 30 days without use, or beyond 1 GB |
 | Native chat logs (plain text) | `~/.ds4/chatlogs`, one file per chat the model starts, readable only by your user. Written and kept by DwarfStar, which never removes them: deleting a chat in Proxima leaves the log behind |
 | Diff snapshots in Git projects | Blob and tree objects in the repository's object store, through a temporary index. Your index and refs are never changed; Git removes the objects during garbage collection |
 | Project instructions | Read from the project root at each session start. Proxima never writes to the file |

@@ -31,7 +31,9 @@ test('a configured binary receives the selected GGUF and shader paths in the pro
         const args = modelArgs(model, (await directProfile(config,model)).baseArgs, {});
         const value = flag => args.includes(flag) ? args[args.lastIndexOf(flag)+1] : undefined;
         for (const f of fieldsFor(model)) {
-            if (f.key === 'context' || f.key === 'prefill') assert.equal(Number(value(f.flag)), f.initial, model+' '+f.key);
+            // Zero is Automatic: the engine chooses, so the launch does not mention it.
+            if (f.key === 'prefill' && f.initial === 0) assert.ok(!args.includes(f.flag), model+' '+f.key);
+            else if (f.key === 'context' || f.key === 'prefill') assert.equal(Number(value(f.flag)), f.initial, model+' '+f.key);
             if (f.key === 'mtp') assert.equal(args.filter(a=>a==='--mtp').length, f.initial, model+' '+f.key);
             if (f.key === 'cache') assert.equal(value(f.flag), f.initial+'GB', model+' '+f.key);
             if (f.key === 'streaming') assert.equal(args.includes('--ssd-streaming'), f.initial !== 0, model+' '+f.key);

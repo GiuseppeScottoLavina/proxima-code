@@ -20,12 +20,26 @@ python3 scripts/package.py
 | Sandbox policies and native protocol | `src/runtime.js`, `src/activity.js`, [docs/protocol.md](docs/protocol.md), `scripts/build_interrupt.py` |
 | Paths, native launch arguments and tuning | `src/installation.js`, `src/tuning.js` |
 | Webview and interaction | `src/panel.js`, `media/panel.js`, `media/panel.css` |
+| What the companion keeps for pictures and image chats | `scripts/panel_state.c` |
 | Trace, checkpoints and changes | `src/context-usage.js`, `src/history.js`, `src/diffs.js`, `src/git-snapshot.js` |
 | Prompt recall and file references | `src/prompt-history.js`, `src/references.js` |
 | Interface and manifest strings | `src/localization.js`, `package.nls.json`, `package.nls.it.json` |
 | On-device speech | `voice/main.swift`, `voice/Info.plist` |
 
 Use a throwaway project for live model testing. Record the engine revision, profile, hardware and whether verification used real weights or fixtures. Keep prompts, traces, local settings and downloaded models out of patches and bug reports. For UI changes check narrow panels, keyboard navigation and restored history.
+
+## Measuring
+
+`scripts/benchmark.js` measures the companion agent with a real model and compares two builds of it:
+
+```sh
+node scripts/benchmark.js --scenario chat --agent old=/path/to/old/proxima-agent --agent new=native/proxima-agent \
+    --ds4 ../ds4 --model ../ds4/gguf/model.gguf --samples 3 --out results.json
+```
+
+The scenarios are `start`, `chat`, `new`, `images` and `power`; the head of the file says what each one does. The agents take turns, so heat slows them alike, and the report keeps the revisions, the arguments, the load, the thermal limit and the swap beside every measure, with the median and the spread. The agent works in a temporary home, and the report says whether your real `~/.ds4` stayed as it was. Keep the Mac otherwise idle, and run one benchmark at a time: each loads the model.
+
+What the panel costs is measured apart, in headless Chrome: `test/nova.test.js` counts the layouts of a chat that opens.
 
 ## Keeping up with DwarfStar
 

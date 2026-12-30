@@ -4,6 +4,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const { withPage } = require('../scripts/panel-ui');
+const { fieldsFor } = require('../src/tuning');
 
 const chrome = process.env.CHROME || '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
 const skip = fs.existsSync(chrome) ? false : 'headless Chrome is not installed';
@@ -46,11 +47,18 @@ test('Nova follows live steps, keeps native speed and does not replay effects fr
         assert.equal(await page.evaluate('getComputedStyle(document.querySelector(".running .step-mark"),"::before").animationName'), 'px-halo');
         assert.equal(await page.evaluate('getComputedStyle(document.querySelector("footer"),"::before").animationName'), 'nova-aurora');
         assert.deepEqual(await page.evaluate('starts'), ['nova-travel']);
-        for (const rate of [12, 24]) await send({ type: 'usage', usage: { used: 100, capacity: 2048,
-            metrics: { stage: 'generation', generated: rate, generationTps: rate } } });
+        // One sample for each second of writing, however often the numbers come.
+        await page.evaluate('(() => { const now = performance.now.bind(performance); window.later = 0; performance.now = () => now() + later; })()');
+        const speed = rate => send({ type: 'usage', usage: { used: 100, capacity: 2048,
+            metrics: { stage: 'generation', generated: rate, generationTps: 5, currentTps: rate } } });
+        const samples = 'document.querySelector("#turn-stats .spark polyline")?.getAttribute("points").split(" ").length';
+        await speed(12); await speed(18); await speed(6);
+        assert.equal(await page.evaluate(samples), undefined);
+        await page.evaluate('later = 1000');
+        await speed(24);
+        assert.equal(await page.evaluate(samples), 2);
         const energy = 'document.querySelector("footer").style.getPropertyValue("--nova-energy")';
         assert.equal(await page.evaluate(energy), '0.6');
-        assert.equal(await page.evaluate('!!document.querySelector("#turn-stats .spark")'), true);
         await append('ok\n' + done + 'Due');
         await append(' test');
         assert.deepEqual(await page.evaluate('starts'), ['nova-travel', 'nova-success']);
@@ -432,6 +440,66 @@ test('while the model writes nothing moves on its own, and the star turns with t
 });
 
 // The star used to turn: its point left the trail and the two looked detached.
+// Every measure of a step used to lay out the whole chat again: a chat of forty
+// turns kept the panel still for seconds each time it was shown.
+test('a chat opens with one round of measures, however many steps it has', { skip }, async () => {
+    await withPage(options, async page => {
+        const { send } = await setup(page);
+        const steps = event('think') + 'I look.\n'.repeat(12) + event('/think') + run + 'ok\n'.repeat(30) + done + '🛠️ edit src/a.js...\n' + '- old\n+ new\n'.repeat(20) + event('run 1 edit') + done;
+        const layouts = async turns => {
+            const messages = Array.from({ length: turns }, (_, i) => [{ id: 2 * i + 1, role: 'user', text: 'Ask ' + i }, { id: 2 * i + 2, role: 'assistant', text: event('events') + steps + 'Done.' }]).flat();
+            await page.send('Performance.enable');
+            const count = async () => (await page.send('Performance.getMetrics')).metrics.find(metric => metric.name === 'LayoutCount').value;
+            const before = await count();
+            await send({ type: 'sync', configured: true, scrollToEnd: true, state: { phase: 'ready', model: 'mistral' }, messages });
+            await page.settled();
+            return await count() - before;
+        };
+        await layouts(2);
+        const few = await layouts(4), many = await layouts(16);
+        assert.ok(many <= few + 6 && many < 24, few + ' layouts for 4 turns, ' + many + ' for 16');
+        assert.ok(await page.evaluate('document.querySelectorAll(".tool-body[data-long]").length') > 0, 'a long change does not say there is more');
+        assert.ok(await page.evaluate('document.querySelectorAll(".think-body[data-long]").length') > 0, 'long reasoning does not fade');
+        assert.ok(await page.evaluate('(c => c.scrollHeight - c.clientHeight - c.scrollTop < 2)(document.getElementById("conversation"))'), 'the chat does not open at its end');
+    });
+});
+
+test('the recap shows where the time went, and a new chat names what it does', { skip }, async () => {
+    await withPage(options, async page => {
+        const { send, append } = await setup(page);
+        await append(event('events') + run + 'ok\n' + done + 'Fatto.');
+        await send({ type: 'state', state: { phase: 'ready', model: 'mistral' } });
+        await send({ type: 'activity', activity: { kind: 'idle', summary: { replyId: 3, duration: 30000, tools: 1, tokens: 600,
+            phases: { readMs: 6000, readTokens: 1000, writeMs: 15000, toolMs: 7000, prompt: 40000, cached: 39000 } } } });
+        const bar = 'document.querySelector(".turn-recap .phase-bar")';
+        assert.deepEqual(await page.evaluate('[...' + bar + '.children].map(part => part.dataset.phase + " " + part.style.flexGrow)'),
+            ['read 6000', 'write 15000', 'tool 7000', 'rest 2000']);
+        const label = await page.evaluate(bar + '.getAttribute("aria-label")');
+        for (const words of ['Lettura del prompt 6 s · 20%', 'Scrittura 15 s · 50%', 'Strumenti 7 s · 23%', '40 tok/s', 'Già in memoria: 97% di 40.000'])
+            assert.ok(label.includes(words), label);
+        await page.evaluate(bar + '.focus()');
+        assert.match(await page.evaluate('document.getElementById("hover-tip").textContent'), /Scrittura 15 s/);
+        await send({ type: 'activity', activity: { kind: 'opening', since: Date.now() } });
+        assert.equal(await page.evaluate('document.querySelector("#turn-stats .doing").textContent'), 'Apre una nuova chat');
+    });
+});
+
+test('the settings say what the running model really uses', { skip }, async () => {
+    await withPage(options, async page => {
+        const { send } = await setup(page);
+        await page.evaluate('document.getElementById("tune").click(); document.getElementById("tuning-model").value = "mistral"; document.getElementById("tuning-model").dispatchEvent(new Event("change"))');
+        await send({ type: 'tuning', model: 'mistral', fields: fieldsFor('mistral'), values: { context: 65536, mtp: 0 },
+            running: { model: 'mistral', chunk: 2048, values: { context: 131072, prefill: 0, power: 100, mtp: 1, effort: 1, streaming: 0 } } });
+        const notes = () => page.evaluate('Object.fromEntries([...document.querySelectorAll(".setting-running:not([hidden])")].map(note => [note.id, note.textContent]))');
+        assert.deepEqual(await notes(), { 'tuning-context-running': 'In uso: 131.072', 'tuning-mtp-running': 'In uso: Attivata', 'tuning-prefill-running': 'Ora 2048' });
+        assert.equal(await page.evaluate('document.getElementById("tuning-prefill").selectedOptions[0].textContent'), 'Automatico · predefinito');
+        await page.evaluate('document.getElementById("tuning-context").value = "131072"; document.getElementById("tuning-context").dispatchEvent(new Event("change", { bubbles: true }))');
+        assert.equal((await notes())['tuning-context-running'], undefined);
+        await send({ type: 'tuning', model: 'mistral', fields: fieldsFor('mistral'), values: {} });
+        assert.deepEqual(await notes(), {});
+    });
+});
+
 test('the star of a running step beats without leaving its trail', { skip }, async () => {
     await withPage(options, async page => {
         const { append } = await setup(page);

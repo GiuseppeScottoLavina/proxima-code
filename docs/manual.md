@@ -31,7 +31,7 @@ Both the chat and the native terminal use the selected project as their working 
 | --- | --- |
 | Qwen3.8 Flash Next | Metal, 32,768 tokens, prefill 512, temperature 0, MTP enabled, image input disabled, SSD streaming disabled |
 | DeepSeek V4 Flash | Metal, 65,536 tokens, prefill 2,048, SSD streaming, 32 GiB expert cache |
-| Mistral 5 Nano | Metal, 131,072 tokens, prefill 2,048, embedded vision, MTP enabled, SSD streaming disabled |
+| Mistral 5 Nano | Metal, 131,072 tokens, automatic prefill (2,048 in memory), embedded vision, MTP enabled, SSD streaming disabled |
 
 Open **Model settings** and choose **Profile to configure**, the profile you want to edit. The selector in the chat composer chooses which profile starts. To apply saved settings in the open chat, stop the profile and start it again. **Restart** starts a fresh chat. **Restore defaults** brings back the profile’s initial values; save to keep them. The settings are grouped as **Context** (the context window), **Memory** (SSD streaming, the expert cache and, for Qwen, image input) and **Performance** (the reasoning effort, MTP or DSpark, the prefill chunk and GPU power); every on/off choice is a switch. **Save** is available only when something changed, and closing the dialog with unsaved changes asks before discarding them.
 
@@ -100,22 +100,22 @@ The editor command **Attach Selection to Chat** inserts the active selection. A 
 
 | Command | Effect |
 | --- | --- |
-| `/status` | Show model, phase, PID and project |
+| `/status` | Show model, phase, PID and project. **Details** writes the settings in use, the last turn and the memory to the diagnostics log |
 | `/diff` | Choose a changed file from the last turn, or review all changes |
 | `/file` | Insert a reference to the active editor file |
 | `/commit` | Commit the files from the last turn, using the prompt as the message |
 | `/rewind` | Take the files back to the start of any turn in this chat |
-| `/clear` | Empty this chat and start the model again, so it forgets what was cleared |
+| `/clear` | Start an empty chat; the model forgets the one before and stays loaded |
 | `/reset` | Restart the model with a fresh chat |
 | `/help` | List these commands |
 
 `/save`, `/switch` and the other native commands need the terminal interface. Choose **New native terminal**. There, `/connect` sends the conversation to a remote model: Edit mode blocks it, and the panel never uses it.
 
-**/clear** and **/reset** both end with an empty chat and a model that starts again: the model keeps its own memory of the conversation, so a chat that is only cleared in the view would still be answered as if those turns had happened. **/clear** asks before it stops a turn that is still running, and changes nothing when you refuse.
+**/clear**, like **New chat**, ends with an empty chat, and the model forgets the one before. With the companion agent the model stays loaded; it starts again when its settings, the session mode or the project instructions have changed since it was started, and with an older agent. **/reset** always starts it again. **/clear** asks before it stops a turn that is still running, and changes nothing when you refuse.
 
 ### Live status
 
-A single row above the composer shows what the agent is doing, with icons and numbers instead of sentences. The first item names the current step and its time. The clock shows the whole turn, the bolt the generation speed with a sparkline of the turn so far. Hover an item, or focus the row, for the full details: context, prompt and cached tokens, prefill speed, generated tokens and tool round. The steps are:
+A single row above the composer shows what the agent is doing, with icons and numbers instead of sentences. The first item names the current step and its time. The clock shows the whole turn, the bolt the speed of the last two seconds with a sparkline of the last thirty, one point for each second of writing. Hover an item, or focus the row, for the full details: context, prompt and cached tokens, prefill speed, generated tokens and tool round. The steps are:
 
 | Status | Meaning |
 | --- | --- |
@@ -128,13 +128,14 @@ A single row above the composer shows what the agent is doing, with icons and nu
 | Making room in the context | The agent is summarizing older context on its own, to free space |
 | Checking the changed files | The turn ended and the panel compares the project. Shown when it takes more than half a second |
 | Stopping the turn | You interrupted it and the agent is closing the step it was on |
+| Opening a new chat | The model goes back to an empty session without loading again |
 | Saving session | The native snapshot is being written. Shown when it takes more than half a second. The agent is already ready; a prompt sent now starts after the save |
 
 Proxima starts the agent at the highest disk I/O priority, and sends each prompt with an explicit end so the agent starts at once. If macOS still runs the agent at background priority, for example in Low Power Mode, the status shows **Agent throttled by macOS** and **Diagnostics** reports the share of CPU time affected.
 
-Memory appears only when it explains a slowdown. With memory pressure, a yellow gauge shows the agent's memory against the Mac's RAM; large swap growth and throttling get their own yellow items. During a turn, **Warming up** says that the Mac is slightly warm: the GPU clock can already be falling, and the writing speed with it. When the thermal state becomes serious or critical, a yellow **Hot** or **Overheating** item takes its place, and Low Power Mode gets one during a turn: both slow generation. Lowering **GPU power** in **Model settings** keeps the Mac cooler. Generation slows down until memory is freed: close other apps, or lower the context or the expert cache in **Model settings**. While the agent reads weights from the SSD, the row shows the read rate. In normal conditions, hover **Ready** to see memory use and the thermal state. While a model loads, the progress shows how much it has read from the SSD.
+Memory appears only when it explains a slowdown. With memory pressure, a yellow gauge shows the agent's memory against the Mac's RAM; large swap growth and throttling get their own yellow items. During a turn, **Warming up** says that the Mac is slightly warm: the GPU clock can already be falling, and the writing speed with it. When the thermal state becomes serious or critical, a yellow **Hot** or **Overheating** item takes its place, and Low Power Mode gets one during a turn: both slow generation. Lowering **GPU power** in **Model settings** keeps the Mac cooler, but reading and writing get slower, also on a Mac that is already hot. Generation slows down until memory is freed: close other apps, or lower the context or the expert cache in **Model settings**. While the agent reads weights from the SSD, the row shows the read rate. In normal conditions, hover **Ready** to see memory use and the thermal state. While a model loads, the progress shows how much it has read from the SSD.
 
-Scroll up during a turn to pause automatic scrolling. **Back to activity** returns to the latest output and resumes following it. Completed steps dim slightly while the agent writes. Hover a row or focus it with the keyboard to read it at full contrast. The recap under the reply shows elapsed time and the file comparison for the turn when available. It marks partial comparisons and interrupted turns. These recaps are local to the live session.
+Scroll up during a turn to pause automatic scrolling. **Back to activity** returns to the latest output and resumes following it. Completed steps dim slightly while the agent writes. Hover a row or focus it with the keyboard to read it at full contrast. The recap under the reply shows elapsed time and the file comparison for the turn when available. It marks partial comparisons and interrupted turns. These recaps are local to the live session. In a turn of two seconds or more, a small bar shows where the time went: reading, writing and tools. Hover it, or reach it with Tab, for the times, the writing speed and the share of the chat the model still had in memory.
 
 When a turn with four or more tool calls ends, its steps fold into one row that counts reads, edits, commands and errors. Select the row to open or close them. The steps stay open if you scrolled up, opened one of them or selected text in it, if you interrupted the turn, and if it ended without an answer. A search result inside folded steps opens them.
 
@@ -205,7 +206,7 @@ Set `agentPath` to the resulting `native/proxima-agent` and `engineDirectory` to
 
 The extension keeps up to 30 conversations in VS Code workspace storage and checkpoints partial answers while they stream. Reopening a chat restores the saved transcript. **Chat history** lists them by last message, newest first, with the age of that message in the short form of a session list: `now`, `5m`, `2h`, `3d`, `4mo`, `1y`, translated with the panel and with the full date in the tooltip of the row. The chat you are in is marked, and the list is a listbox: the arrows in the search field move the highlight, Enter opens the highlighted row and Escape closes the list. Opening a chat does not move it up the list. Each row also offers **Rename chat** and **Delete chat**: renaming edits the title in the row itself, Enter confirms and Escape puts the old one back, the **Rename chat** command still asks in its own input, a renamed chat keeps a short title of its own, shown in the list and in the header instead of the last message, and deleting removes the transcript and its saved state after one confirmation while the list stays open and drops the row; deleting the open chat, like **/clear**, leaves the model running on an empty one, and a model that is already closing stays stopped instead of starting again. **Export chat** writes the open transcript to a Markdown file anywhere you can write, prompts and answers in order, without reasoning or tool output. Each message is stored in its own file, with an index kept in memory. **Search chat** searches the whole open transcript, including unloaded blocks, and shows up to 100 matches. Normal selection and Find work on loaded content. DwarfStar may limit generation and tool output before the extension receives any text.
 
-With the panel-enabled binary, DwarfStar saves native snapshots at the selected frequency. A graceful stop saves outstanding state unless snapshots are off. Starting the same profile in the original project from a reopened chat tries to restore that snapshot. The engine checks snapshot compatibility. Snapshots can hold KV state and use disk space in DwarfStar’s session cache. Without a usable snapshot, the next prompt includes up to 6,000 UTF-8 bytes from the end of the chat.
+With the panel-enabled binary, DwarfStar saves native snapshots at the selected frequency. A graceful stop saves outstanding state unless snapshots are off. Starting the same profile in the original project from a reopened chat tries to restore that snapshot. The engine checks snapshot compatibility. Snapshots can hold KV state and use disk space in DwarfStar’s session cache: with Mistral 5 Nano about 20 KB for each token of the chat, and as much again for a chat with pictures. They go when you delete the chat. Without a usable snapshot, the next prompt includes up to 6,000 UTF-8 bytes from the end of the chat.
 
 DwarfStar also writes a plain-text record of the conversation under `~/.ds4/chatlogs`, one file for each chat the model starts, with your prompts and the agent's answers in the clear; reasoning and tool output are left out, and the file is readable only by your user. It is the engine's file, not Proxima's: deleting a chat removes the transcript, its saved state and the copies of its attachments, but not that record, because the engine keeps logs after exit and never removes them. When you want the words gone, remove the file yourself.
 

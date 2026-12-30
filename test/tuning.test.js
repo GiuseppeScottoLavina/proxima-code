@@ -64,6 +64,15 @@ test('DeepSeek DSpark defaults off and resident mode removes the SSD flags',()=>
  assert.deepEqual(modelArgs('deepseek',[],{cache:0}),['--no-ssd-streaming']);
 });
 
+test('the prefill chunk of Mistral is left to the engine until one is chosen',()=>{
+ assert.equal(settingOf('mistral',{},'prefill'),0);
+ assert.deepEqual(tuningArgs('mistral',{prefill:0}),[]);
+ assert.deepEqual(tuningArgs('mistral',{prefill:2048}),['--prefill-chunk','2048']);
+ // Saved by a version whose default was 2048.
+ assert.deepEqual(overrides('mistral',{prefill:512}),{prefill:512});
+ for (const model of ['qwen','deepseek']) assert.throws(()=>overrides(model,{prefill:0}));
+});
+
 test('reasoning effort starts at Low for Mistral and High for Qwen, and maps to the native flags',()=>{
  const flags=(model,values)=>modelArgs(model,['--mtp'],values).filter(a=>a.startsWith('--think'));
  assert.deepEqual(flags('mistral',{}),['--think-low']);

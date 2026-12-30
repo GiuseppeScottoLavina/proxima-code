@@ -426,6 +426,8 @@ body.vscode-high-contrast footer,body.vscode-high-contrast-light footer{border-c
 .setting-text label,.setting-text .setting-name{display:inline;margin:0;font-weight:400}
 .setting-unit{margin-inline-start:5px;font-size:var(--text-sm);color:var(--muted)}
 .setting-hint{order:1;flex-basis:100%;font-size:var(--text-sm);line-height:1.35;color:var(--muted)}
+.setting-running{order:2;flex-basis:100%;font-size:var(--text-sm);line-height:1.35;color:var(--vscode-foreground);font-variant-numeric:tabular-nums}
+.setting-running::before{content:"";display:inline-block;width:6px;height:6px;margin-inline-end:6px;border-radius:50%;background:var(--px-mark-ok);vertical-align:1px}
 .setting-row select{flex:none;width:auto;min-width:92px;max-width:52%;min-height:26px}
 .setting-value{flex:none;font-size:var(--text-sm);color:var(--muted);font-variant-numeric:tabular-nums}
 @media(max-width:300px){.setting-row:has(select) .setting-text{flex-basis:100%}.setting-row:has(select) .setting-hint{order:0}#tuning-reset{flex-basis:100%;text-align:start}.setting-row select{margin-top:4px;max-width:none;width:100%}}
@@ -984,6 +986,15 @@ body:has(#return-live:not([hidden])) #turn-spinner { visibility:hidden; }
 .turn-recap { display:flex; flex-wrap:wrap; align-items:center; column-gap:6px; margin:9px 0 2px; color:var(--muted); font-size:var(--text-sm); font-variant-numeric:tabular-nums; }
 .turn-recap .glyph, button[data-copied] .glyph { color:var(--px-mark-ok); }
 .turn-recap[data-outcome=interrupted] .glyph { color:var(--px-mark-warn); }
+/* Reading, writing, tools: the three share the line in proportion to their time. */
+.phase-bar { display:flex; gap:1px; width:52px; height:14px; margin-inline-start:2px; }
+.phase-bar i { flex:1 1 0; min-width:2px; height:6px; margin-block:auto; background:var(--muted); }
+.phase-bar i:first-child { border-start-start-radius:2px; border-end-start-radius:2px; } .phase-bar i:last-child { border-start-end-radius:2px; border-end-end-radius:2px; }
+.phase-bar i[data-phase=read] { background:var(--nova-rose,var(--vscode-charts-purple,#b180d7)); }
+.phase-bar i[data-phase=write] { background:var(--nova-fire,var(--vscode-charts-orange,#d18616)); }
+.phase-bar i[data-phase=tool] { background:var(--vscode-charts-blue,#4daafc); }
+.phase-bar i[data-phase=rest] { opacity:.4; }
+@media(forced-colors:active){ .phase-bar { gap:2px; } .phase-bar i { background:CanvasText; } }
 .line-counts { flex:none; white-space:nowrap; font:var(--text-xs)/1.5 var(--vscode-editor-font-family,monospace); font-variant-numeric:tabular-nums; }
 .line-counts .added { color:var(--vscode-gitDecoration-addedResourceForeground,var(--px-mark-ok)); }
 .line-counts .removed { color:var(--vscode-errorForeground); }

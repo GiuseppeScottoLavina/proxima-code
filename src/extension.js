@@ -1,17 +1,17 @@
 'use strict';
 const vscode = require('vscode');
-const {loadHistory,checkpoint,recentTranscript,messageText,removeCheckpoint,placeChat,renameCheckpoint,savedContext}=require('./history');
+const {loadHistory,checkpoint,recentTranscript,messageText,removeCheckpoint,placeChat,renameCheckpoint,savedMemory}=require('./history');
 const path = require('node:path');
 const {directProfile,absolute,dsparkOptions,visionEncoder,visionArgs,readableFolders} = require('./installation');
 const fs = require('node:fs/promises');
 const { stripVTControlCharacters } = require('node:util');
-const {StreamParser,TurnActivity,visibleText,excerptText,answerText,toolOutput,stopText}=require('./activity');
+const {StreamParser,TurnActivity,turnText,visibleText,excerptText,answerText,toolOutput,stopText}=require('./activity');
 const {LoadStages,LaunchTimes}=require('./load-stages');
 const {checkSetup,isConfigured,setupSteps}=require('./setup');
 const {watchProcess}=require('./monitor');
 const {Outbox}=require('./outbox');
 const {fieldsFor,overrides,readSaved,settingOf,modelArgs}=require('./tuning');
-const { launchCommand, AgentSession, MODES, PROFILES, pruneSystemCaches, resolveLauncher } = require('./runtime');
+const { launchCommand, AgentSession, MODES, PROFILES, modeNote, pruneSystemCaches, removeNativeSession, resolveLauncher } = require('./runtime');
 const { captureWorkspace, compareWorkspace, lineStats } = require('./diffs');
 const { panelHtml } = require('./panel');
 const {RenderCache} = require('./render-cache');
@@ -77,13 +77,25 @@ function activate(context) {
     // agent takes its time to close and the launch is already past that wait.
     let stopAsked = 0;
     let sequence = Promise.resolve(), capturing = false, diffVersion = 0, disposed = false;
-    let chatId = require('node:crypto').randomUUID(), resumeText = '', nativeSession, archivedCwd = '', voice;
-    // The last context the engine measured, which is what the ring shows while
-    // nothing is running and what goes into the saved chat. It only says
-    // something about the chat while the native session it was measured with is
-    // still there: without that the model starts from the transcript again, and
-    // a number from the session before would be a guess.
+    let chatId = require('node:crypto').randomUUID(), resumeText = '', archivedCwd = '', voice;
+    // What the agent saved of this chat, as savedMemory in history.js describes
+    // it: the session, how many messages it covers and the context it was left
+    // with, which is what the ring shows while nothing is running.
+    let memory;
+    // The chat as it was when the agent last became ready. A save ends later,
+    // when another message may be there already, and covers only this much.
+    let covered;
+    // The context the engine measured last.
     let lastUsage;
+    // The session mode the model was last told, and what the mode is now: a
+    // chat opened again in another mode still begins with the old one.
+    let told;
+    const modeNow = () => mode + (engineRoot ? ' locked' : '');
+    // How the running process was started, to tell whether a new chat can stay
+    // in it, and the values it runs with.
+    let launchSignature = '', running;
+    // Since when a new chat is opening in the model that is already loaded.
+    let openingSince = 0;
     const historyDir=context.storageUri && path.join(context.storageUri.fsPath,'history');
     // A pasted file has no path the webview could know, so its bytes are written
     // here: a folder of the extension, outside the project, where a name from
@@ -183,15 +195,22 @@ function activate(context) {
         return {text,display,images:list(images),files:list(files)};
     };
     const liveTranscript = () => messages.map(message=>({id:message.id,role:message.role,...messageFields(message)}));
-    const resumeExcerpt = () => recentTranscript(messages,6000,message=>
+    const resumeExcerpt = (from=0) => recentTranscript(messages.slice(from),6000,message=>
         message.role==='assistant' ? excerptText(readMessage(message)).trim() : readMessage(message));
+    /** Whether the saved session has every message of the chat. */
+    const allSaved = () => Boolean(memory) && !messages.slice(memory.count).some(message=>message.role!=='system');
+    /** Remove what the agent saved for a chat that is gone, unless another chat needs it. */
+    async function forgetSession(sha) {
+        if (!sha || memory?.sha===sha || history.some(item=>item.id!==chatId && item.nativeSession===sha)) return;
+        await removeNativeSession(sha);
+    }
     let checkpointTimer;
     function saveChat() {
         clearTimeout(checkpointTimer); checkpointTimer=undefined;
         const previous=history.find(h=>h.id===chatId);
         const first=messages.find(m=>m.role==='user');
         if (!messages.length || (!first && !previous)) return;
-        const current={id:chatId,model,cwd:archivedCwd || session.state.cwd,title:previous?.title || visibleLine(readMessage(first)).slice(0,90),named:previous?.named||undefined,lines:lineTotals(),messages:messages.map(m=>({...m})),nativeSession,context:nativeSession&&lastUsage?{used:lastUsage.used,capacity:lastUsage.capacity}:undefined,time:Date.now()};
+        const current={id:chatId,model,cwd:archivedCwd || session.state.cwd,title:previous?.title || visibleLine(readMessage(first)).slice(0,90),named:previous?.named||undefined,lines:lineTotals(),messages:messages.map(m=>({...m})),nativeSession:memory?.sha,nativeMessages:memory?.count,nativeMode:memory?.told,context:memory?.usage,time:Date.now()};
         if(historyDir) {
             current.messages=checkpoint(historyDir,current);
             messages=current.messages.map(message=>({...message,text:''}));
@@ -230,12 +249,11 @@ function activate(context) {
         messages=h.messages.map(m=>({...m})); nextId=Math.max(nextId,...messages.map(m=>m.id));
         assistantId=undefined;
         resumeText=resumeExcerpt();
-        nativeSession=/^[a-f0-9]{40}$/.test(h.nativeSession || '') ? h.nativeSession : undefined;
         // The ring shows the context this chat was left with before the model
         // runs again. The number belongs to the session that is being restored,
         // and a chat saved by an older version simply has none.
-        lastUsage=savedContext(h);
-        post({type:'usage',usage:lastUsage && { ...lastUsage, saved: true }});
+        memory=savedMemory(h);covered=undefined;lastUsage=undefined;
+        post({type:'usage',usage:memory?.usage && { ...memory.usage, saved: true }});
         clearDiffs();chatLines=savedLines(h.lines);
         // A reopened chat has already heard what it needs to hear, or has not
         // heard it at all: the images of its own messages decide which.
@@ -269,7 +287,7 @@ function activate(context) {
         const s = { ...(termState || session.state), selectedMode:mode, pending: Boolean(capturing || turn?.finishing), followUpPending:Boolean(interruptDraft || sendingFollowUp), turns: turnStack.entries.length };
         // A reopened chat shows the context it was left with, and a model that
         // is not running has no sample of its own to answer with.
-        if (!s.usage && nativeSession && lastUsage) s.usage = { used:lastUsage.used, capacity:lastUsage.capacity, saved:true };
+        if (!s.usage && memory?.usage) s.usage = { ...memory.usage, saved:true };
         // Whether the model can see images decides what the panel says about an
         // attachment. While a model runs the answer is how it was started: an
         // encoder set half way through a session does not give eyes to a model
@@ -325,7 +343,7 @@ function activate(context) {
     const activityNames = {
         stopping:'Stopping the turn', loading:'Loading model', saving:'Saving session', waitingSave:'Waiting for the session save', prefill:'Reading your request',
         thinking:'Thinking', preparing:'Preparing', tool:'Running', results:'Reading the results', writing:'Writing the reply',
-        compacting:'Making room in the context', finalizing:'Checking the changed files'
+        compacting:'Making room in the context', finalizing:'Checking the changed files', opening:'Opening a new chat'
     };
     function currentActivity() {
         const phase = session.state.phase;
@@ -333,6 +351,7 @@ function activate(context) {
         if (turn && !turn.finishing && turn.stopping && phase==='busy') return {kind:'stopping', since:turn.stopping, turnStarted:activity.stats.started};
         if (turn && !turn.finishing && activity.current) return {...activity.current, turnStarted:activity.stats.started};
         if (turn?.finishing) return {kind:'finalizing', since:turn.finalizingWall};
+        if (openingSince) return {kind:savingSince ? 'saving' : 'opening', since:savingSince || openingSince};
         if (savingSince && phase==='ready') return {kind:'saving', since:savingSince, summary:lastSummary};
         if (phase==='ready' && lastSummary) return {kind:'idle', summary:lastSummary};
         return undefined;
@@ -355,7 +374,7 @@ function activate(context) {
         const doing = describeActivity(a);
         // It turns while something else than the model works: a spinner redraws
         // the window for the whole reply, on the GPU the model is using.
-        const turning = a && ['loading','tool','saving','waitingSave','finalizing'].includes(a.kind);
+        const turning = a && ['loading','tool','saving','waitingSave','finalizing','opening'].includes(a.kind);
         statusBar.text = (doing ? turning ? '$(loading~spin) ' : '$(sparkle) ' : '$(hubot) ') + label + ' · ' + (doing || t(labels[s.phase] || s.phase));
     }
     /** What each model would see, for the chips and the prompt of a stopped model. */
@@ -409,11 +428,18 @@ function activate(context) {
         sequence = result.catch(()=>{});
         return result;
     }
-    async function folderForLaunch(key) {
+    /** @param {any} key @param {string} [known] the folder of the running session, which asks nothing */
+    async function folderForLaunch(key, known) {
         const folders = vscode.workspace.workspaceFolders || [];
         if (!vscode.workspace.isTrusted || !folders.length || vscode.env.remoteName)
             throw Error(t('Open a trusted local folder in VS Code to start Proxima.'));
-        let folder = folders.length === 1 ? folders[0] : vscode.window.activeTextEditor && vscode.workspace.getWorkspaceFolder(vscode.window.activeTextEditor.document.uri);
+        let folder;
+        if (known) {
+            for (const item of folders)
+                if (await fs.realpath(item.uri.fsPath).catch(()=>'')===known) folder = item;
+            if (!folder) return;
+        }
+        folder ||= folders.length === 1 ? folders[0] : vscode.window.activeTextEditor && vscode.workspace.getWorkspaceFolder(vscode.window.activeTextEditor.document.uri);
         if (!folder) folder = await vscode.window.showWorkspaceFolderPick({placeHolder:t('Choose a project for Proxima')});
         if (!folder) return;
         if (folder.uri.scheme !== 'file') throw Error(t('Choose a folder on local disk for this model.'));
@@ -524,7 +550,7 @@ function activate(context) {
         const io = turnSystem && system ? ', SSD read '+((system.read-turnSystem.read)/1e9).toFixed(1)+' GB, peak memory '+(turnSystem.peak/1e9).toFixed(1)+' GB, CPU at background priority '+Math.round(cpu*100)+'%' : '';
         if (cpu > 0.05) showNotice(t('macOS ran the agent at background priority for part of this turn, which slows generation. Keep VS Code in the foreground or check Low Power Mode.'));
         turnSystem = undefined;
-        if (lastSummary) log.appendLine('Turn: '+(lastSummary.duration/1000).toFixed(1)+' s, first output '+(lastSummary.firstOutput===undefined ? '-' : (lastSummary.firstOutput/1000).toFixed(1)+' s')+', '+lastSummary.tools+' tools, '+lastSummary.tokens+' tokens'+io);
+        if (lastSummary) log.appendLine('Turn: '+turnText(lastSummary)+io);
         updateState();
         diffTask = (async()=>{
             try {
@@ -566,9 +592,21 @@ function activate(context) {
         savingSince = 0;
         if (turn && activity.current?.kind==='waitingSave') activity.set({kind:'prefill'});
         publishActivity();
-        nativeSession = sha;
+        // A chat that was cleared or cut meanwhile has no use for this.
+        if (covered?.chat!==chatId) { void forgetSession(sha); return; }
+        memory = {sha, count:covered.count, told, usage:lastUsage && {used:lastUsage.used, capacity:lastUsage.capacity}};
         scheduleCheckpoint();
     });
+    session.on('round', round=>{
+        if (!activity.round(round)) return;
+        // The trace of an older agent can end after the turn it belongs to.
+        if (lastSummary && (!turn || turn.finishing)) {
+            const { tokens, phases } = activity.summary();
+            Object.assign(lastSummary, { tokens, phases });
+            updateState();
+        }
+    });
+    session.on('chunk', chunk=>{ if (running) running.chunk = chunk; log.appendLine('Prefill chunk: '+chunk+' tokens'); });
     session.on('reread', progress=>{
         if (!reread) log.appendLine('Reading the saved chat again: '+progress.tokens+' tokens, '+progress.pictures+' images');
         reread = {since:Date.now(), ...reread, ...progress};
@@ -576,9 +614,13 @@ function activate(context) {
     });
     session.on('nativeRestore', restored=>{
         if (reread) log.appendLine('Saved chat read again: '+Math.round((Date.now()-reread.since)/1000)+' s');
-        if (restored) resumeText = '';
-        else {
-            nativeSession = undefined;
+        if (restored) {
+            // The model has the chat up to the save, and still believes in the
+            // mode of that time. What came after the save goes with the next prompt.
+            told = memory?.told;
+            resumeText = memory ? resumeExcerpt(memory.count) : '';
+        } else {
+            memory = undefined;
             showNotice(t('Native session unavailable. Continuing with recent chat text.'));
         }
     });
@@ -601,6 +643,8 @@ function activate(context) {
     session.on('prefill', progress=>post({type:'prefill', progress:{...progress, at:Date.now()}}));
     session.on('usage', usage=>{
         lastUsage = usage;
+        // The count of a turn can arrive after the save of that turn.
+        if (memory && covered && memory.count===covered.count && (!turn || turn.finishing)) memory.usage = {used:usage.used, capacity:usage.capacity};
         post({type:'usage',usage});
         if (turn && !turn.finishing) { activity.usage(usage.metrics); publishActivity(); }
         // One row for each compaction, however many reports it sends.
@@ -632,7 +676,8 @@ function activate(context) {
             if (turn && !turn.finishing) {
                 for (const line of activity.feed(parsed)) log.appendLine(line);
                 publishActivity();
-                if (parsed.events.some(event=>/^done \d+/.test(event))) measureTurn();
+                // Reading and searching leave the files as they were.
+                if (activity.wrote) { activity.wrote = false; measureTurn(); }
             }
             // Tell the renderer this reply carries live events, also when it is reopened later.
             const opening = assistantId===undefined && session.state.canEvents ? '\x1b]7770;events\x07' : '';
@@ -694,8 +739,10 @@ function activate(context) {
             stopNotice = '';
         }
         // Minutes spent on one long chat say nothing about the usual launch.
+        if (s.phase==='ready') covered = {chat:chatId, count:messages.length};
         if (s.phase==='ready' && launchWall) { if (!reread) launchTimes.add(s.model, Date.now()-launchWall); void pruneSystemCaches(); }
         if (s.phase!=='loading') { launchWall = 0; reread = undefined; }
+        if (['stopped','error'].includes(s.phase)) { running = undefined; launchSignature = ''; }
         if (['stopped','error','stopping'].includes(s.phase)) { savingSince = 0; approvals.clear(); if (!turn) lastSummary = undefined; }
         if (s.phase==='ready' && launchStarted) {
             log.appendLine('Launch to ready: '+Math.round(performance.now()-launchStarted)+' ms');
@@ -745,13 +792,11 @@ function activate(context) {
     }
     // The user stopping the model, from the panel or the palette.
     async function stopModel() {
-        const asked=++stopAsked, running=['loading','ready','busy','stopping'].includes(session.state.phase);
+        const asked=++stopAsked, wasRunning=['loading','ready','busy','stopping'].includes(session.state.phase);
         const midTurn=session.state.phase==='busy' || Boolean(turn && !turn.finishing);
         await stop();await saveChat();resumeText=resumeExcerpt();
-        // Sending clears nativeSession and a finished save sets it again, so
-        // it is there only when the last reply is on the disk.
-        if (running && asked===stopAsked && session.state.phase==='stopped')
-            showNotice(stopNotice=t(stopText({chat:messages.length>0, saved:Boolean(nativeSession) && !midTurn, off:config().get('nativeSnapshotFrequency')==='off'})));
+        if (wasRunning && asked===stopAsked && session.state.phase==='stopped')
+            showNotice(stopNotice=t(stopText({chat:messages.length>0, saved:allSaved() && !midTurn, off:config().get('nativeSnapshotFrequency')==='off'})));
     }
     // The user asking to stop the running turn, from the panel button or from
     // the command palette: the same path, so both answer the same way.
@@ -790,9 +835,9 @@ function activate(context) {
         const restoring=messages.length > 0 && key===model && opt.cwd===archivedCwd && !native && (!restart || keepChat);
         if(restoring) resumeText = resumeExcerpt();
         model=key; await context.workspaceState.update('model',key);
-        if(!restoring){nativeSession=undefined;chatId=require("node:crypto").randomUUID();resumeText="";messages=[];turnStack=emptyStack();lastUsage=undefined;imageSaveNoticed=false;}
+        if(!restoring) emptyChat();
         if (disposed) return;
-        archivedCwd=opt.cwd;engineRoot=opt.protectedRoot;assistantId=undefined; clearDiffs(); if(!restoring) chatLines=savedLines(); sync();
+        archivedCwd=opt.cwd;engineRoot=opt.protectedRoot;assistantId=undefined; if(restoring) clearDiffs(); sync();
         log.appendLine('\n'+PROFILES[key].label+' · '+opt.cwd);
         if (opt.instructions) log.appendLine('Project instructions: '+opt.instructions.name+
             ' · '+opt.instructions.bytes+' bytes'+(opt.instructions.truncated?' (truncated by proxima.instructionsBytes)':''));
@@ -815,8 +860,59 @@ function activate(context) {
         } else {
             launchStarted=performance.now();
             runningVision = key==='mistral' || Boolean(opt.vision);
-            await session.start({...opt, vision:runningVision, instructions:instructionPrompt(opt.instructions), tuning, nativeSession, mode, snapshotFrequency:config().get('nativeSnapshotFrequency'), measureContext:true, savedUsage:nativeSession?lastUsage:undefined});
+            // A new process reads the mode in its system prompt. A saved session
+            // that comes back brings the one of its own time: see nativeRestore.
+            told = modeNow();
+            const signature = signatureOf(opt);
+            await session.start({...opt, vision:runningVision, instructions:instructionPrompt(opt.instructions), tuning, nativeSession:memory?.sha, mode, snapshotFrequency:config().get('nativeSnapshotFrequency'), measureContext:true, savedUsage:memory?.usage});
+            launchSignature = signature;
+            running = {model:key, values:Object.fromEntries(fieldsFor(key).map(field=>[field.key,settingOf(key,tuning,field.key)]))};
         }
+    }
+    /** Everything a new process would be started with. */
+    const signatureOf = opt => JSON.stringify([opt.model, opt.launcher, opt.launcherDir, opt.baseArgs, opt.env, opt.cwd, opt.protectedRoot, opt.readable,
+        instructionPrompt(opt.instructions), opt.vision, opt.dspark, opt.tuning, mode, config().get('nativeSnapshotFrequency')]);
+    /** The panel without a chat. The one before it stays in the history. */
+    function emptyChat() {
+        chatId=require('node:crypto').randomUUID();
+        messages=[]; assistantId=undefined; resumeText=''; memory=undefined; covered=undefined; lastUsage=undefined;
+        lastSummary=undefined; lastTurnPrompt=''; turnStack=emptyStack(); imageSaveNoticed=false; approvals.clear();
+        clearDiffs(); chatLines=savedLines(); postChanges();
+    }
+    /**
+     * An empty session in the model that is already loaded, when a new process
+     * would be started exactly as this one was: a second or less, instead of
+     * loading the model again. The session accepts prompts after `ready()`.
+     * @returns {Promise<{ready: () => void} | undefined>}
+     */
+    async function newSessionInPlace() {
+        const { phase, canNew, cwd, model:loaded, mode:active } = session.state;
+        if (terminal || phase!=='ready' || !canNew || loaded!==model || active!==mode) return;
+        const opt = await folderForLaunch(model,cwd).catch(()=>undefined);
+        if (!opt || signatureOf(opt)!==launchSignature || session.state.phase!=='ready') return;
+        const started = performance.now();
+        openingSince = Date.now(); publishActivity();
+        try {
+            const opened = await session.newChat();
+            log.appendLine(opened ? 'New chat in the loaded model: '+Math.round(performance.now()-started)+' ms' : 'New chat: the model has to start again');
+            if (opened) { told = modeNow(); return opened; }
+        } finally { openingSince = 0; savingSince = 0; publishActivity(); }
+    }
+    // New chat. With a model ready it stays loaded, or starts again when its
+    // settings, the instructions of the project or the agent have changed.
+    async function freshChat() {
+        if (!(await allowInterrupt())) return;
+        await diffTask;
+        if (session.state.phase==='ready' && !terminal) {
+            const opened = await newSessionInPlace();
+            if (!opened) return launch(model,false,true);
+            await saveChat();
+            emptyChat(); sync();
+            opened.ready();
+            return;
+        }
+        await stop(); await saveChat();
+        emptyChat(); archivedCwd=''; sync();
     }
     let cancelCapture=false;
     async function recordPrompt(text) {
@@ -828,7 +924,7 @@ function activate(context) {
         await context.workspaceState.update('promptHistory',promptHistory.slice());
     }
     function validatePrompt(text) {
-        if (typeof text!=='string' || !text.trim() || text.length>256*1024 || /[\0\x03\x1e\x1f]/.test(text))
+        if (typeof text!=='string' || !text.trim() || text.length>256*1024 || /[\0\x03\x1c-\x1f]/.test(text))
             throw Error(t('Enter a prompt between 1 and 262,144 characters.'));
     }
     async function followUp(text, interrupt) {
@@ -848,7 +944,6 @@ function activate(context) {
             showNotice(t('Interrupting the turn, then sending your draft.'));
         } else {
             session.enqueue(modePrompt(text));
-            nativeSession=undefined;
             assistantId=undefined;
             await recordPrompt(text);
         }
@@ -894,10 +989,13 @@ function activate(context) {
             clearDiffs(); liveLines=undefined; turn={uri,snapshot,submittedAt:performance.now(),prompt:text,messageCount:messages.length}; assistantId=undefined;
             lastSummary = undefined; activity.begin(savingSince ? 'waitingSave' : 'prefill'); publishActivity();
             turnSystem = system ? {read:system.read, peak:system.footprint, cpu:system.cpu, throttledCpu:system.throttledCpu} : undefined;
-            try {session.send(resumeText ? "Previous conversation (recent excerpt):\n"+resumeText+"\n\nCurrent request:\n"+modePrompt(text) : modePrompt(text)); resumeText=""; nativeSession=undefined;} catch(e) {turn=undefined;throw e;}
+            const note = told===modeNow() ? '' : modeNote(mode,Boolean(engineRoot),runningVision);
+            const earlier = resumeText && (memory ? 'The end of this conversation, which is not in your memory (excerpt):\n' : 'Previous conversation (recent excerpt):\n')+resumeText+'\n\nCurrent request:\n';
+            try {session.send(note+earlier+modePrompt(text)); resumeText=''; told=modeNow();} catch(e) {turn=undefined;throw e;}
             await recordPrompt(text);
         } finally {capturing=false;updateState();}
     }
+    const MAX_MATCHES = 1000;
     async function searchChat() {
         const query = await vscode.window.showInputBox({prompt:t('Search the current chat')});
         if (!query?.trim()) return;
@@ -912,12 +1010,12 @@ function activate(context) {
                 const start = Math.max(0,match.index-40);
                 const end = Math.min(text.length,match.index+query.length+65);
                 matches.push({label:text.slice(start,end).replace(/\s+/g,' '),description:message.role,id:message.id,offset:match.index});
-                if (matches.length===100) break;
+                if (matches.length===MAX_MATCHES) break;
             }
-            if (matches.length===100) break;
+            if (matches.length===MAX_MATCHES) break;
         }
         if (!matches.length) { showNotice(t('No matches in this chat.'));return; }
-        const selected=await vscode.window.showQuickPick(matches,{placeHolder:t('Choose a match to reveal in the chat')});
+        const selected=await vscode.window.showQuickPick(matches,{placeHolder:t('Choose a match to reveal in the chat')+(matches.length===MAX_MATCHES ? ' · '+t('the first ')+MAX_MATCHES : '')});
         if (selected && chatId===searchedChat) post({type:'revealMatch',id:selected.id,offset:selected.offset});
     }
     async function revertChange(relativePath) {
@@ -973,15 +1071,18 @@ function activate(context) {
     // the user's Stop ended a running turn for us, and `asked` carries the stop
     // counter of the caller, so a Stop asked during this operation still wins.
     async function restartSession(force=false, asked=stopAsked) {
-        nativeSession = undefined;
-        // The session starts again from the transcript, so the context the old
-        // one was left with says nothing about the new one.
-        lastUsage = undefined;
+        // The session starts again from the transcript, so what was saved of
+        // the old one, and its context, say nothing about the new one.
+        const dropped = memory?.sha;
+        memory = covered = lastUsage = undefined;
         assistantId = undefined;
         resumeText = resumeExcerpt();
-        if (terminal) return;
-        if (!force && !['ready','busy','loading'].includes(session.state.phase)) return;
-        await launch(model, false, true, true, { asked });
+        if (!terminal && (force || ['ready','busy','loading'].includes(session.state.phase))) {
+            const opened = await newSessionInPlace();
+            if (opened) { if (!messages.length) emptyChat(); sync(); opened.ready(); }
+            else await launch(model, false, true, true, { asked });
+        }
+        await forgetSession(dropped);
     }
     // A chat with nothing left in it has no reason to stay in the history: the
     // entry and its saved file go, or the turns that were cut from the chat
@@ -1152,14 +1253,14 @@ function activate(context) {
             // Everything asked for: now the state changes, and nothing is left
             // half done when the user refuses.
             if (running) await stop();
-            chatId=require('node:crypto').randomUUID(); turnStack=emptyStack();
-            messages=[]; chatLines=savedLines(); clearDiffs();
+            emptyChat();
             await restartSession(running && !closing, asked);
             sync();
         }
         history.splice(at,1);
         if (historyDir) removeCheckpoint(historyDir,id);
         await removeUncited(batches);
+        await forgetSession(chat.nativeSession);
         await persistHistory();
         post({type:'historyList',items:history.map(({id,title,time,model})=>({id,title,time,model})),chatId});
         showNotice(t('Chat deleted: ')+chat.title);
@@ -1172,9 +1273,10 @@ function activate(context) {
         const closing = session.state.phase === 'stopping';
         const running = Boolean(terminal) || ['busy','loading','stopping'].includes(session.state.phase);
         if (running && !(await allowInterrupt())) return;
+        if (session.state.phase==='ready' && !terminal) return freshChat();
         if (running) await stop();
-        messages=[]; chatLines=savedLines(); turnStack=emptyStack();
-        imageSaveNoticed=false;
+        await saveChat();
+        emptyChat();
         await restartSession(running && !closing, asked);
         sync();
     }
@@ -1319,9 +1421,23 @@ function activate(context) {
         const item=await vscode.window.showQuickPick([...(changes.length>1?[all]:[]),...changes.map(c=>({label:c.relativePath,description:c.kind}))],{placeHolder:t('Project changes during this turn')});
         if(item && 'all' in item) await openAllDiffs(); else if(item) await openDiff(item.label);
     }
+    // The numbers behind a slow turn, written to the log when you ask for them.
+    function diagnostics() {
+        const s = session.state, gb = bytes=>(bytes/2**30).toFixed(1)+' GB';
+        return ['', 'Diagnostics · Proxima '+context.extension.packageJSON.version+' · '+new Date().toISOString(),
+            'Model: '+(s.model || model)+', '+s.phase+(s.mode ? ', '+s.mode+' mode' : ''),
+            running && 'In use: '+Object.entries(running.values).map(([key,value])=>key+'='+(key==='prefill' && running.chunk || value)).join(' '),
+            lastUsage && 'Context: '+lastUsage.used+' of '+lastUsage.capacity+' tokens',
+            memory && 'Saved state: '+memory.count+' of '+messages.length+' messages',
+            lastSummary && 'Last turn: '+turnText(lastSummary),
+            system && 'Agent memory '+gb(system.footprint)+', swap since launch '+gb(Math.max(0,system.swap-system.swapStart))+', pressure '+system.pressure+', thermal '+(system.thermal || 'nominal')+
+                (system.lowPower ? ', Low Power Mode' : ''),
+            ''].filter(line=>typeof line==='string').join('\n');
+    }
     function report(show) {
         const s=state();
-        if(show!==false) void vscode.window.showInformationMessage([PROFILES[s.model || model]?.label,t(labels[s.phase] || s.phase),s.pid && 'PID '+s.pid,s.cwd,s.detail].filter(Boolean).join(' · '));
+        if(show!==false) void vscode.window.showInformationMessage([PROFILES[s.model || model]?.label,t(labels[s.phase] || s.phase),s.pid && 'PID '+s.pid,s.cwd,s.detail].filter(Boolean).join(' · '),t('Details'))
+            .then(choice=>{ if (choice) { log.appendLine(diagnostics()); log.show(true); } });
         return {...s, sidebarReady:viewReady, notice:lastNotice, title:chatTitle(), named:chatNamed(), chatId,
             chats:history.map(item=>({id:item.id,title:item.title,messages:(item.messages||[]).length}))};
     }
@@ -1602,7 +1718,7 @@ function activate(context) {
                 case 'ready': viewReady=true;post({type:'promptHistory',items:promptHistory});sync();for(const text of inserts.splice(0)) insert(text);break;
                 case 'searchChat': await searchChat();break;
                 case 'history': await queue(()=>historyAction(m.id));break;
-                case 'fresh': await queue(async()=>{if(!(await allowInterrupt()))return; await stop();await saveChat();chatId=require('node:crypto').randomUUID();resumeText='';nativeSession=undefined;lastUsage=undefined;archivedCwd='';messages=[];assistantId=undefined;clearDiffs();chatLines=savedLines();turnStack=emptyStack();imageSaveNoticed=false;sync();});break;
+                case 'fresh': await queue(freshChat);break;
                 case 'language':
                     await queue(async()=>{
                         if (!['auto','en','it'].includes(m.value)) return;
@@ -1634,7 +1750,8 @@ function activate(context) {
                 case 'openAttachment': await openAttachment(m.path);break;
                 case 'openTuning': {
                     const key=m.model;
-                    post({type:'tuning',model:key,fields:fieldsFor(key),values:readSaved(key,context.workspaceState.get('tuning.'+key,{}))});
+                    post({type:'tuning',model:key,fields:fieldsFor(key),values:readSaved(key,context.workspaceState.get('tuning.'+key,{})),
+                        running:running?.model===key ? running : undefined});
                     break;
                 }
                 case 'saveTuning': await actions.saveTuning(m.model,m.values);break;

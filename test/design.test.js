@@ -165,7 +165,7 @@ test('a chat that is read again says why, how far it is and offers a new one', {
         const pictures = await look();
         assert.match(pictures.head, /^Rilegge la chat · 1 min 0\d s$/);
         assert.equal(pictures.line, 'Immagine 2 di 3, poi 111.487 token');
-        assert.match(pictures.why, /immagini.*riletta tutta/);
+        assert.match(pictures.why, /senza lo stato del modello.*la rilegge tutta/);
         assert.deepEqual([pictures.button, pictures.turns, pictures.fits], ['Inizia invece una chat nuova', 'none', true]);
         // The read of the system prompt, before the chat, is not its progress.
         await send(page, { type: 'prefill', progress: { done: 900, total: 1000, rate: 300, at: since - 500 } });

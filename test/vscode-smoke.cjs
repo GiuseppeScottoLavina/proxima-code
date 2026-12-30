@@ -89,6 +89,9 @@ function fakeAgent() {
   const ready = () => marker('+DWARFSTAR_WAITING');
   marker('+PROXIMA_CANCEL_SUPPORTED');
   marker('+PROXIMA_QUEUE_SUPPORTED');
+  marker('+PROXIMA_MODE_SUPPORTED');
+  // A new chat without a new process, for an agent that knows how.
+  if (process.env.FAKE_NEW) marker('+PROXIMA_NEW_SUPPORTED');
   // The panel hands back the sha of a session it saved. Whether the engine has
   // it is what decides the context the ring may show, so a test can ask for the
   // restore to fail.
@@ -97,9 +100,16 @@ function fakeAgent() {
     marker(process.env.FAKE_RESTORE === 'fail' ? '+PROXIMA_RESTORE_FAILED' : '+PROXIMA_RESTORED');
   ready();
   let exitDelay = 0, pending = null;
-  const answer = text => {
+  // The agent takes prompts again first, and then saves the turn: a save that
+  // takes its time ends after the next prompt has arrived.
+  const answer = (text, save, saveDelay) => {
     pending = null;
-    process.stdout.write(text + '\n', () => setTimeout(ready, 75));
+    process.stdout.write(text + '\n', () => setTimeout(() => {
+      ready();
+      if (!save) return;
+      marker('+PROXIMA_SAVING');
+      setTimeout(() => marker('+PROXIMA_SAVED ' + (typeof save === 'string' ? save : process.env.FAKE_SHA || 'a'.repeat(40))), saveDelay || 0);
+    }, 75));
   };
   const handle = line => {
     if (prompts !== null) fs.writeSync(prompts, line + '\n');
@@ -135,9 +145,8 @@ function fakeAgent() {
     // The context this turn filled, written the way the engine writes it: the
     // panel reads it as its own measurement of the chat.
     if (task.context) fs.writeSync(trace, '2026-11-25 12:00:00.003 prefill tool_round=0 transcript=' + task.context + '\n');
-    if (task.save) marker('+PROXIMA_SAVED ' + (process.env.FAKE_SHA || 'a'.repeat(40)));
     if (task.slowReply) pending = setTimeout(() => answer('Saved ' + task.reply), task.slowReply);
-    else answer('Saved ' + task.reply);
+    else answer('Saved ' + task.reply, task.save, task.saveDelay);
   };
   let buffer = '';
   process.stdin.setEncoding('utf8');
@@ -150,6 +159,7 @@ function fakeAgent() {
         ready();
         continue;
       }
+      if (char === '\x1c') { marker(process.env.FAKE_NEW === 'fail' ? '+PROXIMA_NEW_FAILED' : '+PROXIMA_NEW'); ready(); continue; }
       // Submit and the approval answers are control bytes with no text in them.
       if (char === '\x1e' || char === '\x1f') fs.appendFileSync('smoke-answers.txt', char === '\x1f' ? 'y' : 'n');
       if (char === '\x1d' || char === '\x1e' || char === '\x1f') continue;
@@ -214,6 +224,13 @@ async function run() {
   const actualSetting = vscode.workspace.getConfiguration('proxima').get('launcherDirectory');
   assert(actualSetting && fs.realpathSync(actualSetting) === fs.realpathSync(launchers),
     'Set proxima.launcherDirectory to the same directory in the isolated user settings');
+  // The extension cleans what the agent keeps in ~/.ds4. The test has a home of
+  // its own, so it never reaches the caches of whoever runs it.
+  if (!real) {
+    process.env.HOME = path.join(path.dirname(cwd), 'home');
+    fs.mkdirSync(process.env.HOME, { recursive: true });
+    assert.equal(os.homedir(), process.env.HOME, 'the test needs a home of its own');
+  }
   const timeout = real ? 15 * 60_000 : 25_000;
   const owned = [];
   const steps = [];
@@ -502,6 +519,86 @@ async function run() {
       assert.equal((await call('status', false)).turns, compactTurns, 'no turn started for /compact');
       delete process.env.FAKE_SHA;
       record('A chat keeps the context of its session, and /compact stays in the terminal');
+
+      // An agent that can empty its session opens a new chat without loading
+      // the model again, and knows nothing of the chat before.
+      process.env.FAKE_NEW = '1';
+      process.env.FAKE_SHA = 'd'.repeat(40);
+      const natives = path.join(os.homedir(), '.ds4', 'kvcache');
+      fs.mkdirSync(natives, { recursive: true });
+      const nativeFiles = ['.kv', '.proxima-state'].map(suffix => path.join(natives, process.env.FAKE_SHA + suffix));
+      for (const file of nativeFiles) fs.writeFileSync(file, 'saved');
+      await call('restart');
+      await waitReady('deepseek', timeout);
+      const loadedPid = (await call('status', false)).pid;
+      const saving = async (reply, more = {}) => {
+        const file = 'smoke-new-' + randomBytes(6).toString('hex') + '.txt';
+        owned.push(path.join(cwd, file));
+        await call('prompt', JSON.stringify({ file, body: reply + '\n', reply, save: true, ...more }));
+        await waitReady('deepseek', timeout, () => assistantContains('Saved ' + reply));
+      };
+      await saving('before the new chat');
+      await delay(200);
+      const emptiedChat = (await call('status', false)).chatId;
+      await call('prompt', '/clear');
+      const inPlace = await waitReady('deepseek', timeout);
+      assert.equal(inPlace.pid, loadedPid, 'the model stayed loaded');
+      assert.notEqual(inPlace.chatId, emptiedChat, 'the chat is a new one');
+      assert.equal((await call('transcript', false)).length, 0, 'the new chat starts empty');
+      clearLog();
+      await saving('after the new chat', { save: 'e'.repeat(40) });
+      assert.ok(!/before the new chat|Previous conversation|session mode changed/.test(promptLog()), 'the model got nothing of the chat before');
+      const answerPlace = stub(vscode.window, 'showWarningMessage', async (...args) => args[2]);
+      try { await call('deleteChat', emptiedChat); } finally { answerPlace(); }
+      assert.ok(nativeFiles.every(file => !fs.existsSync(file)), 'what the agent saved of a deleted chat goes with it');
+      assert.equal((await call('status', false)).pid, loadedPid, 'deleting another chat leaves the model alone');
+      // New settings need a new process, and so does an agent that failed.
+      await call('saveTuning', 'deepseek', { power: 75 });
+      await call('prompt', '/clear');
+      const retuned = await waitReady('deepseek', timeout, async () => (await call('status', false)).pid !== loadedPid);
+      await call('saveTuning', 'deepseek', {});
+      process.env.FAKE_NEW = 'fail';
+      await call('prompt', '/clear');
+      const plain = await waitReady('deepseek', timeout, async () => (await call('status', false)).pid !== retuned.pid);
+      await call('prompt', '/clear');
+      await waitReady('deepseek', timeout, async () => (await call('status', false)).pid !== plain.pid);
+      record('A new chat keeps the model loaded, and falls back to a new start');
+
+      // The save of one turn can end while the next one runs. If that one is
+      // cut, the model comes back with the first turn, and the next prompt
+      // brings it only what it does not have.
+      await saving('turn A', { saveDelay: 700 });
+      const cutTurn = call('prompt', JSON.stringify({ file: 'smoke-late-' + randomBytes(6).toString('hex') + '.txt', body: 'B\n', reply: 'turn B', slowReply: 6000 }));
+      await waitFor('Turn B', timeout, async () => (await call('status', false)).phase === 'busy');
+      await delay(900);
+      await call('stop');
+      await cutTurn;
+      // Another mode, too: the session that comes back believes in the old one.
+      await call('sessionMode', 'plan');
+      await call('selectModel', 'deepseek');
+      await waitReady('deepseek', timeout);
+      clearLog();
+      await call('prompt', 'What is next?');
+      await waitReady('deepseek', timeout, () => assistantContains('Reply to the plain prompt'));
+      const resumed = promptLog();
+      assert.match(resumed, /which is not in your memory/, 'the model is told of the turn it lost');
+      assert.ok(resumed.includes('turn B') && !resumed.includes('Saved turn A'), 'and of that turn only: ' + resumed.slice(0, 900));
+      assert.match(resumed, /The session mode changed/, 'the model is told of the mode that holds now');
+      await delay(500);
+      await waitReady('deepseek', timeout);
+      clearLog();
+      await call('prompt', 'And then?');
+      await delay(500);
+      await waitReady('deepseek', timeout);
+      assert.doesNotMatch(promptLog(), /The session mode changed|not in your memory/, 'once is enough');
+      const allowEdit = stub(vscode.window, 'showWarningMessage', async (...args) => args[2]);
+      try { await call('sessionMode', 'full'); } finally { allowEdit(); }
+      await waitReady('deepseek', timeout);
+      delete process.env.FAKE_NEW;
+      delete process.env.FAKE_SHA;
+      await call('prompt', '/reset');
+      await waitReady('deepseek', timeout);
+      record('A late save and a change of mode reach the model with the next prompt');
 
       // A stop in the middle of a reply saves nothing, and says so.
       const halfName = 'smoke-half-' + randomBytes(6).toString('hex') + '.txt';

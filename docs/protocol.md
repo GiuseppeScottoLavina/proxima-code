@@ -8,7 +8,7 @@ The stock agent already provides the first two stderr markers and the stdin fram
 python3 scripts/build_interrupt.py /absolute/path/to/ds4 --patch docs/proxima-protocol.patch
 ```
 
-The panel protocol lives in `ds4_agent.c`. The same patch repairs and speeds up the image encoder of Mistral 5 Nano in `ds4.c` and `ds4_metal.m`; if upstream changes that code, the builder leaves those edits out and says so. `docs/proxima-protocol.patch` is the whole diff for upstream revision `c9f4f1ed436bca455439dc8662e1c5e790bb0251`. A weekly CI job applies the patch to the latest upstream revision and compiles it (`build_interrupt.py --check`).
+The panel protocol lives in `ds4_agent.c`. The same patch repairs and speeds up the image encoder of Mistral 5 Nano in `ds4.c` and `ds4_metal.m`; it also makes `--power` work with that model, and chooses each token without going through the blocks of the vocabulary that min-p leaves out, which gives the same token sooner. If upstream changes that code, the builder leaves those edits out and says so. `docs/proxima-protocol.patch` is the whole diff for upstream revision `c9f4f1ed436bca455439dc8662e1c5e790bb0251`. A weekly CI job applies the patch to the latest upstream revision and compiles it (`build_interrupt.py --check`).
 
 ## Channels
 
@@ -26,6 +26,7 @@ A prompt is the UTF-8 text the panel writes in one call, followed by `\n`. The s
 | Byte | Meaning | Requires |
 | --- | --- | --- |
 | `0x03` | Interrupt the current turn and drop queued prompts | `+PROXIMA_CANCEL_SUPPORTED` |
+| `0x1c` | Start an empty chat in the loaded model. The agent saves the current one, stops its background commands and goes back to the system prompt | `+PROXIMA_NEW_SUPPORTED`, and the agent idle |
 | `0x1d` | End the prompt now instead of after 200 ms of quiet | `+PROXIMA_SUBMIT_SUPPORTED` |
 | `0x1f` | Allow the pending permission request | a pending `+PROXIMA_APPROVAL` |
 | `0x1e` | Deny the pending permission request | a pending `+PROXIMA_APPROVAL` |
@@ -45,6 +46,12 @@ A marker is a complete line that matches exactly. The reader passes partial line
 | `+PROXIMA_MODE_SUPPORTED` | panel | `PROXIMA_MODE` is enforced for tools |
 | `+PROXIMA_EVENTS_SUPPORTED` | panel | stdout carries the activity events below |
 | `+PROXIMA_SUBMIT_SUPPORTED` | panel | `0x1d` ends a prompt immediately |
+| `+PROXIMA_NEW_SUPPORTED` | panel | `0x1c` opens an empty chat without a new process |
+| `+PROXIMA_NEW` | panel | The session is empty again; `WAITING` follows |
+| `+PROXIMA_NEW_FAILED` | panel | The session could not be emptied, or the agent was busy; the panel starts a new process |
+| `+PROXIMA_ROUNDS_SUPPORTED` | panel | The agent reports each finished round with the marker below |
+| `+PROXIMA_ROUND <round> <prompt> <cached> <prefill ms> <generated> <generation ms>` | panel | One piece of generated text ended: tokens in the prompt, tokens of it the model still had, time to read the others, tokens written and time to write them. A compaction can cut a round in two pieces; an interrupted prefill reports 0 tokens written. It always comes before the `WAITING` of its turn |
+| `+PROXIMA_CHUNK <tokens>` | panel | The prefill chunk the session really uses, sent once before the first `WAITING` |
 | `+PROXIMA_SAVED <sha1>` | panel | Native snapshot saved under that ID |
 | `+PROXIMA_SAVING` | panel | A snapshot save started. It follows `WAITING`: the agent is ready, and a prompt sent now waits for the save |
 | `+PROXIMA_PREFILL <done> <total> <tok/s>` | panel | Prompt processing progress: tokens processed, tokens to process and the current rate. Sent at most four times a second and when processing completes |
@@ -100,7 +107,21 @@ The companion accepts `--no-mtp` and `--no-ssd-streaming` to override flags supp
 
 The stock agent keeps the system prompt it has read in one file, `~/.ds4/kvcache/sysprompt.kv`, and rewrites it whenever the model or the prompt changes. When `PROXIMA_SESSIONS` is set, the companion uses `sysprompt.proxima-<16 hex digits>.kv` instead, one for each model path and prompt text. A hit updates the file's time, and the extension keeps the six used last.
 
+### What the companion keeps for chats with pictures
+
+DwarfStar saves the pictures of a chat with Mistral 5 Nano, but not the state of the model, because the state alone does not say which pictures it holds. The companion keeps two more kinds of file in `~/.ds4/kvcache`:
+
+| File | Content | Checked before use | Removed |
+| --- | --- | --- | --- |
+| `<sha>.proxima-state` | The state of the model for the chat saved as `<sha>.kv` | Format, size, and a digest of the model and vision files, of every token and of every picture | With the chat, or when the chat is saved again |
+| `vision.proxima-<sha1>.emb` | What the encoder makes of one picture. The name covers the encoder's code, the model and vision files and the bytes of the picture | Format, size, checksum and finite values | After 30 days without use, or beyond 1 GB, least recently used first |
+
+A file that is missing, incomplete or does not match is ignored: the chat is read again from its start, as before, and `+PROXIMA_REREAD` says so. Chats saved by earlier versions open the same way. Both files, and the saved text sessions, are written under a temporary name and renamed when complete, so an error or a full disk leaves the previous save as it was.
+
 ### Trace lines
+
+With `PROXIMA_SESSIONS` set the companion writes a light trace: the lines named below, without the text of the prompts and with at most ten token lines a second. Totals do not depend on it: they come from `+PROXIMA_ROUND`. An agent without that marker is measured from its trace alone.
+
 
 `src/context-usage.js` reads only the first 160 characters of each trace line. It matches the timestamp plus these events: `agent worker start ctx=`, `tokens label=initial_system_prompt|compacted_transcript`, `prefill tool_round=`, `prefill sync done`, `token index=`, `generation finished` and `compaction summary prefix=`. The trace is a debug format. If upstream changes it, the context ring and speed display stop updating. Chat is not affected.
 
