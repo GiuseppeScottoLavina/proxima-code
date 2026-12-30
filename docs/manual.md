@@ -38,7 +38,7 @@ Open **Model settings** and choose **Profile to configure**, the profile you wan
 
 **Multi-token prediction (MTP)** in Model settings enables embedded speculation for Qwen3.8 Flash Next and Mistral 5 Nano. The **DSpark speculative decoding** switch for DeepSeek uses a separate, matching support GGUF configured by `proxima.deepseekDsparkModel` (absolute path or relative to Models Directory). MTP is on by default for both, where it writes faster with the model in memory. With SSD streaming turn it off for Qwen: it gains little there and reads prompts slower. DSpark is off. They apply at the next launch, including the native terminal. Custom launchers must forward the arguments and use the updated companion for `--no-mtp` and `--no-ssd-streaming`.
 
-For DeepSeek V4 Flash 0731, run `./download_model.sh ds4f-dspark` in the DwarfStar checkout. The default support filename is `DeepSeek-V4-Flash-DSpark-support-0731.gguf`. This model requires fully resident target weights when DSpark is enabled. Turn off **SSD streaming** only on a Mac with enough RAM for both GGUF files and runtime state. DeepSeek V4.1 Flash supports DSpark with SSD streaming and requires its own compatible support GGUF. See [DwarfStar speculative decoding](https://github.com/antirez/ds4/blob/c9f4f1ed436bca455439dc8662e1c5e790bb0251/docs/SPECULATIVE_DECODING.md).
+For DeepSeek V4 Flash 0731, run `./download_model.sh ds4f-dspark` in the DwarfStar checkout. The default support filename is `DeepSeek-V4-Flash-DSpark-support-0731.gguf`. This model requires fully resident target weights when DSpark is enabled. Turn off **SSD streaming** only on a Mac with enough RAM for both GGUF files and runtime state. DeepSeek V4.1 Flash supports DSpark with SSD streaming and requires its own compatible support GGUF. See [DwarfStar speculative decoding](https://github.com/antirez/ds4/blob/18495dccf94a1f15c5e3442437dcfc01f1649859/docs/SPECULATIVE_DECODING.md).
 
 **Reasoning effort**, for Qwen and Mistral, says how long the model may reason before it acts. **Low** answers sooner and is the default for Mistral 5 Nano, which passed as many checks with it as with High on our coding tasks, in less time. **High** is the default for Qwen. **Max**, for Mistral only, reasons longer on hard tasks. It applies at the next launch; a chat resumed from its native session keeps the effort it started with.
 
@@ -194,7 +194,7 @@ Restoring asks for confirmation. It checks the file against the captured result 
 
 ## Enable cancellation of a single turn
 
-A stock engine can run the chat. For in-process cancellation, queued follow-ups, session modes, snapshots and permission requests, build the companion binary locally. The Mistral-compatible patch targets DwarfStar revision `c9f4f1ed436bca455439dc8662e1c5e790bb0251`. Start with a fully built Metal checkout of that revision and its object files. From the extension sources run:
+A stock engine can run the chat. For in-process cancellation, queued follow-ups, session modes, snapshots and permission requests, build the companion binary locally. The Mistral-compatible patch targets DwarfStar revision `18495dccf94a1f15c5e3442437dcfc01f1649859`. Start with a fully built Metal checkout of that revision and its object files. From the extension sources run:
 
 ```sh
 python3 scripts/build_interrupt.py /absolute/path/to/ds4
