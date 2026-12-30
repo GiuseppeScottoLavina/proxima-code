@@ -33,7 +33,7 @@ Both the chat and the native terminal use the selected project as their working 
 | DeepSeek V4 Flash | Metal, 65,536 tokens, prefill 2,048, SSD streaming, 32 GiB expert cache |
 | Mistral 5 Nano | Metal, 131,072 tokens, automatic prefill (2,048 in memory), embedded vision, MTP enabled, SSD streaming disabled |
 
-Open **Model settings** and choose **Profile to configure**, the profile you want to edit. The selector in the chat composer chooses which profile starts. To apply saved settings in the open chat, stop the profile and start it again. **Restart** starts a fresh chat. **Restore defaults** brings back the profile’s initial values; save to keep them. The settings are grouped as **Context** (the context window), **Memory** (SSD streaming, the expert cache and, for Qwen, image input) and **Performance** (the reasoning effort, MTP or DSpark, the prefill chunk and GPU power); every on/off choice is a switch. **Save** is available only when something changed, and closing the dialog with unsaved changes asks before discarding them.
+The model name in the bar over the message opens the choices made most often: the profile, how much it reasons, MTP and, for Qwen, images. See [The composer](#the-composer). All the others are in **Model settings**, where **Profile to configure** is the profile you want to edit. To apply what you save there in the open chat, stop the profile and start it again. **Restart** starts a fresh chat. **Restore defaults** brings back the profile’s initial values; save to keep them. The settings are grouped as **Context** (the context window), **Memory** (SSD streaming, the expert cache and, for Qwen, image input) and **Performance** (the reasoning effort, MTP or DSpark, the prefill chunk and GPU power); every on/off choice is a switch. **Save** is available only when something changed, and closing the dialog with unsaved changes asks before discarding them.
 
 
 **Multi-token prediction (MTP)** in Model settings enables embedded speculation for Qwen3.8 Flash Next and Mistral 5 Nano. The **DSpark speculative decoding** switch for DeepSeek uses a separate, matching support GGUF configured by `proxima.deepseekDsparkModel` (absolute path or relative to Models Directory). MTP is on by default for both, where it writes faster with the model in memory. With SSD streaming turn it off for Qwen: it gains little there and reads prompts slower. DSpark is off. They apply at the next launch, including the native terminal. Custom launchers must forward the arguments and use the updated companion for `--no-mtp` and `--no-ssd-streaming`.
@@ -46,7 +46,7 @@ Qwen and Mistral support optional SSD streaming: turn on **SSD streaming**, then
 
 ## Session modes
 
-Choose **Session options (…) → Session mode**, or run **Proxima: Set Session Mode** from the command palette. Each mode runs the agent in a macOS sandbox. Switching to a mode with more access always asks for confirmation. Changing mode restarts a running model, tries to restore its native snapshot and never submits a prompt for you.
+Choose the mode in the bar over the message, press **Shift+Tab** in the message to go through Read, Plan and Edit, or run **Proxima: Set Session Mode** from the command palette. Each mode runs the agent in a macOS sandbox. **Full access** always asks first; from the command palette so does Edit. Changing mode restarts a running model, tries to restore its native snapshot and never submits a prompt for you.
 
 | Mode | Use it to | What the agent can do |
 | --- | --- | --- |
@@ -84,25 +84,40 @@ Proxima reads a short instruction file from the project root and sends it with e
 | Paste, or `Ctrl+V` | Attach the files on the clipboard. A paste of only text stays a paste of text |
 | Drop | Attach files from the Finder. From the Explorer or an editor tab, hold Shift while you drop |
 | **+** | Attach local file references |
-| **Interrupt and send** | Interrupt the current turn, then submit the draft when the agent is ready |
+| **Queue**, or Enter during a turn | Send the draft when the current turn ends |
+| **Interrupt and send**, or `Cmd+Enter` during a turn | Interrupt the current turn, then submit the draft when the agent is ready. It is in the menu beside **Queue** |
+| Shift+Tab | Go through Read, Plan and Edit. The model restarts once, after the last press |
 | Stop (■, while a turn runs) | Cancel the turn at the next native polling point, keeping the model loaded. **Proxima: Interrupt Turn** in the palette runs the same action |
 | **… → Stop model** | End the session and release memory |
 | **… → Rewind** | Take the files back to the start of any turn in this chat |
 | **… → Export chat** | Save the open transcript as a Markdown file |
 | **… → Choose model file** | Pick the profile's GGUF file with a file picker; start the model again to use it |
-| Dot before the model name | Grey stopped, blue loading, green ready, yellow under memory pressure, throttled or hot |
+| Dot at the right of the bar | Empty stopped, orange starting, green ready, red after an error |
 
-The **…** menu (**Session options**) shows the model's state as its title; hover it for the project folder. Its actions go from what a session uses most to what it needs once: **Chat** (search, attach, rewind, export, clear), **Model** (stop, restart, choose the file, new native terminal), **Preferences** (session mode and language) and **Diagnostics** (status, the diagnostics log, check setup). In a panel of usual height it fits without scrolling.
+The **…** menu (**Session options**) shows the model's state as its title; hover it for the project folder. Its actions go from what a session uses most to what it needs once: **Chat** (search, attach, rewind, export, clear), **Model** (stop, restart, choose the file, new native terminal), **Preferences** (language) and **Diagnostics** (status, the diagnostics log, check setup). In a panel of usual height it fits without scrolling.
 
 The editor command **Attach Selection to Chat** inserts the active selection. A `@` reference is included in the prompt for the agent to read on demand. The search respects VS Code file exclusions and uses a bounded project index.
 
+### The composer
+
+The composer is one line of text and one line over it. The bar shows, from the left, the session mode, the model with its reasoning effort, what the model is doing and how much of the context is in use. Each opens a menu over the bar, so the text you are writing stays in view. A long message takes the whole width, with the buttons under it.
+
+- **Mode** lists the four modes with what each allows.
+- **Model** lists the profiles with their context and the speed measured on your Mac over the last five replies long enough to tell. A change says what it costs before you apply it. With the model stopped, a choice is saved at once. With the model running, **From the next chat** only saves it. **Apply now** restarts the model and keeps the chat. A chat keeps the reasoning effort it began with, so a new effort offers **New chat now**. Another profile starts in a new chat, and the open one stays in the history. On a Mac with 64 GB or less, **Images** for Qwen also turns on SSD streaming and turns off MTP, since the encoder does not fit beside the weights.
+- **Context** shows the tokens in use.
+
+Send works with the model stopped too: it starts the model and sends the message when it is ready. Press the button again, or go on writing, to keep the message in the composer.
+
 ### Commands in the composer
+
+Type `/`, or press the **/** button. The list searches the names and what the commands do. Enter runs the marked command, Tab only completes its name. The button also works over a message you are writing, and leaves it as it is.
 
 | Command | Effect |
 | --- | --- |
 | `/status` | Show model, phase, PID and project. **Details** writes the settings in use, the last turn and the memory to the diagnostics log |
 | `/diff` | Choose a changed file from the last turn, or review all changes |
-| `/file` | Insert a reference to the active editor file |
+| `/file` | Attach files from your Mac |
+| `/model`, `/mode`, `/context` | Open that menu of the bar |
 | `/commit` | Commit the files from the last turn, using the prompt as the message |
 | `/rewind` | Take the files back to the start of any turn in this chat |
 | `/clear` | Start an empty chat; the model forgets the one before and stays loaded |
@@ -115,7 +130,7 @@ The editor command **Attach Selection to Chat** inserts the active selection. A 
 
 ### Live status
 
-A single row above the composer shows what the agent is doing, with icons and numbers instead of sentences. The first item names the current step and its time. The clock shows the whole turn, the bolt the speed of the last two seconds with a sparkline of the last thirty, one point for each second of writing. Hover an item, or focus the row, for the full details: context, prompt and cached tokens, prefill speed, generated tokens and tool round. The steps are:
+The right of the bar shows what the agent is doing. It names the current step, with its time and the speed of the last two seconds. In a wide panel it also has the clock of the whole turn and a sparkline of the last thirty seconds, one point for each second of writing; a narrow one keeps only the step. Hover an item, or focus the bar, for the full details: context, prompt and cached tokens, prefill speed, generated tokens and tool round. The steps are:
 
 | Status | Meaning |
 | --- | --- |

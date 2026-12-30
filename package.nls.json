@@ -48,7 +48,7 @@
   "walkthrough.companion.title": "Build the companion agent (recommended)",
   "walkthrough.companion.description": "Adds turn interrupt, queued follow-ups, Read and Plan modes, session snapshots and live activity.\n[Read the instructions](https://github.com/GiuseppeScottoLavina/proxima-code/blob/HEAD/docs/manual.md#enable-cancellation-of-a-single-turn)",
   "walkthrough.open.title": "Start chatting",
-  "walkthrough.open.description": "Open the chat, choose a model and press ▶. When you see Ready, type a prompt.\n[Open Chat](command:proxima.open)",
+  "walkthrough.open.description": "Open the chat, choose a model in the bar over the message and send a prompt: Proxima starts the model.\n[Open Chat](command:proxima.open)",
   "commitTurn.title": "Commit Turn Changes",
   "rewind.title": "Rewind Chat",
   "sessionMode.title": "Set Session Mode",

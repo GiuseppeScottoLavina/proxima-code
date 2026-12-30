@@ -11,6 +11,7 @@ const {checkSetup,isConfigured,setupSteps}=require('./setup');
 const {watchProcess}=require('./monitor');
 const {Outbox}=require('./outbox');
 const {fieldsFor,overrides,readSaved,settingOf,modelArgs}=require('./tuning');
+const {SLASH_COMMANDS}=require('./slash-commands');
 const { launchCommand, AgentSession, MODES, PROFILES, modeNote, pruneSystemCaches, removeNativeSession, resolveLauncher } = require('./runtime');
 const { captureWorkspace, compareWorkspace, lineStats } = require('./diffs');
 const { panelHtml } = require('./panel');
@@ -300,11 +301,26 @@ function activate(context) {
         s.vision = running ? runningVision : Boolean(visionCache[s.model || model]);
         return s;
     };
+    // What the menus over the composer show of each profile: the settings its
+    // next start would use, and what it did on this Mac.
+    const quickKeys = ['context','effort','mtp','dspark','vision','streaming','cache'];
+    const profileFacts = () => Object.fromEntries(Object.keys(PROFILES).map(key => {
+        const values = savedTuning(key), fields = fieldsFor(key);
+        return [key, {
+            values:Object.fromEntries(fields.filter(f=>quickKeys.includes(f.key)).map(f=>[f.key, values[f.key] ?? f.initial])),
+            efforts:fields.find(f=>f.key==='effort')?.choices || [],
+            running:running?.model===key ? running.values : undefined,
+            launch:launchTimes.usual(key), speed:writingSpeeds.usual(key),
+            // Qwen's image encoder does not fit beside its weights in 64 GB.
+            tight:key==='qwen' && require('node:os').totalmem() <= 64*2**30
+        }];
+    }));
+    const savedTuning = key => { try { return readSaved(key,context.workspaceState.get('tuning.'+key,{})); } catch { return {}; } };
     const shortChanges = () => changes.map(({ relativePath, kind, added, removed }) => ({ relativePath, kind, added, removed }));
     const addLines = (total, lines) => ({added: total.added + (lines?.added || 0), removed: total.removed + (lines?.removed || 0)});
     const lineTotals = () => addLines(changes.reduce(addLines, chatLines), liveLines);
     const postChanges = () => post({type:'changes', changes:shortChanges(), partial, lines:lineTotals()});
-    const sync = (scrollToEnd=false) => post({ type:'sync', activity:currentActivity(), system, setup:setupSteps(config()), scrollToEnd, dynamicRendering:config().get('dynamicRendering',true), maxResponseCharacters:config().get('maxResponseCharacters',0), state:state(), model, messages:liveTranscript(), changes:shortChanges(), partial, lines:lineTotals(), named:chatNamed() });
+    const sync = (scrollToEnd=false) => post({ type:'sync', activity:currentActivity(), system, setup:setupSteps(config()), scrollToEnd, dynamicRendering:config().get('dynamicRendering',true), maxResponseCharacters:config().get('maxResponseCharacters',0), state:state(), profiles:profileFacts(), model, messages:liveTranscript(), changes:shortChanges(), partial, lines:lineTotals(), named:chatNamed() });
     const postSetup = () => post({type:'setup', setup:setupSteps(config())});
     // A download or a build may finish while VS Code is in the background.
     context.subscriptions.push(vscode.window.onDidChangeWindowState(state=>{ if (state.focused) postSetup(); }));
@@ -340,6 +356,8 @@ function activate(context) {
     // The saved chat that the model reads again from its start, while it does.
     let reread;
     const loadStages = new LoadStages(), launchTimes = new LaunchTimes(context.globalState);
+    // How fast each model wrote its last replies on this Mac, for the model menu.
+    const writingSpeeds = new LaunchTimes(context.globalState,'writingSpeeds');
     const activityNames = {
         stopping:'Stopping the turn', loading:'Loading model', saving:'Saving session', waitingSave:'Waiting for the session save', prefill:'Reading your request',
         thinking:'Thinking', preparing:'Preparing', tool:'Running', results:'Reading the results', writing:'Writing the reply',
@@ -395,7 +413,7 @@ function activate(context) {
         updateStatusBar();
         statusBar.tooltip = ['Proxima', s.cwd, s.pid && 'PID ' + s.pid, s.detail].filter(Boolean).join('\n');
         statusBar.show();
-        post({ type:'state', state:s, model });
+        post({ type:'state', state:s, model, profiles:profileFacts() });
         publishActivity();
     }
     function append(role,text,id) {
@@ -550,6 +568,9 @@ function activate(context) {
         const io = turnSystem && system ? ', SSD read '+((system.read-turnSystem.read)/1e9).toFixed(1)+' GB, peak memory '+(turnSystem.peak/1e9).toFixed(1)+' GB, CPU at background priority '+Math.round(cpu*100)+'%' : '';
         if (cpu > 0.05) showNotice(t('macOS ran the agent at background priority for part of this turn, which slows generation. Keep VS Code in the foreground or check Low Power Mode.'));
         turnSystem = undefined;
+        // A few words say nothing about the speed of a model.
+        const wrote = lastSummary?.phases?.writeMs;
+        if (wrote>=3000 && lastSummary.tokens>=60) writingSpeeds.add(session.state.model, lastSummary.tokens*1000/wrote);
         if (lastSummary) log.appendLine('Turn: '+turnText(lastSummary)+io);
         updateState();
         diffTask = (async()=>{
@@ -953,7 +974,8 @@ function activate(context) {
         if (mode==='read') return 'Read mode: answer using read-only project inspection.\n\n'+text;
         return text;
     }
-    async function chooseMode(value) {
+    // `confirmed`: the user picked the mode in the panel, which says what it allows.
+    async function chooseMode(value, confirmed=false) {
         if (!MODES.includes(value) || value===mode) return;
         const activeMode = session.state.mode;
         if (terminal || state().pending || ['busy','loading','stopping'].includes(session.state.phase)) {
@@ -961,7 +983,7 @@ function activate(context) {
             return;
         }
         const rank={read:0,plan:0,edit:1,full:2};
-        if (rank[value]>Math.max(rank[mode],rank[activeMode] ?? 0)) {
+        if (!confirmed && rank[value]>Math.max(rank[mode],rank[activeMode] ?? 0)) {
             const approve=value==='full' ? t('Allow full access') : t('Enable editing');
             const question=value==='full'
                 ? t('Allow the agent to write anywhere your account can, use the network and open Chrome?')
@@ -1334,8 +1356,8 @@ function activate(context) {
     }
     // Pick a GGUF file for the selected profile, from the file picker instead
     // of typing a path. Relative paths are kept when the models folder fits.
-    async function browseModel() {
-        const setting = {qwen:'qwenModel', deepseek:'deepseekModel', mistral:'mistralModel'}[model];
+    async function browseModel(key) {
+        const setting = {qwen:'qwenModel', deepseek:'deepseekModel', mistral:'mistralModel'}[Object.hasOwn(PROFILES,key) ? key : model];
         const settings = config();
         const modelsDir = settings.get('modelsDirectory');
         const start = modelsDir ? path.dirname(absolute(modelsDir,'modelsDirectory')) : session.state.cwd || vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
@@ -1625,18 +1647,40 @@ function activate(context) {
         await vscode.commands.executeCommand('proximaView.focus');
         insert(text);
     }
-    async function saveTuning(key,values) {
+    async function storeTuning(key,values) {
         await context.workspaceState.update('tuning.'+key,overrides(key,values));
         if (key==='qwen') void refreshVision();
+    }
+    async function saveTuning(key,values) {
+        await storeTuning(key,values);
         post({type:'tuningSaved',model:key});
+        updateState();
+    }
+    /**
+     * The few settings of the model menu, over the ones already saved. `then` is
+     * what the user asked with it: the open chat goes on with them, a new chat
+     * starts with them, a model starts, or nothing until the next start.
+     */
+    async function quickTuning(key,values,then) {
+        if (!Object.hasOwn(PROFILES,key)) throw Error(t('Unknown model.'));
+        await storeTuning(key,{...savedTuning(key),...values});
+        updateState();
+        const loaded = session.state.phase==='ready' && session.state.model===key && !terminal;
+        if (then==='fresh') return freshChat();
+        if (then==='start' || (then==='apply' && loaded)) return launch(key,false,loaded,loaded);
+    }
+    async function pickFiles(room) {
+        const files=await vscode.window.showOpenDialog({canSelectMany:true,canSelectFiles:true,canSelectFolders:false,openLabel:t('Attach to chat')});
+        if(files?.length) await receivePaths(files.map(f=>f.fsPath), room);
     }
     async function handleInput(text) {
         const slash=text.trim();
         const actions={
-            '/status':()=>report(), '/diff':()=>showChanges(), '/file':()=>attach(false),
+            '/status':()=>report(), '/diff':()=>showChanges(), '/file':()=>pickFiles(),
+            '/model':()=>post({type:'openMenu',menu:'model'}), '/mode':()=>post({type:'openMenu',menu:'mode'}), '/context':()=>post({type:'openMenu',menu:'context'}),
             '/reset':()=>launch(model,false,true), '/clear':clearChat,
             '/commit':()=>commitTurn(), '/rewind':()=>rewindChat(),
-            '/help':()=>append('system',t('/status · /diff · /file · /commit · /rewind · /clear · /reset. Use the native terminal for /save and /switch.'))
+            '/help':()=>append('system',SLASH_COMMANDS.map(([name])=>name).join(' · ')+'. '+t('Use the native terminal for /save and /switch.'))
         };
         if(Object.hasOwn(actions,slash)) { await actions[slash](); post({type:'sent',text}); return; }
         if(/^\/(compact|connect|local|save|list|quit|exit|new|power|think|steer|hints|loop-escaping|switch|del|strip|history)(?:\s|$)/.test(slash)) {
@@ -1680,7 +1724,8 @@ function activate(context) {
         renameChat:(id,title)=>queue(()=>renameChat(typeof id==='string' ? id : chatId, typeof title==='string' ? title : undefined)),
         deleteChat:id=>queue(()=>deleteChat(typeof id==='string' ? id : chatId)),
         exportChat:()=>exportChat(),
-        browseModel:()=>browseModel(),
+        browseModel:key=>browseModel(key),
+        quickTuning:(key,values,then)=>queue(()=>quickTuning(key,values,then)),
         saveTuning
     };
     for (const [name,fn] of Object.entries(actions))
@@ -1739,11 +1784,7 @@ function activate(context) {
                 case 'voice': await toggleVoice();break;
                 case 'referenceSuggestions': await suggestReferences(m.query,m.request);break;
                 case 'openFile': await openReference(m.path,m.line);break;
-                case 'files': {
-                    const files=await vscode.window.showOpenDialog({canSelectMany:true,canSelectFiles:true,canSelectFolders:false,openLabel:t('Attach to chat')});
-                    if(files?.length) await receivePaths(files.map(f=>f.fsPath), m.room);
-                    break;
-                }
+                case 'files': await pickFiles(m.room);break;
                 case 'attachBytes': await receiveBytes(m);break;
                 case 'attachPaths': await receivePaths(m.paths, m.room);break;
                 case 'checkAttachments': await checkPaths(m.paths);break;
@@ -1754,8 +1795,13 @@ function activate(context) {
                         running:running?.model===key ? running : undefined});
                     break;
                 }
+                case 'quickTuning':
+                    try { await actions.quickTuning(m.model,m.values,m.then); }
+                    finally { post({type:'launchSettled'}); }
+                    break;
+                case 'command': if(SLASH_COMMANDS.some(([name])=>name===m.name)) await queue(()=>handleInput(m.name));break;
                 case 'saveTuning': await actions.saveTuning(m.model,m.values);break;
-                case 'sessionMode': await queue(()=>chooseMode(m.value)); updateState();break;
+                case 'sessionMode': await queue(()=>chooseMode(m.value,m.confirmed===true)); updateState();break;
                 case 'selectModel':
                     try { await actions.selectModel(m.model); }
                     finally { post({type:'launchSettled'}); }
@@ -1777,7 +1823,8 @@ function activate(context) {
                 case 'resend': await queue(()=>resendLast());break;
                 case 'implementPlan': await implementPlan();break;
                 case 'checkSetup': await setupCheck();break;
-                case 'configure': case 'walkthrough': case 'browseModel': await actions[m.type]();break;
+                case 'browseModel': await actions.browseModel(m.model);break;
+                case 'configure': case 'walkthrough': await actions[m.type]();break;
                 case 'diff': await showChanges(m.path);break;
                 case 'logs': actions.logs();break;
                 case 'clear': await queue(()=>handleInput('/clear'));break;

@@ -93,7 +93,7 @@ For DeepSeek V4 Flash 0731, run `./download_model.sh ds4f-dspark` in the DwarfSt
    Only the profile you start needs a model file. Mistral 5 Nano's default is the balanced 64 GB GGUF. If the executable lives outside the engine checkout, set `proxima.engineDirectory` to the folder containing `metal/`.
 
 3. Run **Proxima: Check Setup**. It verifies the executable, shaders, models and free disk space, and opens the setting to fix.
-4. Run **Proxima: Open Chat**, choose the profile, press ▶ and wait for **Ready**.
+4. Run **Proxima: Open Chat**, choose the profile in the bar over the message and send your first prompt: Proxima starts the model.
 
 The stock `ds4-agent` runs the chat. Build the [companion agent](docs/manual.md#enable-cancellation-of-a-single-turn) for:
 - Read and Plan modes;

@@ -12,6 +12,7 @@
         return node;
     };
     const names = {qwen: 'Qwen3.8 Flash Next', deepseek: 'DeepSeek V4 Flash', mistral: 'Mistral 5 Nano'};
+    const shortNames = {mistral: 'Nano', qwen: 'Qwen', deepseek: 'DeepSeek'};
     const phases = {
         stopped: t('Session stopped'), loading: t('Loading model'), ready: t('Ready'),
         busy: t('Working'), stopping: t('Stopping'), error: t('Error'), terminal: t('Native terminal open')
@@ -21,6 +22,8 @@
     const draft = $('draft');
     const conversation = $('conversation');
     let state = {phase: 'stopped'};
+    // The settings of each profile that the model menu shows, from the host.
+    let profiles = {};
     let system, setup = {agent:true, models:{}};
     let configured = 'qwen';
     let preferred = null;
@@ -384,6 +387,7 @@
     const tip = $('hover-tip');
     let hovered;
     function describe(control) {
+        if (control.getAttribute('aria-expanded')==='true' && control.closest('#compose-bar,footer')) return '';
         const said = control.dataset.tip || control.title || control.getAttribute('aria-label');
         // A tip that repeats a label already in full view only covers the panel.
         return said || (control.scrollWidth > control.clientWidth ? control.textContent.trim() : '');
@@ -408,7 +412,6 @@
     document.addEventListener('focusin', e=>{hideTip();showTip(controlOf(e.target));});
     document.addEventListener('focusout', hideTip);
     document.addEventListener('keydown', e=>{if(e.key==='Escape')hideTip();});
-    $('context-meter').onclick=()=>showTip($('context-meter'));
     // Live activity from the extension: kind, optional label and start time.
     let activity, ticker;
     const LIVE = new Set(['loading','saving','waitingSave','prefill','thinking','preparing','tool','results','writing','compacting','finalizing','stopping','opening']);
@@ -420,6 +423,8 @@
         thinking:t('Thinking'), preparing:t('Preparing'), tool:t('Running'), results:t('Reading the results'), writing:t('Writing the reply'),
         compacting:t('Making room in the context'), finalizing:t('Checking the changed files'), opening:t('Opening a new chat')
     };
+    const briefNames = {thinking:t('Thinks'), prefill:t('Reads'), results:t('Reads'), writing:t('Writes'), compacting:t('Summarizes'), saving:t('Saves'),
+        waitingSave:t('Saves'), finalizing:t('Checks'), stopping:t('Stops'), opening:t('Opens')};
     function activityText(a) {
         return (activityNames[a.kind] || '') + (a.label && a.kind!=='loading' ? ': ' + a.label : '');
     }
@@ -604,6 +609,8 @@
             (u.saved ? t(' tokens · where this chat was left') : t(' tokens · latest ds4 sample')) :
             state.phase==='terminal' ? t('See the native terminal status bar for context usage') : t('Context window · waiting for a sample from ds4');
         meter.setAttribute('aria-label',meter.title);
+        $('context-share').textContent=u ? percent+'%' : '–';
+        if (openMenu==='context') drawContextMenu();
         renderStats(u, percent);
         if(hovered===meter)showTip(meter);
     }
@@ -629,6 +636,8 @@
         trash: 'M4.5 7.5h15 M9 7.5V4.5h6v3 M6.5 7.5l1 12h9l1-12',
         plan: 'M9 6h11 M9 12h11 M9 18h11 M4.5 6h.01 M4.5 12h.01 M4.5 18h.01',
         stop: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M9.5 9.5h5v5h-5z',
+        unlock: 'M6 11h12a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1z M8 11V8a4 4 0 0 1 7.7-1.5',
+        down: 'M6 9l6 6 6-6',
         shield: 'M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z',
         fold: 'M4 12h16 M12 3v5.5 M9.5 6l2.5 2.5L14.5 6 M12 21v-5.5 M9.5 18l2.5-2.5 2.5 2.5'
     };
@@ -643,6 +652,15 @@
         return node;
     }
     const unit = text => { const u = el('span','unit'); u.textContent = text; return u; };
+    /** The state of a model that is not working: a dot and a word. */
+    function resting(kind, word, about) {
+        const node = el('span','stat rest'), text = el('span','label');
+        text.textContent = word;
+        node.append(el('span','dot'), text);
+        node.dataset.state = kind;
+        node.dataset.tip = about;
+        return node;
+    }
     const pair = (...parts) => { const f = document.createDocumentFragment(); f.append(...parts); return f; };
     // Generation speed over the turn, drawn as a sparkline: one sample for each
     // second of writing, whatever else makes the panel draw itself.
@@ -824,7 +842,7 @@
         if (generating && Number.isFinite(speed))
             composer.style.setProperty('--nova-energy', String(Math.min(1, speed / 40)));
         else composer.style.removeProperty('--nova-energy');
-        const speedChip = () => chip('zap', pair(decimal(speed), unit('tok/s'), ...(speedSamples.length > 1 ? [sparkline(speedSamples)] : [])),
+        const speedChip = () => chip('zap', pair(num(Math.round(speed)), unit('tok/s'), ...(speedSamples.length > 1 ? [sparkline(speedSamples)] : [])),
             t('Generation') + ' ' + decimal(speed) + ' tok/s' + (m.currentTps ? ' · ' + t('average') + ' ' + decimal(m.generationTps) : '') + (details.length ? '\n' + details.join('\n') : ''));
         if (live) {
             const {verb, what, info, mono} = doing(activity);
@@ -841,6 +859,7 @@
                 const name = el('span','doing');
                 name.textContent = verb;
                 text.append(name);
+                if (briefNames[activity.kind]) { const one = el('span','brief'); one.textContent = briefNames[activity.kind]; one.setAttribute('aria-hidden','true'); text.append(one); }
                 if (what) {
                     const object = el('span','object' + (mono ? ' mono' : ''));
                     object.textContent = what;
@@ -854,7 +873,7 @@
             step.dataset.tip = activityText(activity) + ' · ' + elapsed(activity.since);
             chips.push(step);
             if (activity.turnStarted && activity.turnStarted!==activity.since)
-                chips.push(chip('clock', elapsed(activity.turnStarted), t('Turn') + ' ' + elapsed(activity.turnStarted)));
+                chips.push(chip('clock', elapsed(activity.turnStarted), t('Turn') + ' ' + elapsed(activity.turnStarted), 'clock'));
             const reading = activity.kind==='prefill' || activity.kind==='results';
             const processing = reading && prefill && prefill.total > 0 && Date.now() - prefill.at < 5000 && prefill.done < prefill.total;
             if (generating) chips.push(speedChip());
@@ -865,19 +884,13 @@
             }
             else if (m?.stage==='prefill' && m.prefillTps>0) chips.push(chip('zap', pair(decimal(m.prefillTps), unit('tok/s')), t('Prefill ') + decimal(m.prefillTps) + ' tok/s' + '\n' + details.join('\n')));
         } else if (!busy && state.phase==='ready') {
-            const ready = el('span','stat');
-            ready.append(el('span','dot ok'), t('Ready'));
-            ready.dataset.tip = [t('Ready') + (names[state.model] ? ' · ' + names[state.model] : ''), ...details, systemSummary()].filter(Boolean).join('\n');
-            chips.push(ready);
+            // The recap under the reply has the numbers of the turn; the last
+            // ones stay one hover away.
             const sum = activity?.summary;
-            if (sum) {
-                // The recap under the reply has the time, and the steps are above it.
-                const told = records.get(String(sum.replyId))?.recap;
-                if (!told) chips.push(chip('clock', duration(sum.duration), t('Last turn') + ' ' + duration(sum.duration)));
-                if (sum.firstOutput!==undefined) chips.push(chip('first', duration(sum.firstOutput), t('first output') + ' ' + duration(sum.firstOutput)));
-                if (sum.tools && !told) chips.push(chip('tools', sum.tools, sum.tools + ' ' + (sum.tools===1 ? t('tool') : t('tools'))));
-                if (sum.tokens) chips.push(chip('', pair(num(sum.tokens), unit('tok')), num(sum.tokens) + ' ' + t('tokens')));
-            }
+            chips.push(resting('ready', t('Ready'), [t('Ready') + (names[state.model] ? ' · ' + names[state.model] : ''),
+                sum && [t('Last turn') + ' ' + duration(sum.duration), sum.firstOutput!==undefined && t('first output') + ' ' + duration(sum.firstOutput),
+                    sum.tools && sum.tools + ' ' + (sum.tools===1 ? t('tool') : t('tools')), sum.tokens && num(sum.tokens) + ' ' + t('tokens')].filter(Boolean).join(' · '),
+                ...details, systemSummary()].filter(Boolean).join('\n')));
         } else if (busy) {
             const now = el('span','stat now');
             const text = el('span','label');
@@ -887,20 +900,18 @@
             now.dataset.tip = [text.textContent, ...details].join('\n');
             chips.push(now);
             if (generating) chips.push(speedChip());
-        }
+        } else if (state.phase==='loading' || requestedModel) chips.push(resting('loading', t('Starting'), t('Starting ') + (names[requestedModel || state.model] || '')));
+        else chips.push(resting(state.phase==='error' ? 'error' : 'stopped', state.phase==='error' ? t('Error') : state.phase==='terminal' ? t('Terminal') : t('Stopped'),
+            (phases[state.phase] || t('Stopped')) + (state.phase==='stopped' ? '\n' + t('Sending a message starts the model.') : '')));
         chips.push(...systemChips(busy || state.phase==='loading'));
         if (step?.parentNode === stats) {
             while (step.nextSibling) step.nextSibling.remove();
             stats.append(...chips.slice(1));
         } else stats.replaceChildren(...chips);
-        stats.hidden = !chips.length;
         const summary = chips.map(c => c.dataset.tip.split('\n')[0]).join(' · ');
         stats.setAttribute('aria-label', t('Agent statistics') + ': ' + summary);
         stats.dataset.tip = chips.map(c => c.dataset.tip).join('\n');
         stats.classList.toggle('warn', chips.some(c => c.classList.contains('warn')));
-        $('engine-dot').dataset.state = state.phase==='loading' || requestedModel ? 'loading' : active() ? (chips.some(c => c.classList.contains('warn')) ? 'warn' : busy ? 'busy' : 'ready') : 'off';
-        const dotText = (names[state.model] || names[preferred || configured] || '') + ' · ' + (phases[state.phase] || t('Waiting'));
-        $('engine-dot').dataset.tip = dotText; $('engine-dot').setAttribute('aria-label', dotText);
         if (hovered && stats.contains(hovered)) showTip(hovered);
     }
     let historyItems=[], currentChatId, activeId, historyWanted;
@@ -1075,31 +1086,6 @@
         if(!e.target.closest('#tools')) $('tools').open=false;
     });
     document.addEventListener('keydown',e=>{if(e.key==='Escape'){if(!$('history-pop').hidden)closeHistory(true);$('tools').open=false;}});
-    const modeSelector = $('session-mode');
-    modeSelector.addEventListener('change',()=>{
-        const value=modeSelector.value;
-        modeSelector.value=state.selectedMode || 'edit';
-        $('tools').open=false;
-        post('sessionMode',{value});
-    });
-    // The composer shows the session mode as a pill, the same choice as the
-    // menu's: it goes back to the mode in force until the host has switched,
-    // since Full access asks first and a new mode restarts the model.
-    const modePill = $('mode-pill-select');
-    const MODE_ICONS = {read:'read', plan:'plan', edit:'edit', full:'zap'};
-    function drawModePill() {
-        const mode = state.selectedMode || 'edit';
-        modePill.value = mode;
-        modePill.disabled = modeSelector.disabled;
-        $('mode-pill').dataset.mode = mode;
-        $('mode-pill').querySelector('.mode-icon').innerHTML = glyph(MODE_ICONS[mode] || 'edit');
-        $('mode-pill').title = t('Session mode') + ': ' + modePill.selectedOptions[0]?.textContent;
-    }
-    modePill.addEventListener('change',()=>{
-        const value=modePill.value;
-        drawModePill();
-        post('sessionMode',{value});
-    });
     const languageSelector = $('panel-language');
     const languagePreference = languageSelector.value;
     languageSelector.addEventListener('change', () => {
@@ -1111,14 +1097,23 @@
         post('language',{value});
     });
     $('tools').addEventListener('click',e=>{if(e.target.closest('button'))$('tools').open=false;});
+    // One line shares its row with the buttons. The first text that does not fit
+    // there takes the whole width, with the buttons under it, and keeps it until
+    // the field is empty: a layout that followed every word would flicker.
     function resizeDraft(){
-        const atEnd = nearEnd();
+        const atEnd = nearEnd(), row = draft.parentElement;
+        if (!draft.value) row.classList.remove('tall');
         draft.style.height='auto';
+        if (draft.value && !row.classList.contains('tall') && draft.scrollHeight > draft.clientHeight + 2) row.classList.add('tall');
         draft.style.height=Math.ceil(draft.scrollHeight)+'px';
         if (atEnd) requestFollow();
     }
     new ResizeObserver(()=>resizeDraft()).observe(document.documentElement);
     let requestedModel;
+    // The ways a draft can reach a model that is working, the first one with
+    // Enter; and whether a draft waits for the model that is starting.
+    let followUpWays = [], waiting = false;
+    const ARROW = $('send').innerHTML, CLOCK = svg('M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 7.5V12l3 2');
     function requestStart(model) {
         if(requestedModel) return;
         requestedModel=model;
@@ -1135,22 +1130,15 @@
         title.title = echo ? state.cwd : full;
     }
     function refreshControls() {
-        resizeDraft();
         drawTitle();
         renderUsage();
-        const model = preferred || configured;
         const loadingModel=requestedModel || (state.phase==='loading' && state.model);
         renderProgress();
-        $('model').value = model;
-        $('model').disabled = !!requestedModel || state.phase === 'stopping';
-        const same = model === state.model;
         $('stop').hidden = !requestedModel && !active() && state.phase !== 'terminal';
         const runningTurn=state.phase==='busy' || sentDraft!==null;
         languageSelector.disabled = runningTurn || !!state.pending || !!loadingModel ||
             state.phase==='stopping' || $('voice').getAttribute('aria-pressed')==='true';
-        modeSelector.value = state.selectedMode || 'edit';
-        modeSelector.disabled = languageSelector.disabled || state.phase==='terminal';
-        drawModePill();
+        drawChips();
         const processing = state.phase === 'busy' ||
             (state.phase === 'ready' && (state.pending || sentDraft !== null));
         const spinner = $('turn-spinner');
@@ -1166,16 +1154,27 @@
         if (processing && !$('history-pop').hidden) closeHistory();
         const hasDraft = Boolean(draft.value.trim() || attachments.some(item => item.path));
         const canFollowUp = state.phase==='busy' && !state.pending && !state.queued && !state.followUpPending && sentDraft===null && hasDraft && !saving;
-        $('queue-follow-up').hidden = !canFollowUp || !state.canQueue;
-        $('interrupt-follow-up').hidden = !canFollowUp || !state.canCancel;
+        followUpWays = canFollowUp ? [state.canQueue && 'queue', state.canCancel && 'interrupt'].filter(Boolean) : [];
+        $('follow-up').hidden = !followUpWays.length;
+        $('follow-up-more').hidden = followUpWays.length < 2;
+        $('follow-up-send').textContent = followUpWays[0]==='interrupt' ? t('Send now') : t('Queue');
+        $('follow-up-send').title = followUpWays[0]==='interrupt' ? t('Interrupt and send') + ' (↵)' : t('It is sent when this turn ends') + ' (↵)';
+        if (openMenu==='follow-up' && followUpWays.length < 2) closeMenu();
         $('send').hidden=runningTurn;
         $('interrupt').hidden=!runningTurn;
         $('interrupt').disabled=state.phase==='busy' && !state.canCancel;
         $('interrupt').title=$('interrupt').disabled?t('This executable does not support interrupting a single turn'):t('Interrupt this turn');
-        $('start').setAttribute('aria-label', active() && !same ? t('Switch model') : t('Start model'));
-        $('start').disabled = !!requestedModel || state.phase === 'stopping' || (active() && same);
-        $('start').title = active() && !same ? t('Close this session and start the selected model') : t('Start the selected model');
-        $('send').disabled = !!requestedModel || state.phase !== 'ready' || !!state.pending || sentDraft !== null || !!saving || (!draft.value.trim() && !hasDraft);
+        // A stopped model starts and then gets the message; one that is still
+        // loading gets it as soon as it is ready.
+        const starts = !!requestedModel || ['stopped','error','loading'].includes(state.phase);
+        const missing = !active() && (!setup.agent || setup.models[preferred || configured] === false);
+        $('send').disabled = !hasDraft || !!saving || !!state.pending || sentDraft !== null || missing || (state.phase !== 'ready' && !starts);
+        $('send').setAttribute('aria-pressed', String(waiting));
+        $('send').innerHTML = waiting ? CLOCK : ARROW;
+        $('send').title = waiting ? t('It is sent when the model is ready. Press to keep it here.') : starts ? t('Start the model and send') : t('Send');
+        $('send').setAttribute('aria-label', $('send').title);
+        // The buttons are in place now, and the text has what they leave.
+        resizeDraft();
         $('stop').disabled = state.phase === 'stopping';
         $('restart').disabled = state.phase === 'stopping';
         // Rewind works on any quiet moment of this chat, even after a stop.
@@ -1212,7 +1211,7 @@
         const model = preferred || configured;
         const quiet = !active() && !requestedModel && state.phase !== 'terminal';
         const missing = quiet && (!setup.agent || setup.models[model] === false);
-        draft.placeholder = missing ? t('Finish the setup to start a chat') : t('Ask Proxima…');
+        draft.placeholder = missing ? t('Finish the setup to start a chat') : state.phase==='busy' ? t('Add something…') : t('Ask Proxima…');
         const key = [missing ? 'setup' : requestedModel || state.phase === 'loading' ? 'loading' : quiet ? 'start' : 'idle',
             missing || quiet ? model : requestedModel || (state.phase === 'loading' && state.model) || '', setup.agent, setup.models[model] !== false].join(' ');
         if (empty.dataset.key === key) return;
@@ -1268,7 +1267,7 @@
         const list = [
             [t('DwarfStar agent'), setup.agent, t('The program that runs the model on this Mac.'),
                 [[t('Get started'), 'walkthrough'], [t('Configure paths'), 'configure']]],
-            [t('Model file'), chosen, t('A GGUF file for ') + names[model] + '.', [[t('Choose model file'), 'browseModel']]],
+            [t('Model file'), chosen, t('A GGUF file for ') + names[model] + '.', [[t('Choose model file'), 'browseModel', { model }]]],
             [t('Start the model'), false, '', []]
         ];
         const now = list.findIndex(step => !step[1]);
@@ -1284,7 +1283,7 @@
             if (index === now) {
                 const text = el('p'); text.textContent = hint;
                 const row = el('div','setup-actions');
-                actions.forEach(([caption, type], at) => row.append(button(caption, !at, () => post(type))));
+                actions.forEach(([caption, type, data], at) => row.append(button(caption, !at, () => post(type, data))));
                 step.append(text, row);
             }
             steps.append(step);
@@ -1315,7 +1314,10 @@
         if(state.phase==='error') presentIssue(state.detail,true);
         if (Object.hasOwn(names, model)) configured = model;
         if (preferred === configured) preferred = null;
+        if (!modeTimer) wantedMode = undefined;
+        if (active()) preferred = null;
         refreshControls();
+        sendWaiting();
     }
     // A scroll event may arrive after another chunk or the review bar has
     // changed the height. Do not mistake our own scroll for the reader's.
@@ -2915,16 +2917,35 @@
         else notice(t('Select and copy the code block.'));
     });
     function send(followUp) {
-        if (!followUp && state.phase==='busy' && !$('queue-follow-up').hidden) followUp='queue';
-        if (!followUp && $('send').disabled) {
-            if (state.phase==='stopped' && draft.value.trim()) notice(t('Start the model to send your draft.'));
-            return;
+        if (!followUp && followUpWays.length) followUp = followUpWays[0];
+        if (followUp && !followUpWays.includes(followUp)) return;
+        closeMenu();
+        if (!followUp) {
+            if ($('send').disabled) return;
+            // A mode picked with the keys a moment ago comes first.
+            const changing = applyWantedMode() && state.phase==='ready';
+            if (waiting) { waiting = false; refreshControls(); return; }
+            if (changing || state.phase!=='ready' || requestedModel) {
+                waiting = true;
+                if (!active()) requestStart(preferred || configured);
+                refreshControls();
+                announce(t('It is sent when the model is ready.'));
+                return;
+            }
         }
         sentDraft = draft.value;
         notice('');
         refreshControls();
         outgoing = [sentDraft, attachmentBlock()].filter(Boolean).join('\n\n');
         post(followUp?'followUp':'send', {text:outgoing,interrupt:followUp==='interrupt'});
+    }
+    /** The message that waited for its model, once the model can take it. */
+    function sendWaiting() {
+        if (!waiting || requestedModel) return;
+        if (state.phase==='ready' && !state.pending && (state.mode || state.selectedMode)===state.selectedMode) {
+            waiting = false; refreshControls();
+            if (!$('send').disabled) send();
+        } else if (!active()) { waiting = false; refreshControls(); }
     }
     let prompts = [];
     let recalled = -1;
@@ -2976,12 +2997,16 @@
         referenceChoices=[];
         referenceMode='file';
         suggestions.hidden=true;
+        $('commands').setAttribute('aria-expanded','false');
         suggestions.setAttribute('aria-label',filesLabel);
         draft.removeAttribute('aria-activedescendant');
     }
+    // The name is searched from its start, and so is each word of what it does.
     function showCommands(typed, end) {
-        const items = COMMANDS.filter(([name]) => name.startsWith(typed) && name !== typed);
+        const words = typed.slice(1).toLowerCase();
+        const items = COMMANDS.filter(([name,text]) => name.startsWith(typed.toLowerCase()) || (words.length > 2 && (' '+text.toLowerCase()).includes(' '+words)));
         if (!items.length) return;
+        closeMenu();
         referenceToken = {start:0,end};
         referenceMode = 'command';
         referenceChoices = items.map(([name]) => name);
@@ -2995,13 +3020,34 @@
             const about = el('span','command-text'); about.textContent = text;
             option.append(label,' ',about);
             option.onmousedown = e => e.preventDefault();
-            option.onclick = () => insertReference(name);
+            option.onclick = () => runCommand(name);
             suggestions.append(option);
         }
         suggestions.setAttribute('aria-label',t('Commands'));
         suggestions.hidden = false;
+        $('commands').setAttribute('aria-expanded','true');
         markReference();
     }
+    // A command runs at once: it takes nothing after its name. Its letters leave
+    // the field, and a message that was being written stays.
+    function runCommand(name) {
+        hideReferences();
+        if (/^\/[\w-]*\s*$/.test(draft.value)) { draft.value=''; persist(); refreshControls(); }
+        const menu = COMMANDS.find(([known]) => known===name)?.[2];
+        if (menu) return showMenu(menu, true);
+        if (name==='/file') return $('files').click();
+        post('command',{name});
+    }
+    $('commands').onmousedown = e => e.preventDefault();
+    button('commands', () => {
+        const open = !suggestions.hidden && referenceMode==='command';
+        hideReferences();
+        if (open) { if (draft.value==='/') { draft.value=''; persist(); refreshControls(); } return; }
+        draft.focus();
+        if (draft.value.trim()) return showCommands('/',0);
+        draft.value='/'; draft.setSelectionRange(1,1);
+        persist(); refreshControls(); showCommands('/',1);
+    });
     function requestReferences() {
         hideReferences();
         if (draft.selectionStart!==draft.selectionEnd) return;
@@ -3051,7 +3097,7 @@
     }
     draft.addEventListener('blur',hideReferences);
     draft.addEventListener('pointerdown',hideReferences);
-    draft.addEventListener('input', () => { recalled=-1; persist(); refreshControls(); requestReferences(); });
+    draft.addEventListener('input', () => { recalled=-1; waiting=false; persist(); refreshControls(); requestReferences(); });
     draft.addEventListener('keydown', event => {
         if (!suggestions.hidden && !event.isComposing) {
             if (event.key==='Escape') { event.preventDefault(); hideReferences(); return; }
@@ -3061,24 +3107,267 @@
                 markReference(); return;
             }
             if ((event.key==='Tab' || event.key==='Enter') && !event.shiftKey) {
-                event.preventDefault(); insertReference(referenceChoices[selectedReference]); return;
+                event.preventDefault();
+                const choice = referenceChoices[selectedReference];
+                if (referenceMode==='command' && event.key==='Enter') runCommand(choice); else insertReference(choice);
+                return;
             }
         }
+        if (event.key==='Tab' && event.shiftKey && !event.isComposing && !modeLocked()) { event.preventDefault(); hideReferences(); nextMode(); return; }
         if (['ArrowLeft','ArrowRight','Home','End'].includes(event.key)) hideReferences();
         recallPrompt(event);
         if (event.key === 'Enter' && !event.shiftKey && !event.isComposing && event.keyCode !== 229) {
             event.preventDefault();
-            send();
+            if (event.metaKey && followUpWays.includes('interrupt')) send('interrupt'); else send();
         }
     });
-    $('model').addEventListener('change', () => {
-        preferred = $('model').value;
-        // The chip says what the chosen model can do with an image, and that
-        // changes with the selector even while nothing is running.
-        drawAttachments();
-        persist();
-        refreshControls();
-    });
+    // The bar over the message: what Proxima may do, the model and the context.
+    // Each opens a menu over the bar, one at a time, and none of them moves.
+    const MODES = [
+        ['read','read',t('Read'),t('Read'),t('Reads and searches, changes nothing')],
+        ['plan','plan',t('Plan'),t('Plan'),t('Proposes, then you approve')],
+        ['edit','edit',t('Edit'),t('Edit'),t('Writes in the project, no network')],
+        ['full','unlock',t('Full access'),t('Full'),t('Network, Chrome and other files')]
+    ];
+    const EFFORTS = {1:[t('Low'),t('Answers sooner')], 2:[t('High'),t('Reasons more before it writes')], 3:[t('Max'),t('For hard problems, much slower')]};
+    const MENUS = {mode:['mode-chip',drawModeMenu], model:['model-chip',drawModelMenu], context:['context-meter',drawContextMenu], 'follow-up':['follow-up-more',drawFollowUpMenu]};
+    // The model menu holds what the user picked and has not applied yet.
+    let openMenu, fromKeys = false, askingFull = false, picked;
+    let wantedMode, modeTimer;
+    const chipModel = () => requestedModel || (active() ? state.model : preferred || configured);
+    const modeLocked = () => languageSelector.disabled || state.phase==='terminal';
+    function menuNode(tag, className, text) {
+        const node = el(tag, className);
+        if (text) node.textContent = text;
+        return node;
+    }
+    /** New content for a menu or a chip, only when it changed; the focus stays on the same row. */
+    function fill(node, ...children) {
+        const next = el('div'); next.append(...children.filter(Boolean));
+        if (node.drawn === next.innerHTML && node.childElementCount) return;
+        node.drawn = next.innerHTML;
+        const held = node.contains(document.activeElement) ? document.activeElement.dataset.key || 'first' : '';
+        node.replaceChildren(...next.childNodes);
+        if (held) ([...node.querySelectorAll('[data-key]')].find(item => item.dataset.key===held && !item.disabled) || firstControl(node))?.focus({preventScroll:true});
+    }
+    const controls = menu => [...menu.querySelectorAll('button,input')].filter(item => !item.disabled);
+    const firstControl = menu => controls(menu).find(item => item.getAttribute('aria-checked')==='true') || controls(menu)[0];
+    function showMenu(name, keys=false) {
+        closeMenu(); hideReferences(); hideTip();
+        $('tools').open = false;
+        if (name==='follow-up' && followUpWays.length < 2) return;
+        openMenu = name; fromKeys = keys;
+        const menu = $(name+'-menu');
+        menu.hidden = false; menu.scrollTop = 0;
+        $(MENUS[name][0]).setAttribute('aria-expanded','true');
+        MENUS[name][1]();
+        firstControl(menu)?.focus({preventScroll:true});
+    }
+    // With the keys the focus goes back where it was; a pointer goes on writing.
+    function closeMenu(focus=false) {
+        if (!openMenu) return;
+        const chip = $(MENUS[openMenu][0]);
+        $(openMenu+'-menu').hidden = true;
+        chip.setAttribute('aria-expanded','false');
+        openMenu = picked = undefined; askingFull = false;
+        if (focus) (fromKeys && chip.checkVisibility() ? chip : draft).focus();
+    }
+    for (const [name,[chip]] of Object.entries(MENUS))
+        $(chip).addEventListener('click', e => { if (openMenu===name) closeMenu(true); else showMenu(name, !e.detail); });
+    const inMenu = node => !!node?.closest?.('.compose-menu,[aria-controls="'+openMenu+'-menu"]');
+    document.addEventListener('pointerdown', e => { if (openMenu && !inMenu(e.target)) closeMenu(); });
+    document.addEventListener('focusout', e => { if (openMenu && e.relatedTarget && !inMenu(e.relatedTarget)) closeMenu(); });
+    document.addEventListener('keydown', e => {
+        if (!openMenu || !inMenu(e.target)) return;
+        const menu = $(openMenu+'-menu');
+        if (e.key==='Escape') { e.preventDefault(); e.stopPropagation(); closeMenu(true); return; }
+        const across = e.target.closest('.segments');
+        const list = across && /^Arrow(Left|Right)$/.test(e.key) ? controls(across) : controls(menu);
+        const at = list.indexOf(e.target);
+        const next = e.key==='Home' ? 0 : e.key==='End' ? list.length-1 : e.key==='ArrowDown' || (across && e.key==='ArrowRight') ? at+1 :
+            e.key==='ArrowUp' || (across && e.key==='ArrowLeft') ? (at<0 ? list.length : at)-1 : undefined;
+        if (next===undefined || !list.length) return;
+        e.preventDefault();
+        list[(next+list.length)%list.length].focus();
+    }, true);
+    function menuRow(key, name, about, act, {icon='', fact='', on, disabled=false, tone=''}={}) {
+        const row = el('button','menu-row'+(tone ? ' tone-'+tone : '')), text = el('span','menu-text');
+        row.type = 'button'; row.dataset.key = key; row.disabled = disabled; row.onclick = act;
+        if (on!==undefined) { row.setAttribute('role','radio'); row.setAttribute('aria-checked',String(on)); }
+        if (icon) row.innerHTML = glyph(icon);
+        text.append(menuNode('b','',name), menuNode('small','',about));
+        row.append(text);
+        if (fact) row.append(menuNode('span','menu-fact',fact));
+        return row;
+    }
+    function menuButton(key, text, act, {kind='', disabled=false}={}) {
+        const node = menuNode('button','menu-button'+(kind ? ' '+kind : ''),text);
+        node.type = 'button'; node.dataset.key = key; node.disabled = disabled; node.onclick = act;
+        return node;
+    }
+    function menuFoot(text, ...buttons) {
+        const foot = el('div','menu-foot'), row = el('div','menu-buttons');
+        if (text) foot.append(menuNode('span','',text));
+        row.append(...buttons.filter(Boolean));
+        if (row.childElementCount) foot.append(row);
+        return foot;
+    }
+    const radios = (label, rows) => { const group = el('div'); group.setAttribute('role','radiogroup'); group.setAttribute('aria-label',label); group.append(...rows); return group; };
+    /** What starting this model again takes here, when it is known. */
+    const restartText = (model, start = t('It restarts the model')) => {
+        const ms = profiles[model]?.launch;
+        return start + (ms ? ', ' + t('usually ') + duration(Math.round(ms / 1000) * 1000) : '') + '. ' + t('The chat stays.');
+    };
+
+    function drawChips() {
+        const mode = wantedMode || state.selectedMode || 'edit', [,icon,name,short] = MODES.find(([key]) => key===mode);
+        const words = (long, brief) => [menuNode('span','long',long), menuNode('span','short',brief)];
+        const svgNode = (...args) => { const node = el('span'); node.innerHTML = glyph(...args); return node.firstChild; };
+        fill($('mode-chip'), svgNode(icon), ...words(name,short), svgNode('down','chev'));
+        $('mode-chip').dataset.mode = mode;
+        $('mode-chip').title = t('Session mode') + ': ' + name + '\n' + t('Shift+Tab in the message changes it');
+        $('mode-chip').setAttribute('aria-label', t('Session mode') + ': ' + name);
+        const model = chipModel(), facts = profiles[model];
+        const effort = EFFORTS[(active() && facts?.running || facts?.values)?.effort]?.[0];
+        fill($('model-chip'), ...words(names[model] || t('Model'), shortNames[model] || t('Model')), effort && menuNode('span','effort',effort), svgNode('down','chev'));
+        $('model-chip').title = (names[model] || '') + (effort ? '\n' + t('Reasoning') + ': ' + effort : '');
+        $('model-chip').setAttribute('aria-label', t('Model') + ': ' + (names[model] || '') + (effort ? ', ' + t('Reasoning') + ' ' + effort : ''));
+        if (openMenu==='mode') drawModeMenu();
+        if (openMenu==='model') drawModelMenu();
+    }
+
+    function pickMode(value) {
+        clearTimeout(modeTimer); modeTimer = undefined;
+        wantedMode = undefined;
+        closeMenu(true);
+        if (value!==(state.selectedMode || 'edit')) post('sessionMode',{value, confirmed:true});
+    }
+    // Shift+Tab goes through the three modes that stay inside the project. A new
+    // mode restarts the model, so it waits for the last press.
+    function nextMode() {
+        const order = ['read','plan','edit'];
+        wantedMode = order[(order.indexOf(wantedMode || state.selectedMode || 'edit') + 1) % order.length];
+        clearTimeout(modeTimer);
+        modeTimer = setTimeout(applyWantedMode, 900);
+        drawChips();
+        announce(t('Session mode') + ': ' + MODES.find(([key]) => key===wantedMode)[2]);
+    }
+    function applyWantedMode() {
+        clearTimeout(modeTimer); modeTimer = undefined;
+        const value = wantedMode;
+        if (!value || value===state.selectedMode || modeLocked()) { wantedMode = undefined; drawChips(); return false; }
+        post('sessionMode',{value, confirmed:true});
+        return true;
+    }
+    function drawModeMenu() {
+        const mode = wantedMode || state.selectedMode || 'edit', locked = modeLocked();
+        if (askingFull && !locked) {
+            const ask = el('div','menu-ask');
+            ask.append(menuNode('strong','',t('Give full access?')),
+                menuNode('p','',t('It can use the network and Chrome, and write wherever your account can, until you change mode.')));
+            fill($('mode-menu'), ask, menuFoot('', menuButton('cancel', t('Cancel'), () => { askingFull = false; drawModeMenu(); }),
+                menuButton('give', t('Give access'), () => pickMode('full'), {kind:'risk'})));
+            return;
+        }
+        fill($('mode-menu'), radios(t('Session mode'), MODES.map(([key,icon,name,,about]) => menuRow(key, name, about,
+            () => { if (key==='full' && mode!=='full') { askingFull = true; drawModeMenu(); } else pickMode(key); },
+            {icon, on:key===mode, tone:key, disabled:locked && key!==mode}))),
+        menuFoot(locked ? t('You can change it when the model is not working.') : t('macOS enforces these limits.') + (active() ? ' ' + restartText(state.model, t('A change restarts the model')) : '')));
+    }
+
+    function drawModelMenu() {
+        const now = chipModel(), live = ['ready','busy'].includes(state.phase) && !requestedModel, moving = !live && (active() || !!requestedModel);
+        picked ||= {model:now, values:{...profiles[now]?.values}};
+        const {model, values} = picked, facts = profiles[model] || {values:{}, efforts:[]};
+        const missing = !setup.agent || setup.models[model]===false, working = state.phase==='busy' || !!state.pending || sentDraft!==null;
+        const delta = from => Object.fromEntries(Object.entries(values).filter(([key,value]) => from[key]!==undefined && from[key]!==value));
+        const commit = then => {
+            const changes = delta(facts.values);
+            closeMenu(true);
+            if (then) requestedModel = model;
+            post('quickTuning',{model, values:changes, then});
+            if (then) refreshControls(); else notice(t('Saved. It applies from the next chat.'));
+        };
+        // With no model running a choice costs nothing, so it is taken at once.
+        const change = part => {
+            Object.assign(values, part);
+            if (!live) { const changes = delta(facts.values); Object.assign(facts.values, values); post('quickTuning',{model, values:changes}); drawChips(); }
+            drawModelMenu();
+        };
+        const rows = Object.keys(shortNames).map(key => {
+            const about = profiles[key], shown = key===model ? values : about?.values || {};
+            const sees = key==='mistral' || shown.vision===1;
+            return menuRow(key, names[key], setup.models[key]===false ? t('model file to choose') :
+                [shown.context && shown.context / 1024 + 'K', sees && t('images')].filter(Boolean).join(' · '),
+            () => {
+                picked = {model:key, values:{...profiles[key]?.values}};
+                if (!live) { preferred = key; drawAttachments(); persist(); refreshControls(); }
+                drawModelMenu();
+            }, {on:key===model, disabled:moving, fact:about?.speed ? t('about ') + Math.round(about.speed) + ' tok/s' : ''});
+        });
+        const settings = [];
+        if (facts.efforts.length) {
+            const row = el('div','menu-set wrap'), group = el('div','segments');
+            group.setAttribute('role','radiogroup'); group.setAttribute('aria-label',t('Reasoning'));
+            for (const level of facts.efforts) {
+                const node = menuNode('button','',EFFORTS[level][0]);
+                node.type = 'button'; node.dataset.key = 'effort-'+level; node.title = EFFORTS[level][1]; node.disabled = moving;
+                node.setAttribute('role','radio'); node.setAttribute('aria-checked',String(level===values.effort));
+                node.onclick = () => change({effort:level});
+                group.append(node);
+            }
+            row.append(menuNode('b','',t('Reasoning')), group);
+            settings.push(row);
+        }
+        const toggle = (key, name, about, act) => {
+            const row = el('label','menu-set'), text = el('span','menu-text'), input = el('input','switch');
+            input.type = 'checkbox'; input.dataset.key = key; input.disabled = moving;
+            input.setAttribute('role','switch'); input.toggleAttribute('checked', values[key]===1);
+            input.onchange = () => act(input.checked);
+            text.append(menuNode('b','',name), menuNode('small','',about));
+            row.append(text, input);
+            settings.push(row);
+        };
+        if (values.mtp!==undefined) toggle('mtp', 'MTP', t('writes faster'), on => change({mtp:on ? 1 : 0}));
+        // DSpark needs all the weights in memory, and that is not a quick choice.
+        if (values.dspark!==undefined && (values.cache===0 || values.dspark)) toggle('dspark', 'DSpark', t('needs its support file'), on => change({dspark:on ? 1 : 0}));
+        if (model==='qwen') toggle('vision', t('Images'), facts.tight ? t('with SSD streaming, slower') : t('uses more memory'), on => change({vision:on ? 1 : 0,
+            ...(facts.tight && on && !values.streaming ? {streaming:1, mtp:0} : facts.tight && !on && values.streaming===1 && !values.mtp ? {streaming:0, mtp:1} : {})}));
+        const all = menuButton('all', t('All settings…'), () => { closeMenu(); $('tune').click(); requestTuning(model); }, {kind:'link'});
+        const running = model===state.model && facts.running ? delta(facts.running) : {}, unsaved = Object.keys(delta(facts.values)).length > 0;
+        const later = unsaved && menuButton('later', t('From the next chat'), () => commit());
+        const choose = missing && menuButton('file', t('Choose model file'), () => { closeMenu(true); post('browseModel',{model}); }, {kind:'main'});
+        let foot;
+        if (moving) foot = menuFoot(phases[state.phase]===phases.stopped ? t('Starting ') + names[now] : phases[state.phase], all);
+        else if (!live) foot = menuFoot('', all, choose || menuButton('start', t('Start ') + shortNames[model], () => { closeMenu(true); requestStart(model); }, {kind:'main'}));
+        else if (model!==state.model) foot = menuFoot(working ? t('You can change it when the model is not working.') : shortNames[model] + ' ' + t('starts in a new chat. This one stays in the history.'),
+            choose || menuButton('start', t('Start ') + shortNames[model], () => commit('start'), {kind:'main', disabled:working}));
+        else if (Object.hasOwn(running,'effort')) foot = menuFoot(t('A chat keeps the reasoning it began with.'), later,
+            menuButton('fresh', t('New chat now'), () => commit('fresh'), {kind:'main', disabled:working}));
+        else if (Object.keys(running).length) foot = menuFoot(restartText(model), later, menuButton('apply', t('Apply now'), () => commit('apply'), {kind:'main', disabled:working}));
+        else if (unsaved) foot = menuFoot('', all, later);
+        else foot = menuFoot('', all, menuButton('stop', t('Stop model'), () => { closeMenu(true); post('stop'); }));
+        const line = settings.length && el('div','menu-line');
+        fill($('model-menu'), radios(t('Model'), rows), line, ...settings, foot);
+    }
+
+    function drawContextMenu() {
+        const u = state.usage, percent = u ? Math.min(100, Math.round(100 * u.used / u.capacity)) : 0;
+        const head = el('div','menu-set'), text = el('span','menu-text');
+        text.append(menuNode('b','',u ? num(u.used) + t(' of ') + num(u.capacity) : t('Context window')),
+            menuNode('small','',u ? u.saved ? t('tokens, where this chat was left') : t('tokens') : t('It is measured when the model starts.')));
+        head.append(text, menuNode('b','',u ? percent + '%' : ''));
+        const bar = u && el('div','menu-gauge');
+        if (bar) { const part = el('i'); part.style.width = percent + '%'; bar.dataset.level = percent>=90 ? 'high' : percent>=70 ? 'mid' : 'low'; bar.append(part); }
+        fill($('context-menu'), head, bar, menuFoot(t('When it fills up, the agent summarizes the chat by itself and goes on.'),
+            menuButton('fresh', t('New chat'), () => { closeMenu(true); post('fresh'); }, {disabled:modeLocked()})));
+    }
+
+    function drawFollowUpMenu() {
+        const how = (way, name, about, keys) => menuRow(way, name, about, () => { closeMenu(); send(way); draft.focus(); }, {fact:keys});
+        fill($('follow-up-menu'), how('queue', t('Queue'), t('it is sent when this turn ends'), '↵'),
+            how('interrupt', t('Interrupt and send'), t('the turn stops here'), '⌘↵'));
+    }
     // Model settings. A choice between off and on is a switch; the SSD
     // streaming field is a switch with the cache budget beside it, since its
     // zero means "off" and every other value is a size. Sections follow what
@@ -3141,7 +3430,7 @@
         $('tuning-save').disabled=true;
         post('openTuning',{model});
     }
-    button('tune',()=>{ if(!dialog.open) dialog.showModal(); requestTuning($('model').value); });
+    button('tune',()=>{ if(!dialog.open) dialog.showModal(); requestTuning(chipModel()); });
     button('tuning-close',closeTuning);
     button('tuning-cancel',closeTuning);
     dialog.addEventListener('cancel',e=>{ e.preventDefault(); closeTuning(); });
@@ -3225,7 +3514,6 @@
         $('tuning-note').textContent=data.model==='mistral'?t('Mistral 5 Nano includes vision and MTP. SSD streaming is optional; lower the context or enable streaming if memory pressure is high.'):data.model==='deepseek'?t('DeepSeek V4 Flash 0731 requires resident weights for DSpark. Disable SSD streaming only if the model and support GGUF fit in RAM. V4.1 supports DSpark with SSD streaming.'):t('On a 64 GB Mac, a 32K context with MTP and without image input is what fits in memory. For pictures or a longer context, turn on SSD streaming and turn MTP off.');
         refreshTuning();
     }
-    button('start', () => requestStart($('model').value));
     button('search-chat',()=>post('searchChat'));
     button('review-all',()=>post('diff',{path:'*'}));
     button('thread-lines',()=>post('diff',{path:'*'}));
@@ -3238,15 +3526,14 @@
     button('implement-plan',()=>post('implementPlan'));
     button('check-setup',()=>post('checkSetup'));
     button('send',()=>send());
-    button('queue-follow-up',()=>send('queue'));
-    button('interrupt-follow-up',()=>send('interrupt'));
+    button('follow-up-send',()=>send());
     button('interrupt',()=>post('interrupt'));
     for (const id of ['fresh','voice']) button(id,()=>post(id));
     // The + button hands the ask to the host, which answers with the files of
     // its own dialog. The room the message still has goes with the ask, so the
     // host cuts the list where the message runs out of place and says so.
     button('files', () => post('files', { room: Math.max(0, PER_MESSAGE - attachments.length) }));
-    button('native', () => post('native',{model:$('model').value}));
+    button('native', () => post('native',{model:chipModel()}));
     for (const id of ['attach','logs','status','clear','stop','restart']) button(id, () => post(id));
 
     // Pasting and dropping. A screenshot from the clipboard has no path the
@@ -3408,6 +3695,7 @@
                 const previousTop = conversation.scrollTop;
                 const atEnd = data.scrollToEnd || nearEnd();
                 resetMessages();
+                profiles = data.profiles || {};
                 activity = data.activity || undefined;
                 applyState(data.state,data.model);
                 setActivity(activity);
@@ -3429,8 +3717,10 @@
             }
             case 'tuning': populateTuning(data);break;
             case 'tuningSaved': tuningFields=[]; if(dialog.open)dialog.close();notice(t('Settings saved for ')+names[data.model]+t('. Changes take effect at the next start.'));break;
-            case 'launchSettled': requestedModel=undefined;refreshControls();break;
+            case 'launchSettled': requestedModel=undefined;refreshControls();sendWaiting();break;
+            case 'openMenu': showMenu(data.menu, true);break;
             case 'state':
+                if (data.profiles) profiles = data.profiles;
                 applyState(data.state,data.model);
                 if (!['busy','loading'].includes(state.phase)) { finishLast(); requestFollow(); }
                 break;

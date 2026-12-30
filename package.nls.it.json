@@ -48,7 +48,7 @@
   "walkthrough.companion.title": "Compila l’agente companion (consigliato)",
   "walkthrough.companion.description": "Aggiunge interruzione del turno, messaggi in coda, modalità Lettura e Piano, snapshot di sessione e attività in tempo reale.\n[Leggi le istruzioni](https://github.com/GiuseppeScottoLavina/proxima-code/blob/HEAD/docs/manual.md#enable-cancellation-of-a-single-turn)",
   "walkthrough.open.title": "Inizia a chattare",
-  "walkthrough.open.description": "Apri la chat, scegli un modello e premi ▶. Quando vedi Pronto, scrivi un prompt.\n[Apri chat](command:proxima.open)",
+  "walkthrough.open.description": "Apri la chat, scegli un modello nella barra sopra il messaggio e invia un prompt: Proxima avvia il modello.\n[Apri chat](command:proxima.open)",
   "commitTurn.title": "Comita le modifiche del turno",
   "rewind.title": "Riavvolgi la chat",
   "sessionMode.title": "Cambia modalità sessione",

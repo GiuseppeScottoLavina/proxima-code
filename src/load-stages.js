@@ -29,18 +29,19 @@ class LoadStages {
 
 // How long the last launches of each model took, kept across windows. The
 // median of five leaves out the one that found the weights already in memory,
-// or the one that found the Mac busy.
+// or the one that found the Mac busy. The speeds each model writes at are kept
+// the same way, under a key of their own.
 class LaunchTimes {
     /** @param {{get(key: string): any, update(key: string, value: any): any}} store */
-    constructor(store) { this.store = store; }
-    all() { const saved = this.store.get('launchTimes'); return saved && typeof saved === 'object' ? saved : {}; }
+    constructor(store, key = 'launchTimes') { this.store = store; this.key = key; }
+    all() { const saved = this.store.get(this.key); return saved && typeof saved === 'object' ? saved : {}; }
     times(model) {
         const list = this.all()[model];
         return Array.isArray(list) ? list.filter(ms => Number.isFinite(ms) && ms > 0) : [];
     }
     add(model, ms) {
         if (!model || !Number.isFinite(ms) || ms <= 0) return;
-        void this.store.update('launchTimes', { ...this.all(), [model]: [...this.times(model), Math.round(ms)].slice(-5) });
+        void this.store.update(this.key, { ...this.all(), [model]: [...this.times(model), Math.round(ms)].slice(-5) });
     }
     /** @returns {number|undefined} */
     usual(model) {

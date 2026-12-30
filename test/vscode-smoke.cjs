@@ -556,10 +556,25 @@ async function run() {
       await call('saveTuning', 'deepseek', { power: 75 });
       await call('prompt', '/clear');
       const retuned = await waitReady('deepseek', timeout, async () => (await call('status', false)).pid !== loadedPid);
+      // The model menu: the open chat goes on with a new process, a setting for
+      // later leaves the process alone, and the other saved settings stay.
+      await saving('before the menu');
+      const menuChat = (await call('status', false)).chatId;
+      await call('quickTuning', 'deepseek', { context: 32768 }, 'apply');
+      const applied = await waitReady('deepseek', timeout, async () => (await call('status', false)).pid !== retuned.pid);
+      assert.equal(applied.chatId, menuChat, 'Apply now keeps the chat');
+      assert.ok((await call('transcript', false)).length > 0, 'and its messages');
+      await call('quickTuning', 'deepseek', { context: 65536 });
+      await delay(300);
+      assert.equal((await call('status', false)).pid, applied.pid, 'a setting for the next chat restarted the model');
+      await call('quickTuning', 'deepseek', { context: 16384 }, 'fresh');
+      const renewed = await waitReady('deepseek', timeout, async () => (await call('status', false)).pid !== applied.pid);
+      assert.notEqual(renewed.chatId, menuChat, 'New chat now opens a new one');
+      record('The model menu applies a setting to the open chat, to a new one or later');
       await call('saveTuning', 'deepseek', {});
       process.env.FAKE_NEW = 'fail';
       await call('prompt', '/clear');
-      const plain = await waitReady('deepseek', timeout, async () => (await call('status', false)).pid !== retuned.pid);
+      const plain = await waitReady('deepseek', timeout, async () => (await call('status', false)).pid !== renewed.pid);
       await call('prompt', '/clear');
       await waitReady('deepseek', timeout, async () => (await call('status', false)).pid !== plain.pid);
       record('A new chat keeps the model loaded, and falls back to a new start');

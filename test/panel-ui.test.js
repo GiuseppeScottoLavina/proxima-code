@@ -443,9 +443,10 @@ test('the chip follows the model the message would go to', { skip }, async () =>
         const blind = () => 'document.querySelector("#attachments .chip")?.dataset.blind || "off"';
         const state = data => `window.dispatchEvent(new MessageEvent('message', { data: { type: 'state', state: ${data} } }))`;
         // Nothing is running and the selector is on Qwen, which has its encoder.
-        const choose = name => `(() => { const select = document.getElementById('model'); select.value = '${name}'; select.dispatchEvent(new Event('change', { bubbles: true })); })()`;
-        await page.evaluate(choose('qwen'));
+        const choose = name => `(() => { if (document.getElementById('model-menu').hidden) document.getElementById('model-chip').click();
+            document.querySelector('#model-menu [data-key=${name}]').click(); document.getElementById('model-chip').click(); })()`;
         await page.evaluate(state(`{ phase: 'stopped', model: 'qwen', visionBy: { qwen: true, deepseek: false } }`));
+        await page.evaluate(choose('qwen'));
         await page.settled();
         const qwen = await page.evaluate(blind());
         // The selector moves to DeepSeek: the next message goes to a model that
@@ -781,8 +782,8 @@ test('a command is a highlighted box, an edit opens on its diff, and Mistral arg
 });
 
 // A prompt that starts with "/" lists the commands the panel runs, from the
-// list the page came with: arrows and Enter pick one, a name typed in full
-// closes the list so that Enter sends it, and the list never leaves the panel.
+// list the page came with: Enter runs the marked one, Tab completes its name,
+// and the list never leaves the panel.
 test('the composer lists the commands for a prompt that starts with a slash', { skip }, async () => {
     const seen = await withPage({ language: 'it', theme: 'dark', width: 280, height: 860 }, async page => {
         // The first sync of the host lands after the composer exists, and can take
@@ -800,71 +801,39 @@ test('the composer lists the commands for a prompt that starts with a slash', { 
         const some = await page.evaluate(list);
         await page.key('ArrowDown'); await page.sleep(30);
         const moved = await page.evaluate(list);
-        await page.key('Enter'); await page.sleep(30);
-        const picked = await page.evaluate(`({ value: document.getElementById('draft').value, hidden: document.getElementById('reference-suggestions').hidden })`);
+        await page.key('Tab'); await page.sleep(30);
+        const completed = await page.evaluate(`document.getElementById('draft').value`);
+        await type('/re'); await page.key('ArrowDown'); await page.key('Enter'); await page.sleep(30);
+        const picked = await page.evaluate(`({ value: document.getElementById('draft').value, hidden: document.getElementById('reference-suggestions').hidden,
+            ran: window.__posted.filter(m => m.type === 'command' || m.type === 'send') })`);
         await type('/status');
         const full = await page.evaluate(list);
+        // What a command does is searched too.
+        await type('/allega');
+        const about = await page.evaluate(list);
         await type('hello /');
         const inside = await page.evaluate(list);
-        return { all, some, moved, picked, full, inside };
+        // The button lists them over a message that is being written, and leaves it.
+        await type('Ciao');
+        await page.evaluate(`document.getElementById('commands').click()`);
+        await page.evaluate(`[...document.querySelectorAll('#reference-suggestions [role=option]')].find(o => o.textContent.startsWith('/context')).click()`);
+        const kept = await page.evaluate(`({ value: document.getElementById('draft').value, menu: !document.getElementById('context-menu').hidden })`);
+        return { all, some, moved, completed, picked, full, about, inside, kept };
     });
     assert.equal(seen.all.hidden, false);
     assert.equal(seen.all.label, 'Comandi');
-    assert.deepEqual(seen.all.names, ['/status', '/diff', '/file', '/commit', '/rewind', '/clear', '/reset', '/help']);
-    assert.equal(seen.all.text, 'Mostra il modello, il suo stato e la cartella del progetto');
+    assert.deepEqual(seen.all.names, ['/clear', '/diff', '/commit', '/rewind', '/file', '/model', '/mode', '/context', '/status', '/reset', '/help']);
+    assert.equal(seen.all.text, 'Apre una chat vuota');
     assert.equal(seen.all.posted, 0, 'the command list asked the host');
     assert.ok(seen.all.left >= 0 && seen.all.right <= seen.all.width + 1, 'the command list leaves the panel');
     assert.deepEqual(seen.some.names, ['/rewind', '/reset']);
     assert.equal(seen.moved.selected, '/reset');
-    assert.deepEqual(seen.picked, { value: '/reset', hidden: true });
-    assert.equal(seen.full.hidden, true, 'a command typed in full keeps the list open, and Enter would not send it');
+    assert.equal(seen.completed, '/reset', 'Tab completes the name');
+    assert.deepEqual(seen.picked, { value: '', hidden: true, ran: [{ type: 'command', name: '/reset' }] }, 'Enter runs the command at once');
+    assert.deepEqual(seen.full.names, ['/status']);
+    assert.deepEqual(seen.about.names, ['/file']);
+    assert.deepEqual(seen.kept, { value: 'Ciao', menu: true });
     assert.equal(seen.inside.hidden, true, 'a slash inside the prompt opened the command list');
-});
-
-// The composer shows the session mode as a pill: icon and name where there is
-// room, the icon alone in a narrow panel, and nothing in the row overflows. It
-// follows the mode the host reports, and a choice goes to the host, which
-// switches (or asks first), so the pill keeps the mode in force until then.
-test('the composer pill shows the session mode and switches it through the host', { skip }, async () => {
-    const rows = [];
-    for (const width of [240, 280, 320, 420, 560]) {
-        rows.push(await withPage({ language: 'it', theme: 'dark', width, height: 860 }, async page => {
-            await page.waitFor('the pill', `document.getElementById('mode-pill').dataset.mode === 'edit'`, 10000);
-            return page.evaluate(`(() => { const row = document.querySelector('.compose-actions'), pill = document.getElementById('mode-pill'),
-                select = document.getElementById('mode-pill-select'), model = document.getElementById('model');
-                return { width: ${width}, pill: pill.getBoundingClientRect().width, textColor: getComputedStyle(select).color,
-                    icon: pill.checkVisibility() && !!pill.querySelector('.mode-icon svg'), model: model.getBoundingClientRect().width,
-                    overflow: row.scrollWidth > row.clientWidth + 1,
-                    right: Math.max(...[...row.children].map(c => c.getBoundingClientRect().right)), rowRight: row.getBoundingClientRect().right }; })()`);
-        }));
-    }
-    for (const row of rows) {
-        assert.equal(row.overflow, false, row.width + 'px: the composer row overflows');
-        assert.ok(row.right <= row.rowRight + 1, row.width + 'px: a control leaves the composer row');
-        assert.ok(row.model >= 40, row.width + 'px: the model selector lost its room (' + row.model + ')');
-    }
-    // Three stages: hidden in the narrowest panel (the menu still has the mode),
-    // then the icon alone, then icon and name. The model's name has the room
-    // first, so the mode's name waits for a wide panel.
-    assert.deepEqual(rows.map(row => row.icon), [false, true, true, true, true], 'the pill is not where the room allows it');
-    assert.deepEqual(rows.slice(1).map(row => row.textColor === 'rgba(0, 0, 0, 0)'), [true, true, true, false], 'the name shows only where there is room');
-    assert.ok(rows[4].pill > rows[1].pill + 20, 'the wide pill is not wider than the icon alone');
-    assert.ok(rows[3].model >= 110, 'the model name is cut in a 420 px panel (' + rows[3].model + ')');
-    const seen = await withPage({ language: 'it', theme: 'dark', width: 420, height: 860 }, async page => {
-        await page.waitFor('the pill', `document.getElementById('mode-pill').dataset.mode === 'edit'`, 10000);
-        await page.evaluate(`window.dispatchEvent(new MessageEvent('message', { data: { type: 'state', state: { phase: 'ready', model: 'deepseek', selectedMode: 'plan' } } }))`);
-        await page.sleep(60);
-        const followed = await page.evaluate(`({ mode: document.getElementById('mode-pill').dataset.mode, value: document.getElementById('mode-pill-select').value,
-            menu: document.getElementById('session-mode').value, title: document.getElementById('mode-pill').title })`);
-        await page.evaluate(`(() => { window.__posted = []; const s = document.getElementById('mode-pill-select'); s.value = 'full'; s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
-        await page.sleep(30);
-        const asked = await page.evaluate(`({ posted: window.__posted.filter(m => m.type === 'sessionMode'), value: document.getElementById('mode-pill-select').value })`);
-        return { followed, asked };
-    });
-    assert.deepEqual(seen.followed, { mode: 'plan', value: 'plan', menu: 'plan', title: 'Modalità sessione: Piano' });
-    assert.equal(seen.asked.posted.length, 1);
-    assert.equal(seen.asked.posted[0].value, 'full');
-    assert.equal(seen.asked.value, 'plan', 'the pill shows a mode the host has not switched to yet');
 });
 
 // What only the extension knows goes into the reply as events and comes back
@@ -975,7 +944,7 @@ test('finished reasoning folds when long and opens with Show more', { skip }, as
     const E = event => '\x1b]7770;' + event + '\x07';
     const paragraph = 'First I need to see how exportRecords picks a format, then add a branch before the CSV one.\n\n';
     const seen = await withPage({ language: 'en', theme: 'dark', width: 360, height: 900 }, async page => {
-        await page.waitFor('the panel', `document.getElementById('mode-pill').dataset.mode === 'edit'`, 10000);
+        await page.waitFor('the panel', `document.getElementById('mode-chip').dataset.mode === 'edit'`, 10000);
         const reply = text => E('events') + E('think') + text + E('/think') + 'The answer.';
         const sync = { type: 'sync', configured: true, scrollToEnd: false, dynamicRendering: true, maxResponseCharacters: 0, model: 'deepseek', partial: false,
             state: { phase: 'ready', model: 'deepseek', mode: 'edit', selectedMode: 'edit', cwd: '/x' }, activity: { kind: 'idle' }, changes: [],
@@ -1019,7 +988,7 @@ test('long command output opens in place or in an editor', { skip }, async () =>
     const E = event => '\x1b]7770;' + event + '\x07';
     const lines = Array.from({ length: 200 }, (_, i) => 'line ' + (i + 1)).join('\n') + '\n';
     const seen = await withPage({ language: 'en', theme: 'dark', width: 360, height: 900 }, async page => {
-        await page.waitFor('the panel', `document.getElementById('mode-pill').dataset.mode === 'edit'`, 10000);
+        await page.waitFor('the panel', `document.getElementById('mode-chip').dataset.mode === 'edit'`, 10000);
         // The chevron turns only where motion is allowed, and a CI machine reduces it.
         await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
         // As the agent writes a round: the calls first, then each run in order.

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- A new composer, a third shorter: one line for the message and one bar over it with the mode, the model and its reasoning effort, what the model is doing and the context in use. Each opens a menu over the bar that says what a choice allows or costs.
+- Reasoning effort, MTP and Qwen's images are one click away, with the writing speed of each model measured on your Mac.
+- Send starts a stopped model and sends the message when it is ready.
+- Shift+Tab goes through Read, Plan and Edit. During a turn Enter queues the message and Cmd+Enter interrupts the turn.
+- Commands run with one Enter, are found by what they do and have a button of their own. `/model`, `/mode` and `/context` open the menus; `/file` attaches files from your Mac, as its description said.
+- **Choose model file** in the setup sets the file of the profile you picked, not of the one that ran last.
+
 ## 1.3.0
 
 **When you update, rebuild the companion agent** as the manual describes: most of what follows needs it. An older agent keeps working as before.
