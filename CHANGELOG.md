@@ -6,6 +6,7 @@
 - Reasoning effort, MTP and Qwen's images are one click away, with the writing speed of each model measured on your Mac.
 - Send starts a stopped model and sends the message when it is ready.
 - Shift+Tab goes through Read, Plan and Edit. During a turn Enter queues the message and Cmd+Enter interrupts the turn.
+- **Summarize now** in the context menu, or `/compact`, makes room in the context without waiting until it is full. It needs the companion agent of this version. A message written meanwhile is sent when the summary ends.
 - Commands run with one Enter, are found by what they do and have a button of their own. `/model`, `/mode` and `/context` open the menus; `/file` attaches files from your Mac, as its description said.
 - **Choose model file** in the setup sets the file of the profile you picked, not of the one that ran last.
 

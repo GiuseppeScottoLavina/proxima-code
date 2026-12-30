@@ -97,6 +97,8 @@ function activate(context) {
     let launchSignature = '', running;
     // Since when a new chat is opening in the model that is already loaded.
     let openingSince = 0;
+    // Since when the agent summarizes the chat on request, and whether it was stopped.
+    let compacting;
     const historyDir=context.storageUri && path.join(context.storageUri.fsPath,'history');
     // A pasted file has no path the webview could know, so its bytes are written
     // here: a folder of the extension, outside the project, where a name from
@@ -369,6 +371,7 @@ function activate(context) {
         if (turn && !turn.finishing && turn.stopping && phase==='busy') return {kind:'stopping', since:turn.stopping, turnStarted:activity.stats.started};
         if (turn && !turn.finishing && activity.current) return {...activity.current, turnStarted:activity.stats.started};
         if (turn?.finishing) return {kind:'finalizing', since:turn.finalizingWall};
+        if (compacting) return {kind:compacting.stopped ? 'stopping' : 'compacting', since:compacting.stopped || compacting.since};
         if (openingSince) return {kind:savingSince ? 'saving' : 'opening', since:savingSince || openingSince};
         if (savingSince && phase==='ready') return {kind:'saving', since:savingSince, summary:lastSummary};
         if (phase==='ready' && lastSummary) return {kind:'idle', summary:lastSummary};
@@ -618,6 +621,14 @@ function activate(context) {
         memory = {sha, count:covered.count, told, usage:lastUsage && {used:lastUsage.used, capacity:lastUsage.capacity}};
         scheduleCheckpoint();
     });
+    session.on('compacted', ({before, after, stopped})=>{
+        log.appendLine('Chat summarized on request: '+before+' to '+after+' tokens in '+Math.round((Date.now()-(compacting?.since || Date.now()))/1000)+' s');
+        if (after===before) { showNotice(t(stopped ? 'Summary stopped. The chat is as it was.' : 'There is nothing to summarize yet.')); return; }
+        // A row of its own in the chat, like the one of a summary during a turn.
+        assistantId = undefined;
+        append('assistant', '\x1b]7770;events\x07\x1b]7770;compacted '+before+' '+after+'\x07');
+        scheduleCheckpoint();
+    });
     session.on('round', round=>{
         if (!activity.round(round)) return;
         // The trace of an older agent can end after the turn it belongs to.
@@ -760,6 +771,7 @@ function activate(context) {
             stopNotice = '';
         }
         // Minutes spent on one long chat say nothing about the usual launch.
+        if (s.phase!=='busy') compacting = undefined;
         if (s.phase==='ready') covered = {chat:chatId, count:messages.length};
         if (s.phase==='ready' && launchWall) { if (!reread) launchTimes.add(s.model, Date.now()-launchWall); void pruneSystemCaches(); }
         if (s.phase!=='loading') { launchWall = 0; reread = undefined; }
@@ -825,6 +837,7 @@ function activate(context) {
         if (capturing) cancelCapture = true;
         if (session.interrupt()) {
             if (turn) { turn.cancelRequested = true; turn.stopping = Date.now(); }
+            if (compacting) compacting.stopped = Date.now();
             publishActivity();
         }
     }
@@ -935,6 +948,16 @@ function activate(context) {
         await stop(); await saveChat();
         emptyChat(); archivedCwd=''; sync();
     }
+    /** Free the context now, without waiting until it is full. */
+    async function compactChat() {
+        await diffTask;
+        const { phase, canCompact } = session.state;
+        if (terminal || phase!=='ready') throw Error(t('The model can summarize the chat when it is ready.'));
+        if (!canCompact) throw Error(t('Rebuild the companion agent to summarize a chat on request.'));
+        compacting = {since:Date.now()};
+        if (!session.compact()) compacting = undefined;
+        publishActivity();
+    }
     let cancelCapture=false;
     async function recordPrompt(text) {
         append('user',text);
@@ -945,7 +968,7 @@ function activate(context) {
         await context.workspaceState.update('promptHistory',promptHistory.slice());
     }
     function validatePrompt(text) {
-        if (typeof text!=='string' || !text.trim() || text.length>256*1024 || /[\0\x03\x1c-\x1f]/.test(text))
+        if (typeof text!=='string' || !text.trim() || text.length>256*1024 || /[\0\x03\x1a\x1c-\x1f]/.test(text))
             throw Error(t('Enter a prompt between 1 and 262,144 characters.'));
     }
     async function followUp(text, interrupt) {
@@ -1679,11 +1702,11 @@ function activate(context) {
             '/status':()=>report(), '/diff':()=>showChanges(), '/file':()=>pickFiles(),
             '/model':()=>post({type:'openMenu',menu:'model'}), '/mode':()=>post({type:'openMenu',menu:'mode'}), '/context':()=>post({type:'openMenu',menu:'context'}),
             '/reset':()=>launch(model,false,true), '/clear':clearChat,
-            '/commit':()=>commitTurn(), '/rewind':()=>rewindChat(),
+            '/compact':compactChat, '/commit':()=>commitTurn(), '/rewind':()=>rewindChat(),
             '/help':()=>append('system',SLASH_COMMANDS.map(([name])=>name).join(' · ')+'. '+t('Use the native terminal for /save and /switch.'))
         };
         if(Object.hasOwn(actions,slash)) { await actions[slash](); post({type:'sent',text}); return; }
-        if(/^\/(compact|connect|local|save|list|quit|exit|new|power|think|steer|hints|loop-escaping|switch|del|strip|history)(?:\s|$)/.test(slash)) {
+        if(/^\/(connect|local|save|list|quit|exit|new|power|think|steer|hints|loop-escaping|switch|del|strip|history)(?:\s|$)/.test(slash)) {
             showNotice(t('This command requires the terminal UI. Choose New native terminal to open an interactive session.')); return;
         }
         return send(text);

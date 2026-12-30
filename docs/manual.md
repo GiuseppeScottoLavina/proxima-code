@@ -104,7 +104,7 @@ The composer is one line of text and one line over it. The bar shows, from the l
 
 - **Mode** lists the four modes with what each allows.
 - **Model** lists the profiles with their context and the speed measured on your Mac over the last five replies long enough to tell. A change says what it costs before you apply it. With the model stopped, a choice is saved at once. With the model running, **From the next chat** only saves it. **Apply now** restarts the model and keeps the chat. A chat keeps the reasoning effort it began with, so a new effort offers **New chat now**. Another profile starts in a new chat, and the open one stays in the history. On a Mac with 64 GB or less, **Images** for Qwen also turns on SSD streaming and turns off MTP, since the encoder does not fit beside the weights.
-- **Context** shows the tokens in use.
+- **Context** shows the tokens in use. The agent summarizes the older turns by itself when the context is full. **Summarize now** does it earlier, for example before a new task in the same chat: the messages stay in the panel, the model keeps their summary. **Stop** leaves the chat as it was. A message written meanwhile is sent when the summary ends.
 
 Send works with the model stopped too: it starts the model and sends the message when it is ready. Press the button again, or go on writing, to keep the message in the composer.
 
@@ -118,6 +118,7 @@ Type `/`, or press the **/** button. The list searches the names and what the co
 | `/diff` | Choose a changed file from the last turn, or review all changes |
 | `/file` | Attach files from your Mac |
 | `/model`, `/mode`, `/context` | Open that menu of the bar |
+| `/compact` | Summarize the older turns now, to free the context |
 | `/commit` | Commit the files from the last turn, using the prompt as the message |
 | `/rewind` | Take the files back to the start of any turn in this chat |
 | `/clear` | Start an empty chat; the model forgets the one before and stays loaded |

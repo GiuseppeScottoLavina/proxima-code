@@ -211,6 +211,26 @@ test('the menus answer the keyboard, and only one is open', { skip }, async () =
     });
 });
 
+test('the chat is summarized on request, and a message written meanwhile waits', { skip }, async () => {
+    await open(420, async ({ page, state, type, click, posted }) => {
+        const button = () => page.evaluate(`(b => b && { text: b.textContent, disabled: b.disabled })(document.querySelector('#context-menu [data-key=compact]') || null)`);
+        await click('#context-meter');
+        assert.equal(await button(), null, 'an agent that cannot do it');
+        await state({ ...ready, canCompact: true });
+        assert.deepEqual(await button(), { text: 'Riassumi ora', disabled: false });
+        await click('#context-menu [data-key=compact]');
+        assert.deepEqual(await posted(), [{ type: 'command', name: '/compact' }]);
+        await state({ ...busy, canCompact: true, compacting: true });
+        await type('Poi i test');
+        const seen = await page.evaluate(`({ queue: document.getElementById('follow-up').checkVisibility(), stop: document.getElementById('interrupt').checkVisibility(), apart: document.getElementById('send').getBoundingClientRect().left - document.getElementById('interrupt').getBoundingClientRect().right >= 6, send: document.getElementById('send').title })`);
+        assert.deepEqual(seen, { queue: false, stop: true, apart: true, send: 'Invia dopo il riassunto' });
+        await page.key('Enter');
+        assert.deepEqual(await posted(), [], 'the message went to a model that is summarizing');
+        await state({ ...ready, canCompact: true });
+        assert.deepEqual((await posted()).map(m => m.type + ' ' + m.text), ['send Poi i test']);
+    });
+});
+
 test('at work the box keeps its gradient edge, and nothing in the bar moves', { skip }, async () => {
     await open(420, async ({ page, send, state }) => {
         await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });

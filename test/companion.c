@@ -552,6 +552,24 @@ static void check_new_chat(agent_worker *w) {
     expect(run_json(w, "list", "{\"path\":\".\"}"), "edit.py", note);
 }
 
+/* A summary on request: the agent is at work from the moment it is asked, so it
+ * cannot say that it is ready before the worker begins. */
+static void check_compact(agent_worker *w) {
+    const bool initialized = w->initialized, activity = w->user_activity;
+    const agent_worker_state state = w->status.state;
+    w->initialized = true;
+    w->status.state = AGENT_WORKER_IDLE;
+    w->user_activity = false;
+    agent_panel_compact(w);
+    AGENT_TEST_ASSERT(worker_is_idle(w) && !w->compact_requested); /* Nothing was said yet. */
+    w->user_activity = true;
+    agent_panel_compact(w);
+    AGENT_TEST_ASSERT(!worker_is_idle(w) && worker_take_compact_requested(w));
+    w->initialized = initialized;
+    w->user_activity = activity;
+    w->status.state = state;
+}
+
 /* Markers are whole lines, also the longest one. */
 static void check_round_marker(void) {
     said_start();
@@ -674,6 +692,7 @@ int main(void) {
     check_saved_chat(&w);
     check_image_state(&w);
     check_new_chat(&w);
+    check_compact(&w);
     mistral = false;
     agent_panel_files_init(&w);
     AGENT_TEST_ASSERT(!agent_panel_files.dir); /* Only Mistral has these files. */

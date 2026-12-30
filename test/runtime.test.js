@@ -39,6 +39,7 @@ if (process.env.PROXIMA_RESTORE_SHA) {
     ? '+PROXIMA_RESTORED\n' : '+PROXIMA_RESTORE_FAILED\n');
 }
 if (process.env.FAKE_NEW) stderr.write('+PROXIMA_NEW_SUPPORTED\n+PROXIMA_ROUNDS_SUPPORTED\n+PROXIMA_CHUNK 2048\n');
+if (process.env.FAKE_COMPACT) stderr.write('+PROXIMA_COMPACT_SUPPORTED\n');
 if (args.includes('--trace')) {
   // The context trace the panel reads for its ring, written on fd 3.
   const fs = require('node:fs');
@@ -53,6 +54,12 @@ process.stdin.on('data', text => {
   if (text.includes('\x1d')) { stderr.write('submit-now\n'); text = text.replace(/\x1d/g, ''); }
   if (text.includes('\x03')) {
     stderr.write(WAITING+'\n+PROXIMA_CANCEL_ACK\n'+WAITING+'\n');
+    return;
+  }
+  if (text === '\x1a') {
+    if (process.env.FAKE_COMPACT === 'slow') return;
+    stderr.write('+PROXIMA_PREFILL 900 6000 700\n+PROXIMA_COMPACTED 6000 ');
+    setTimeout(() => stderr.write(process.env.FAKE_COMPACT + '\n' + WAITING + '\n'), 15);
     return;
   }
   if (text === '\x1c') {
@@ -339,6 +346,32 @@ test('a new chat that cannot open says so and never hangs', async t => {
   const waiting = session.newChat();
   await session.stop();
   assert.equal(await waiting,false,'a stop ends the wait');
+});
+
+test('a summary on request keeps the session busy until it is done', async t => {
+  const {session,dir,cwd} = await setup(t);
+  const seen = [];
+  session.on('compacted',value=>seen.push([session.state.phase,value]));
+  const start = async env => { await session.start({model:'qwen',launcherDir:dir,cwd,env}); return stateWhen(session,s=>s.phase==='ready'); };
+  assert.equal((await start({})).canCompact,false);
+  assert.equal(session.compact(),false,'an agent without the command');
+  assert.equal(session.state.phase,'ready');
+  const {pid} = await start({FAKE_COMPACT:'800'});
+  assert.equal(session.compact(),true);
+  assert.deepEqual([session.state.phase,session.state.compacting],['busy',true]);
+  assert.equal(session.compact(),false);
+  assert.throws(()=>session.send('too early'),/ready/);
+  assert.throws(()=>session.enqueue('too early'),/queued prompt/);
+  const after = await stateWhen(session,s=>s.phase==='ready');
+  assert.deepEqual([after.pid,after.compacting],[pid,false]);
+  assert.deepEqual(seen.splice(0),[['busy',{before:6000,after:800,stopped:false}]]);
+  // Stopped: whatever the agent says next, the chat goes on.
+  await start({FAKE_COMPACT:'slow'});
+  assert.equal(session.compact(),true);
+  assert.equal(session.interrupt(),true);
+  assert.equal((await stateWhen(session,s=>s.phase==='ready')).compacting,false);
+  session.send('after');
+  await stateWhen(session,s=>s.phase==='ready');
 });
 
 test('rounds arrive before the end of the turn, whole', async t => {

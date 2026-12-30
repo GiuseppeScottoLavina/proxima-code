@@ -15,6 +15,7 @@ const SLASH_COMMANDS = Object.freeze([
     ['/model', 'Choose the model and how much it reasons', 'model'],
     ['/mode', 'Choose what Proxima may do', 'mode'],
     ['/context', 'See how much context is left', 'context'],
+    ['/compact', 'Summarize the chat to free its context'],
     ['/status', 'Show the model, its state and the project folder'],
     ['/reset', 'Close this session and restart the model'],
     ['/help', 'List the commands']

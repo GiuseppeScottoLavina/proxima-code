@@ -92,6 +92,7 @@ function fakeAgent() {
   marker('+PROXIMA_MODE_SUPPORTED');
   // A new chat without a new process, for an agent that knows how.
   if (process.env.FAKE_NEW) marker('+PROXIMA_NEW_SUPPORTED');
+  if (process.env.FAKE_NEW) marker('+PROXIMA_COMPACT_SUPPORTED');
   // The panel hands back the sha of a session it saved. Whether the engine has
   // it is what decides the context the ring may show, so a test can ask for the
   // restore to fail.
@@ -159,6 +160,7 @@ function fakeAgent() {
         ready();
         continue;
       }
+      if (char === '\x1a') { marker('+PROXIMA_COMPACTED 6420 910'); ready(); continue; }
       if (char === '\x1c') { marker(process.env.FAKE_NEW === 'fail' ? '+PROXIMA_NEW_FAILED' : '+PROXIMA_NEW'); ready(); continue; }
       // Submit and the approval answers are control bytes with no text in them.
       if (char === '\x1e' || char === '\x1f') fs.appendFileSync('smoke-answers.txt', char === '\x1f' ? 'y' : 'n');
@@ -507,8 +509,8 @@ async function run() {
       assert.notEqual((await call('status', false)).usage?.used, 6420, 'the saved chat did not keep it either');
       delete process.env.FAKE_RESTORE;
 
-      // /compact in the composer is the terminal's own command: the panel says
-      // so, and the line never reaches the model.
+      // /compact asks the agent, and the line never reaches the model. An agent
+      // that cannot do it leaves the chat as it is.
       await call('selectModel', 'deepseek');
       await waitReady('deepseek', timeout);
       clearLog();
@@ -518,7 +520,7 @@ async function run() {
       assert.ok(!promptLog().includes('/compact'), 'the model was not given /compact');
       assert.equal((await call('status', false)).turns, compactTurns, 'no turn started for /compact');
       delete process.env.FAKE_SHA;
-      record('A chat keeps the context of its session, and /compact stays in the terminal');
+      record('A chat keeps the context of its session, and an older agent leaves /compact alone');
 
       // An agent that can empty its session opens a new chat without loading
       // the model again, and knows nothing of the chat before.
@@ -539,6 +541,11 @@ async function run() {
       };
       await saving('before the new chat');
       await delay(200);
+      const beforeSummary = await call('status', false), said = (await call('transcript', false)).length;
+      await call('prompt', '/compact');
+      const summarized = await waitReady('deepseek', timeout, async () => (await call('transcript', false)).length === said + 1);
+      assert.deepEqual([summarized.pid, summarized.chatId, summarized.turns], [loadedPid, beforeSummary.chatId, beforeSummary.turns], 'a summary is not a turn, and keeps the chat');
+      assert.ok(!promptLog().includes('/compact'), 'the model was not given /compact');
       const emptiedChat = (await call('status', false)).chatId;
       await call('prompt', '/clear');
       const inPlace = await waitReady('deepseek', timeout);

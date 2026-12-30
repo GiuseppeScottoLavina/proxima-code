@@ -1153,25 +1153,26 @@
         $('history').hidden = processing;
         if (processing && !$('history-pop').hidden) closeHistory();
         const hasDraft = Boolean(draft.value.trim() || attachments.some(item => item.path));
-        const canFollowUp = state.phase==='busy' && !state.pending && !state.queued && !state.followUpPending && sentDraft===null && hasDraft && !saving;
+        const canFollowUp = state.phase==='busy' && !state.compacting && !state.pending && !state.queued && !state.followUpPending && sentDraft===null && hasDraft && !saving;
         followUpWays = canFollowUp ? [state.canQueue && 'queue', state.canCancel && 'interrupt'].filter(Boolean) : [];
         $('follow-up').hidden = !followUpWays.length;
         $('follow-up-more').hidden = followUpWays.length < 2;
         $('follow-up-send').textContent = followUpWays[0]==='interrupt' ? t('Send now') : t('Queue');
         $('follow-up-send').title = followUpWays[0]==='interrupt' ? t('Interrupt and send') + ' (↵)' : t('It is sent when this turn ends') + ' (↵)';
         if (openMenu==='follow-up' && followUpWays.length < 2) closeMenu();
-        $('send').hidden=runningTurn;
+        // A message written during a summary waits for it, like for a model that loads.
+        $('send').hidden=runningTurn && !(state.compacting && hasDraft);
         $('interrupt').hidden=!runningTurn;
         $('interrupt').disabled=state.phase==='busy' && !state.canCancel;
         $('interrupt').title=$('interrupt').disabled?t('This executable does not support interrupting a single turn'):t('Interrupt this turn');
         // A stopped model starts and then gets the message; one that is still
         // loading gets it as soon as it is ready.
-        const starts = !!requestedModel || ['stopped','error','loading'].includes(state.phase);
+        const starts = !!requestedModel || ['stopped','error','loading'].includes(state.phase), waits = starts || !!state.compacting;
         const missing = !active() && (!setup.agent || setup.models[preferred || configured] === false);
-        $('send').disabled = !hasDraft || !!saving || !!state.pending || sentDraft !== null || missing || (state.phase !== 'ready' && !starts);
+        $('send').disabled = !hasDraft || !!saving || !!state.pending || sentDraft !== null || missing || (state.phase !== 'ready' && !waits);
         $('send').setAttribute('aria-pressed', String(waiting));
         $('send').innerHTML = waiting ? CLOCK : ARROW;
-        $('send').title = waiting ? t('It is sent when the model is ready. Press to keep it here.') : starts ? t('Start the model and send') : t('Send');
+        $('send').title = waiting ? t('It is sent when the model is ready. Press to keep it here.') : state.compacting ? t('Send after the summary') : starts ? t('Start the model and send') : t('Send');
         $('send').setAttribute('aria-label', $('send').title);
         // The buttons are in place now, and the text has what they leave.
         resizeDraft();
@@ -2254,7 +2255,9 @@
         let icon, text, state, tip = '';
         if (kind === 'interrupted') { icon = 'stop'; text = t('Turn interrupted'); state = 'interrupted'; }
         else if (kind === 'compacted') { icon = 'fold'; text = t('Context compacted'); state = 'done';
-            tip = t('The context was close to full: the agent summarized the older turns and went on.'); }
+            tip = t('The context was close to full: the agent summarized the older turns and went on.');
+            // Asked for by the user: how much room it made.
+            if (subject) { text += ': ' + num(Number(subject)) + ' → ' + num(Number(rest[0])) + ' ' + t('tokens'); tip = t('The agent summarized the older turns, as you asked. Every message is still here.'); } }
         else if (kind === 'loop') { icon = 'warn'; text = t('Repeated reasoning stopped'); state = 'done';
             tip = t('The model was writing the same passage again and again. The agent closed its reasoning and let it go on.'); }
         else if (kind === 'loop-round') { icon = 'warn'; text = t('Same steps repeated'); state = 'done';
@@ -2284,7 +2287,7 @@
         if (!record.assistant) return;
         let match;
         if (event === 'events') { record.events = true; return; }
-        if (event === 'interrupted' || event === 'compacted' || /^loop(-round|-stop)?$/.test(event) || /^(allowed|denied) [a-z][a-z0-9.-]{0,47}( |$)/.test(event)) { metaRow(record, event); return; }
+        if (event === 'interrupted' || /^compacted(?: \d+ \d+)?$/.test(event) || /^loop(-round|-stop)?$/.test(event) || /^(allowed|denied) [a-z][a-z0-9.-]{0,47}( |$)/.test(event)) { metaRow(record, event); return; }
         if (event === 'think-tool') {
             endIgnoredCall(record);
             const row = el('div','ignored-call');
@@ -3360,6 +3363,8 @@
         const bar = u && el('div','menu-gauge');
         if (bar) { const part = el('i'); part.style.width = percent + '%'; bar.dataset.level = percent>=90 ? 'high' : percent>=70 ? 'mid' : 'low'; bar.append(part); }
         fill($('context-menu'), head, bar, menuFoot(t('When it fills up, the agent summarizes the chat by itself and goes on.'),
+            active() && state.canCompact && menuButton('compact', t('Summarize now'), () => { closeMenu(true); post('command',{name:'/compact'}); },
+                {disabled:state.phase!=='ready' || !!state.pending}),
             menuButton('fresh', t('New chat'), () => { closeMenu(true); post('fresh'); }, {disabled:modeLocked()})));
     }
 

@@ -81,6 +81,8 @@ replace('            if (input.len != old_len) {', '''
                         panel_submit_now = true;
                     } else if (byte == 0x1c && panel_sessions) {
                         panel_new_chat = true;
+                    } else if (byte == 0x1a && panel_sessions) {
+                        panel_compact = true;
                     } else {
                         input.ptr[write_pos++] = input.ptr[i];
                     }
@@ -96,6 +98,14 @@ replace('            if (input.len != old_len) {', '''
                 agent_noninteractive_marker(ready && agent_panel_new_chat(&worker, panel_cadence >= 0) ?
                                             "+PROXIMA_NEW" : "+PROXIMA_NEW_FAILED");
                 panel_turns_since_save = 0;
+                waiting_announced = false;
+            }
+            if (panel_compact) {
+                /* The answer comes when the worker is idle again. */
+                panel_compact = false;
+                panel_compacting = worker.transcript.len;
+                if (initialized && worker_is_idle(&worker) && !queue.len && !input.len && !stdin_eof && !approval_pending)
+                    agent_panel_compact(&worker);
                 waiting_announced = false;
             }
             if (input.len != old_len) {''')
@@ -159,7 +169,29 @@ static bool agent_panel_new_chat(agent_worker *w, bool save) {
     return true;
 }
 
+/* The chat summarized now, as the engine does by itself when its context is
+ * full. The state changes here and not when the worker wakes up: until then an
+ * idle agent would say that it is ready. */
+static void agent_panel_compact(agent_worker *w) {
+    if (!agent_worker_has_user_session(w)) return;
+    pthread_mutex_lock(&w->mu);
+    w->status.state = AGENT_WORKER_COMPACTING;
+    w->compact_requested = true;
+    pthread_cond_signal(&w->cond);
+    agent_wake_locked(w);
+    pthread_mutex_unlock(&w->mu);
+}
+
 static int run_agent_non_interactive(ds4_engine *engine, agent_config *cfg) {""")
+# A summary asked for by the panel that fails leaves the chat as it was. The
+# stock agent ends on it, which is right only when a turn needs the room.
+replace('        agent_set_error(w, err[0] ? err : "context compaction failed");',
+        """        if (getenv("PROXIMA_SESSIONS")) {
+            fprintf(stderr, "ds4-agent: context compaction failed: %s\\n", err);
+            agent_set_status(w, AGENT_WORKER_IDLE);
+            return;
+        }
+        agent_set_error(w, err[0] ? err : "context compaction failed");""")
 replace('    bool one_shot_submitted = false;',
         """    const bool panel_sessions = !one_shot && getenv("PROXIMA_SESSIONS") != NULL;
     const char *panel_cadence_value = getenv("PROXIMA_SNAPSHOT_CADENCE");
@@ -169,6 +201,8 @@ replace('    bool one_shot_submitted = false;',
     bool approval_pending = false;
     bool panel_submit_now = false;
     bool panel_new_chat = false;
+    bool panel_compact = false;
+    int panel_compacting = -1; /* Tokens in the chat when its summary was asked for. */
     const char *approval_protocol = getenv("PROXIMA_APPROVALS");
     const bool structured_approvals = approval_protocol && !strcmp(approval_protocol, "1");
     if (panel_sessions) {
@@ -177,6 +211,7 @@ replace('    bool one_shot_submitted = false;',
         agent_noninteractive_marker("+PROXIMA_EVENTS_SUPPORTED");
         agent_noninteractive_marker("+PROXIMA_SUBMIT_SUPPORTED");
         agent_noninteractive_marker("+PROXIMA_NEW_SUPPORTED");
+        agent_noninteractive_marker("+PROXIMA_COMPACT_SUPPORTED");
         agent_noninteractive_marker("+PROXIMA_ROUNDS_SUPPORTED");
         agent_panel_files_init(&worker);
     }
@@ -202,7 +237,13 @@ replace('        if (one_shot && !one_shot_submitted && initialized) {',
 
         if (one_shot && !one_shot_submitted && initialized) {""")
 replace('            agent_noninteractive_marker("+DWARFSTAR_WAITING");',
-        """            agent_noninteractive_marker("+DWARFSTAR_WAITING");
+        """            if (panel_compacting >= 0) {
+                char compacted[64];
+                snprintf(compacted, sizeof(compacted), "+PROXIMA_COMPACTED %d %d", panel_compacting, worker.transcript.len);
+                agent_noninteractive_marker(compacted);
+                panel_compacting = -1;
+            }
+            agent_noninteractive_marker("+DWARFSTAR_WAITING");
             /* Announce readiness first: the snapshot is written while the user
              * types, and a prompt sent meanwhile waits in the pipe. */
             agent_status status = {0};

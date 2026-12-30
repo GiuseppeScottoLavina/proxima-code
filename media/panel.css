@@ -703,6 +703,7 @@ body.vscode-light .brand-star{fill:#ef5a36}body.vscode-light .brand-planet{fill:
 @container compose (max-width: 340px) { .compose-chip .effort, .stat.rest .label, #turn-stats .stat.now:not(:only-child) > .glyph, #turn-stats .stat.now ~ .stat:not(.warn) { display: none; } .compose-chip { padding: 0 6px; } .menu-set.wrap { flex-wrap: wrap; padding-bottom: 5px; } .menu-set.wrap .segments { width: 100%; } .menu-set.wrap .segments button { flex: 1; } }
 @container compose (max-width: 240px) { #mode-chip :is(.long, .short), #mode-chip:not([data-mode=full]) .long { display: none; } .compose-chip { gap: 3px; padding: 0 4px; } }
 #follow-up { display: flex; flex: none; margin-inline-start: 6px; }
+#interrupt:not([hidden]) ~ #send { margin-inline-start: 6px; }
 #follow-up > button { min-width: 0; padding: 0 10px; border-radius: var(--radius-md); background: var(--vscode-foreground); color: var(--vscode-sideBar-background); font-size: var(--text-sm); font-weight: 600; }
 #follow-up > button:hover:enabled, #follow-up > button[aria-expanded=true] { background: color-mix(in srgb, var(--vscode-foreground) 88%, var(--vscode-sideBar-background)); color: var(--vscode-sideBar-background); }
 #follow-up:has(#follow-up-more:not([hidden])) > #follow-up-send { border-start-end-radius: 0; border-end-end-radius: 0; }

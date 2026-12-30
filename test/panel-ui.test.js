@@ -822,7 +822,7 @@ test('the composer lists the commands for a prompt that starts with a slash', { 
     });
     assert.equal(seen.all.hidden, false);
     assert.equal(seen.all.label, 'Comandi');
-    assert.deepEqual(seen.all.names, ['/clear', '/diff', '/commit', '/rewind', '/file', '/model', '/mode', '/context', '/status', '/reset', '/help']);
+    assert.deepEqual(seen.all.names, ['/clear', '/diff', '/commit', '/rewind', '/file', '/model', '/mode', '/context', '/compact', '/status', '/reset', '/help']);
     assert.equal(seen.all.text, 'Apre una chat vuota');
     assert.equal(seen.all.posted, 0, 'the command list asked the host');
     assert.ok(seen.all.left >= 0 && seen.all.right <= seen.all.width + 1, 'the command list leaves the panel');
@@ -844,7 +844,7 @@ test('interruption, compaction and permissions are rows of the flow', { skip }, 
         '🛠️ Reading src/a.js 1:200...\n\x1b]7770;run 1 read\x07\x1b]7770;done 1 b=4 read=1-1\x07' +
         '🛠️ Reading src/b.js 1:200...\n\x1b]7770;run 1 read\x07\x1b]7770;done 1 b=4 read=1-1\x07' +
         '\x1b]7770;loop\x07' + '\x1b]7770;loop-round\x07' + '\x1b]7770;loop-stop\x07' +
-        '\x1b]7770;compacted\x07' +
+        '\x1b]7770;compacted 61204 9310\x07' + '\x1b]7770;compacted\x07' +
         '🛠️ visit https://example.com...\n\x1b]7770;run 1 visit_page\x07\x1b]7770;allowed browser.start by=full\x07page\n\x1b]7770;done 1 b=4\x07' +
         '\x1b]7770;denied browser.start why=expired\x07' +
         '🛠️ $ npm test...\n\x1b]7770;run 1 bash\x07\x1b]7770;done 1 b=0 err why=interrupted\x07\x1b]7770;interrupted\x07';
@@ -858,7 +858,7 @@ test('interruption, compaction and permissions are rows of the flow', { skip }, 
             const m = r.querySelector('.step-mark'), rb = r.getBoundingClientRect(), mb = m.getBoundingClientRect();
             return { left: mb.left - rb.left, first: Math.abs((mb.top + mb.height / 2) - (rb.top + 11)), right: rb.right, color: getComputedStyle(m).backgroundColor };
         })`);
-        await page.evaluate(`(() => { const r = document.querySelector('article[data-message="3"] .meta-row[data-meta=compacted]'); r.tabIndex = -1; r.focus(); })()`);
+        await page.evaluate(`(() => { const r = [...document.querySelectorAll('article[data-message="3"] .meta-row[data-meta=compacted]')].at(-1); r.tabIndex = -1; r.focus(); })()`);
         await page.key('ArrowDown'); await page.sleep(40);
         const next = await page.evaluate(`(() => { const f = document.activeElement; return f.matches('.meta-row') ? 'meta:' + f.dataset.meta : (f.closest('details')?.classList[0] || f.tagName); })()`);
         return { rows, marks, next };
@@ -869,6 +869,7 @@ test('interruption, compaction and permissions are rows of the flow', { skip }, 
         'meta:loop:done:Ragionamento ripetuto interrotto',
         'meta:loop-round:done:Passaggi ripetuti',
         'meta:loop-stop:interrupted:Turno fermato: il modello girava a vuoto',
+        'meta:compacted:done:Contesto compattato: 61.204 → 9310 token',
         'meta:compacted:done:Contesto compattato',
         'tool:done',
         'meta:allowed:done:Consentito: Chrome · Accesso completo',

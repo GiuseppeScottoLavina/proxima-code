@@ -26,6 +26,7 @@ A prompt is the UTF-8 text the panel writes in one call, followed by `\n`. The s
 | Byte | Meaning | Requires |
 | --- | --- | --- |
 | `0x03` | Interrupt the current turn and drop queued prompts | `+PROXIMA_CANCEL_SUPPORTED` |
+| `0x1a` | Summarize the chat now, as the engine does by itself when the context is full. `0x03` stops it and leaves the chat as it was | `+PROXIMA_COMPACT_SUPPORTED`, and the agent idle |
 | `0x1c` | Start an empty chat in the loaded model. The agent saves the current one, stops its background commands and goes back to the system prompt | `+PROXIMA_NEW_SUPPORTED`, and the agent idle |
 | `0x1d` | End the prompt now instead of after 200 ms of quiet | `+PROXIMA_SUBMIT_SUPPORTED` |
 | `0x1f` | Allow the pending permission request | a pending `+PROXIMA_APPROVAL` |
@@ -49,6 +50,8 @@ A marker is a complete line that matches exactly. The reader passes partial line
 | `+PROXIMA_NEW_SUPPORTED` | panel | `0x1c` opens an empty chat without a new process |
 | `+PROXIMA_NEW` | panel | The session is empty again; `WAITING` follows |
 | `+PROXIMA_NEW_FAILED` | panel | The session could not be emptied, or the agent was busy; the panel starts a new process |
+| `+PROXIMA_COMPACT_SUPPORTED` | panel | `0x1a` summarizes the chat on request |
+| `+PROXIMA_COMPACTED <before> <after>` | panel | The answer to `0x1a`, before the `WAITING` that follows: tokens in the chat before and after. The same number twice means that nothing changed: there was nothing to summarize, it was interrupted or it failed |
 | `+PROXIMA_ROUNDS_SUPPORTED` | panel | The agent reports each finished round with the marker below |
 | `+PROXIMA_ROUND <round> <prompt> <cached> <prefill ms> <generated> <generation ms>` | panel | One piece of generated text ended: tokens in the prompt, tokens of it the model still had, time to read the others, tokens written and time to write them. A compaction can cut a round in two pieces; an interrupted prefill reports 0 tokens written. It always comes before the `WAITING` of its turn |
 | `+PROXIMA_CHUNK <tokens>` | panel | The prefill chunk the session really uses, sent once before the first `WAITING` |
@@ -93,7 +96,7 @@ The panel-enabled agent writes events inline on stdout as `ESC ] 7770 ; <event> 
 | `done <n> b=<bytes> [measure]` | That tool call finished; its output was printed in between. `b` is the size of the result the model received. The measure is `err` for a tool error, followed by `why=<reason>` (the first line of the error, at most 48 bytes, which may contain spaces), `read=<first>-<last>` plus `part` for a partial read (read, more; a continued read also ends with `file=<name>`, at most 32 bytes, which may contain spaces), `entries=<n>` plus `more` when truncated (list), or `matches=<n>` (search). Older panels read only `done <n>` |
 | `events` | Added by the extension at the start of a reply from an event-capable agent |
 | `interrupted` | Added by the extension when a turn it interrupted ends, also before any output, and with the stock agent |
-| `compacted` | Added by the extension when the engine's trace reports a compaction during a turn, once per compaction |
+| `compacted [<before> <after>]` | Added by the extension when the engine's trace reports a compaction during a turn, once per compaction. The numbers are the tokens before and after a summary the user asked for, which has a reply of its own |
 | `allowed <kind> [by=full\|session]` | Added by the extension when it allows a permission request: by Full access, by an earlier **Allow for this session**, or by your answer (`by=session` also when that answer was the session choice) |
 | `denied <kind> [why=expired]` | Added by the extension when a permission request is denied, by you or because nobody answered within 30 seconds. A request that an interruption ended adds nothing: `interrupted` follows |
 
