@@ -3,6 +3,7 @@ node_modules/
 dist/
 native/
 voice/dictate
+monitor/monitor
 *.gguf
 *.vsix
 __pycache__/

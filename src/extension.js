@@ -26,7 +26,14 @@ const labels = { stopped:'Stopped', loading:'Loading', ready:'Ready', busy:'Work
 // A path a reply mentions that is bigger than this is not opened from the chat:
 // the editor would spend seconds parsing a log or a generated bundle for nothing.
 const MAX_REFERENCE_BYTES = 8 * 1024 * 1024;
-const config = () => vscode.workspace.getConfiguration('proxima');
+// A development window runs the agent built in its own folder: a branch that
+// needs a newer one is tried beside the installed agent, not in place of it.
+let ownAgent = '';
+const config = () => {
+    const settings = vscode.workspace.getConfiguration('proxima');
+    return ownAgent ? { get:(key, fallback) => key==='agentPath' ? ownAgent : settings.get(key, fallback),
+        inspect:key => settings.inspect(key), update:(key, value, target) => settings.update(key, value, target) } : settings;
+};
 const {within,resolveReference,referenceIndex} = require('./references');
 const {PromptHistory} = require('./prompt-history');
 let deactivateAgent;
@@ -34,11 +41,14 @@ let deactivateAgent;
 const { resolveLanguage, translator } = require('./localization');
 
 function activate(context) {
+    const built = path.join(context.extensionPath,'native','proxima-agent');
+    ownAgent = context.extensionMode===vscode.ExtensionMode?.Development && require('node:fs').existsSync(built) ? built : '';
     let language = resolveLanguage(config().get('language','auto'),vscode.env.language);
     const t = text => translator(language)(text);
     const session = new AgentSession();
     const renderCache = new RenderCache();
     const log = vscode.window.createOutputChannel('Proxima');
+    if (ownAgent) log.appendLine('Development window: the agent is '+ownAgent);
     const statusBar = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Left, 30);
     statusBar.command = 'proxima.status';
     const media = vscode.Uri.joinPath(context.extensionUri, 'media');
