@@ -1585,7 +1585,19 @@
              agent_set_error(w, "Paused after the same reasoning, tool calls and results repeated despite a reminder.");
              return 1;
          }
-@@ -12417,6 +13359,7 @@
+@@ -12291,6 +13233,11 @@
+             agent_set_status(w, AGENT_WORKER_IDLE);
+             return;
+         }
++        if (getenv("PROXIMA_SESSIONS")) {
++            fprintf(stderr, "ds4-agent: context compaction failed: %s\n", err);
++            agent_set_status(w, AGENT_WORKER_IDLE);
++            return;
++        }
+         agent_set_error(w, err[0] ? err : "context compaction failed");
+     }
+ }
+@@ -12417,6 +13364,7 @@
      bool ok = w->initialized && w->status.state == AGENT_WORKER_IDLE &&
                !w->cmd_text && !w->think_requested;
      if (ok) {
@@ -1593,7 +1605,7 @@
          w->cmd_text = xstrdup(text);
          /* A submitted turn is no longer idle, even if the worker thread has
           * not yet reached its real prefill accounting.  Non-interactive mode
-@@ -14060,8 +15003,25 @@
+@@ -14060,8 +15008,25 @@
   */
  
  static void agent_noninteractive_marker(const char *msg) {
@@ -1621,7 +1633,7 @@
  }
  
  static int agent_read_stdin_available(agent_input_buf *in, bool *eof) {
-@@ -14088,11 +15048,70 @@
+@@ -14088,11 +15053,86 @@
   * stdin protocol: announce readiness on stderr, collect bytes until stdin has
   * been quiet for 200 ms, submit that buffer as one prompt, and keep reading so
   * later input can be queued while the model is still working. */
@@ -1664,6 +1676,19 @@
 +    return true;
 +}
 +
++/* The chat summarized now, as the engine does by itself when its context is
++ * full. The state changes here and not when the worker wakes up: until then an
++ * idle agent would say that it is ready. */
++static void agent_panel_compact(agent_worker *w) {
++    if (!agent_worker_has_user_session(w)) return;
++    pthread_mutex_lock(&w->mu);
++    w->status.state = AGENT_WORKER_COMPACTING;
++    w->compact_requested = true;
++    pthread_cond_signal(&w->cond);
++    agent_wake_locked(w);
++    pthread_mutex_unlock(&w->mu);
++}
++
  static int run_agent_non_interactive(ds4_engine *engine, agent_config *cfg) {
      agent_worker worker;
      if (agent_worker_init(&worker, engine, cfg) != 0) return 1;
@@ -1678,6 +1703,8 @@
 +    bool approval_pending = false;
 +    bool panel_submit_now = false;
 +    bool panel_new_chat = false;
++    bool panel_compact = false;
++    int panel_compacting = -1; /* Tokens in the chat when its summary was asked for. */
 +    const char *approval_protocol = getenv("PROXIMA_APPROVALS");
 +    const bool structured_approvals = approval_protocol && !strcmp(approval_protocol, "1");
 +    if (panel_sessions) {
@@ -1686,13 +1713,14 @@
 +        agent_noninteractive_marker("+PROXIMA_EVENTS_SUPPORTED");
 +        agent_noninteractive_marker("+PROXIMA_SUBMIT_SUPPORTED");
 +        agent_noninteractive_marker("+PROXIMA_NEW_SUPPORTED");
++        agent_noninteractive_marker("+PROXIMA_COMPACT_SUPPORTED");
 +        agent_noninteractive_marker("+PROXIMA_ROUNDS_SUPPORTED");
 +        agent_panel_files_init(&worker);
 +    }
      bool one_shot_submitted = false;
      bool stdin_eof = false;
      bool waiting_announced = false;
-@@ -14116,6 +15135,24 @@
+@@ -14116,6 +15156,24 @@
          bool initialized = worker_is_initialized(&worker, NULL);
          bool idle = worker_is_idle(&worker);
  
@@ -1717,9 +1745,16 @@
          if (one_shot && !one_shot_submitted && initialized) {
              if (worker_submit(&worker, cfg->gen.prompt))
                  one_shot_submitted = true;
-@@ -14137,6 +15174,17 @@
+@@ -14136,7 +15194,24 @@
+         if (!one_shot && initialized && idle && !queue.len &&
              input.len == 0 && !stdin_eof && !waiting_announced)
          {
++            if (panel_compacting >= 0) {
++                char compacted[64];
++                snprintf(compacted, sizeof(compacted), "+PROXIMA_COMPACTED %d %d", panel_compacting, worker.transcript.len);
++                agent_noninteractive_marker(compacted);
++                panel_compacting = -1;
++            }
              agent_noninteractive_marker("+DWARFSTAR_WAITING");
 +            /* Announce readiness first: the snapshot is written while the user
 +             * types, and a prompt sent meanwhile waits in the pipe. */
@@ -1735,7 +1770,7 @@
              waiting_announced = true;
          }
  
-@@ -14170,10 +15218,53 @@
+@@ -14170,10 +15245,63 @@
                  rc = 1;
                  break;
              }
@@ -1763,6 +1798,8 @@
 +                        panel_submit_now = true;
 +                    } else if (byte == 0x1c && panel_sessions) {
 +                        panel_new_chat = true;
++                    } else if (byte == 0x1a && panel_sessions) {
++                        panel_compact = true;
 +                    } else {
 +                        input.ptr[write_pos++] = input.ptr[i];
 +                    }
@@ -1780,6 +1817,14 @@
 +                panel_turns_since_save = 0;
 +                waiting_announced = false;
 +            }
++            if (panel_compact) {
++                /* The answer comes when the worker is idle again. */
++                panel_compact = false;
++                panel_compacting = worker.transcript.len;
++                if (initialized && worker_is_idle(&worker) && !queue.len && !input.len && !stdin_eof && !approval_pending)
++                    agent_panel_compact(&worker);
++                waiting_announced = false;
++            }
              if (input.len != old_len) {
                  quiet_deadline = now_sec() + 0.200;
                  waiting_announced = false;
@@ -1789,7 +1834,7 @@
          }
  
          char *out = NULL;
-@@ -14186,6 +15277,23 @@
+@@ -14186,6 +15314,23 @@
          }
          free(out);
  
@@ -1813,7 +1858,7 @@
          if (worker_take_queued_user_drain_request(&worker)) {
              char *queued = agent_prompt_queue_take_all(&queue);
              worker_answer_queued_user_drain(&worker, queued);
-@@ -14203,7 +15311,9 @@
+@@ -14203,7 +15348,9 @@
          {
              char *prompt = agent_input_buf_take(&input);
              if (worker_is_idle(&worker) && queue.len == 0) {
@@ -1824,7 +1869,7 @@
                      agent_prompt_queue_push(&queue, prompt);
                      agent_noninteractive_marker("+DWARFSTAR_QUEUED");
                  }
-@@ -14217,8 +15327,11 @@
+@@ -14217,8 +15364,11 @@
  
          if (one_shot && one_shot_submitted && worker_is_idle(&worker)) break;
          if (!one_shot && stdin_eof && input.len == 0 &&
