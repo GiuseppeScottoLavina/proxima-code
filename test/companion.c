@@ -227,6 +227,7 @@ static void check_foreign(void) {
 }
 
 static int encoded; /* Pictures that reached the encoder. */
+static int patches = 3; /* The tokens it makes of a picture. */
 
 int test_vocab_size(ds4_engine *engine) {
     (void)engine;
@@ -237,10 +238,10 @@ int test_encode(ds4_engine *engine, const uint8_t *bytes, size_t len, ds4_vision
                 char *err, size_t err_len) {
     (void)engine; (void)err; (void)err_len;
     encoded++;
-    out->token_count = 3;
+    out->token_count = (uint32_t)patches;
     out->width = 30;
-    out->data = malloc(12 * sizeof(float));
-    for (int i = 0; i < 12; i++) out->data[i] = (float)bytes[0] + (float)i / 3;
+    out->data = malloc(4 * (size_t)patches * sizeof(float));
+    for (int i = 0; i < 4 * patches; i++) out->data[i] = (float)bytes[0] + (float)i / 3;
     if (len == 13) out->data[5] = NAN; /* A picture the encoder fails on. */
     out->fingerprint[0] = bytes[0];
     return 1;
@@ -525,6 +526,61 @@ static void check_image_state(agent_worker *w) {
     ds4_tokens_free(&loaded);
 }
 
+/* Two words, a picture, two words, a picture and a word. */
+static void picture_chat(ds4_tokens *tokens, uint32_t starts[2]) {
+    static const int words[] = {20, 21, 25, 26, 29};
+    for (int i = 0; i < 5; i++) {
+        if (i == 2 || i == 4) {
+            starts[i / 4] = (uint32_t)tokens->len;
+            for (int k = 0; k < patches; k++) ds4_tokens_push(tokens, 7);
+        }
+        ds4_tokens_push(tokens, words[i]);
+    }
+}
+
+/* A chat saved when the engine made another number of tokens of its pictures:
+ * they take the size they have now, and the words around them stay. */
+static void check_resized_pictures(agent_worker *w) {
+    const char *path = "cache/resized.kv", *state = "cache/resized.proxima-state";
+    char sha[41], err[200] = {0}, stored[200];
+    uint32_t starts[2];
+    picture_chat(&w->transcript, starts);
+    for (int i = 0; i < 2; i++) {
+        agent_image_file file = {(uint8_t *)xstrdup(i ? "size b" : "size a"), 7};
+        ds4_vision_span span = {.token_start = starts[i]};
+        test_encode(NULL, file.data, 7, &span.embedding, NULL, 0);
+        agent_images_append(&w->images, span, file);
+    }
+    AGENT_TEST_ASSERT(agent_kv_save_path(w, path, &w->transcript, "agent-session", sha, "a title", 5, err, sizeof(err)));
+    static const int sizes[] = {3, 5, 2}; /* As saved, more, fewer. */
+    for (int round = 0; round < 3; round++) {
+        patches = sizes[round];
+        ds4_tokens expected = {0}, loaded = {0};
+        agent_kv_session_meta meta = {0};
+        picture_chat(&expected, starts);
+        live.len = 0; live_images = 0; synced = 0; encoded = 0;
+        said_start();
+        bool ok = agent_kv_load_path(w, path, sha, NULL, 0, &loaded, &meta, err, sizeof(err));
+        said_end();
+        if (!ok) fprintf(stderr, "%d tokens for each picture: %s\n", patches, err);
+        AGENT_TEST_ASSERT(ok && agent_tokens_equal(&loaded, &expected) && agent_tokens_equal(&live, &expected));
+        AGENT_TEST_ASSERT(meta.images.count == 2 && live_images == 2 && encoded == 2);
+        for (int i = 0; ok && i < 2; i++)
+            AGENT_TEST_ASSERT(meta.images.spans[i].token_start == starts[i] &&
+                              meta.images.spans[i].embedding.token_count == (uint32_t)patches);
+        AGENT_TEST_ASSERT(synced == (round > 0)); /* The saved state is only for the saved size. */
+        agent_kv_session_meta_free(&meta);
+        ds4_tokens_free(&expected);
+        ds4_tokens_free(&loaded);
+        while (files_in("cache", ".emb", stored)) unlink(stored); /* Another encoder. */
+    }
+    patches = 3;
+    unlink(path);
+    unlink(state);
+    agent_images_free(&w->images);
+    ds4_tokens_free(&w->transcript);
+}
+
 /* A new chat keeps nothing of the one before it. */
 static void check_new_chat(agent_worker *w) {
     const char *note = "[This call and its result are the same as the last ";
@@ -697,6 +753,7 @@ int main(void) {
     check_vision_cache(&w);
     check_saved_chat(&w);
     check_image_state(&w);
+    check_resized_pictures(&w);
     check_new_chat(&w);
     check_compact(&w);
     mistral = false;

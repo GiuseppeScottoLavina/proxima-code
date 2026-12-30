@@ -22,11 +22,7 @@ target = Path(__file__).resolve().parents[1] / 'native' / 'proxima-agent'
 target.parent.mkdir(exist_ok=True)
 source = original = (root/'ds4_agent.c').read_text()
 here = Path(__file__).resolve().parent
-# The key of a stored picture covers the code that encodes it.
-head, _, tail = (root/'ds4.c').read_text().partition('static void *m5_vis_mm_worker(')[2].partition('static int mistral5_vision_encode_image(')
-encoder = hashlib.sha1((head + tail.partition('\n}\n')[0] + (root/'ds4_image.c').read_text() +
-                        (here/'vision_attention.metal').read_text()).encode()).hexdigest()[:12]
-state = f'#define AGENT_PANEL_ENCODER "{encoder}"\n' + (here/'panel_state.c').read_text()
+state = '#define AGENT_PANEL_ENCODER "@ENCODER@"\n' + (here/'panel_state.c').read_text()
 def replace(old, new):
     global source
     if source.count(old) != 1:
@@ -610,6 +606,13 @@ replace("""        if (!ds4_engine_vision_encode_memory(engine, file.data, len, 
         if (!seen) agent_panel_reread((uint32_t)images->count, pictures, total);
         if ((!seen && !agent_panel_vision_encode(engine, file.data, len, &embedding, err, err_len)) ||
             !ds4_prompt_append_vision(engine, &layout, &span, &embedding, err, err_len)) {""")
+# DwarfStar 18495dcc cuts most pictures into a few more patches than before, and
+# refuses a chat whose pictures do not have the size they were saved with: every
+# older chat with a screenshot. Give each picture the size it has now.
+replace("""        if (span.embedding.token_count != n || (uint64_t)span.token_start + n > (uint32_t)layout.len) {""",
+        """        total = total - n + span.embedding.token_count;
+        n = span.embedding.token_count;
+        if (!n || (uint64_t)span.token_start + n > (uint32_t)layout.len) {""")
 replace("""        if (ok && agent_worker_sync_tokens(w, &rebuilt, &images, true, err, err_len) != 0) {""",
         """        const bool restored = ok && has_images && agent_panel_state_load(w, path, &rebuilt, &images);
         if (ok && has_images && !restored)
@@ -1294,25 +1297,50 @@ replace('            agent_set_error(w, "Paused after the same reasoning, tool c
             }
             agent_set_error(w, "Paused after the same reasoning, tool calls and results repeated despite a reminder.");""")
 # Changes to the engine's image encoder for Mistral, compiled into this agent
-# only: the checkout stays as it is.
-# 1. The batched BF16 product keeps its input in half precision, which ends at
+# only: the checkout stays as it is, also its shaders, so ours follow them in the
+# source that Metal compiles. Each group stands alone: when DwarfStar takes or
+# moves one, the others stay.
+def shader(text):
+    lines = ''.join('        "' + line.replace('\\', '\\\\').replace('"', '\\"') + '\\n"\n' for line in text.splitlines())
+    return ('    return source;\n}', '    [source appendString:@""\n' + lines + '    ];\n    return source;\n}')
+# 1. The batched BF16 product kept its input in half precision, which ends at
 #    65504. In the last layer one patch of a large picture, such as a
 #    screenshot, can exceed it: the patch turned into NaN and view_image failed.
-#    Multiply a sixteenth and scale back; a power of two keeps the digits.
-# 2. The attention shares its tiles (vision_attention.metal), and the products
-#    before and after the layers run on the GPU. On an M1 Max a 1040x1720
-#    screenshot takes 16 seconds instead of 40.
-kernel = (here/'vision_attention.metal').read_text()
-literal = '\n'.join('        "' + line.replace('\\', '\\\\').replace('"', '\\"') + '\\n"' for line in kernel.splitlines())
-ENGINE = {
-    'ds4.c': [
-        ("""             ds4_gpu_swiglu_tensor(gate, gate, up, ff, 0.0f, 1.0f) &&
-             M5_VIS_MM(q, gate, ffn_down) && ds4_gpu_add_tensor(x, x, q, n);""",
-         """             ds4_gpu_swiglu_tensor(gate, gate, up, ff, 0.0f, 0.0625f) &&
-             M5_VIS_MM(q, gate, ffn_down) &&
-             ds4_gpu_add_tensor(q, q, q, n) && ds4_gpu_add_tensor(q, q, q, n) &&
-             ds4_gpu_add_tensor(q, q, q, n) && ds4_gpu_add_tensor(q, q, q, n) &&
-             ds4_gpu_add_tensor(x, x, q, n);"""),
+#    The tiles stay in F32: pull request 1440 of DwarfStar, by a-ratz.
+F32_TILES = (here/'vision_f32.metal').read_text()
+RANGE = {'ds4_metal.m': [
+    shader(F32_TILES),
+    ('                "kernel_glm53_mul_mm_bf16_f32", bc_inp, bc_out);',
+     '                "kernel_proxima_mul_mm_bf16_f32", bc_inp, bc_out);'),
+    ('            [enc setThreadgroupMemoryLength:(bc_out ? 8192u : 6144u) atIndex:0];',
+     '            [enc setThreadgroupMemoryLength:12288u atIndex:0];'),
+]}
+# 2. The attention read every key and value once for each query. Now four queries
+#    share them: pull request 1464 of DwarfStar, by mvid.
+ATTENTION = (here/'vision_attention.metal').read_text()
+SHARED = {'ds4_metal.m': [
+    shader(ATTENTION),
+    ('    M5_K_VIS_ATTEND,\n', '    M5_K_VIS_ATTEND,\n    M5_K_VIS_ATTEND4,\n    M5_K_VIS_ATTEND16,\n'),
+    ('    "kernel_m5_vis_attend",\n',
+     '    "kernel_m5_vis_attend",\n    "kernel_proxima_m5_vis_attend4",\n    "kernel_proxima_m5_vis_attend16",\n'),
+    ("""    MTLSize grid = MTLSizeMake(rows, heads, 1);
+    qwen4_bind b[4];
+    return rows && heads &&
+        qwen4_bind_tensor(&b[0], q, n, "vision q") &&""",
+     """    MTLSize grid = MTLSizeMake(rows, heads, 1);
+    /* Small images need the parallelism of one SIMD group per query. */
+    const bool wide = rows >= 2048 && heads == 16 && ds4_gpu_device_name_contains("M5 Max");
+    const NSUInteger tile = wide ? 16 : rows >= 256 ? 4 : 1;
+    const int kernel = wide ? M5_K_VIS_ATTEND16 : rows >= 256 ? M5_K_VIS_ATTEND4 : M5_K_VIS_ATTEND;
+    MTLSize queries = MTLSizeMake(((NSUInteger)rows + tile - 1) / tile, heads, 1);
+    qwen4_bind b[4];
+    return rows && heads &&
+        qwen4_bind_tensor(&b[0], q, n, "vision q") &&"""),
+    ('        m5_dispatch(M5_K_VIS_ATTEND, &args, sizeof(args), b, 4, grid, MTLSizeMake(32,1,1));',
+     '        m5_dispatch(kernel, &args, sizeof(args), b, 4, queries, MTLSizeMake(32, wide ? 4 : 1, 1));'),
+]}
+# 3. The products before and after the layers run on the GPU.
+PRODUCTS = {'ds4.c': [
         ('static int mistral5_vision_encode_image(\n', """static void m5_vis_mm(const ds4_model *vm, const ds4_tensor *w, const float *x, float *y,
                       uint32_t rows, bool gpu) {
 #ifdef DS4_HAS_MISTRAL5_GPU
@@ -1336,18 +1364,11 @@ ENGINE = {
 
 static int mistral5_vision_encode_image(
 """),
-        ('    m5_vis_mm_mt(vm, vw->patch_conv, patches, h, Np);', '    m5_vis_mm(vm, vw->patch_conv, patches, h, Np, gpu);'),
+        ('    m5_vis_mm_mt(vm, vw->patch_conv, patches.patches, h, Np);', '    m5_vis_mm(vm, vw->patch_conv, patches.patches, h, Np, gpu);'),
         ('    m5_vis_mm_mt(vm, vw->patch_merger, merged_in, merged, Nm);', '    m5_vis_mm(vm, vw->patch_merger, merged_in, merged, Nm, gpu);'),
         ('    m5_vis_mm_mt(vm, vw->proj0_w, merged, p0, Nm);', '    m5_vis_mm(vm, vw->proj0_w, merged, p0, Nm, gpu);'),
         ('    m5_vis_mm_mt(vm, vw->proj2_w, p0, p2, Nm);', '    m5_vis_mm(vm, vw->proj2_w, p0, p2, Nm, gpu);'),
-    ],
-    'ds4_metal.m': [
-        ('loaded_path, loaded];\n    }\n    return source;', 'loaded_path, loaded];\n    }\n    [source appendString:@""\n' + literal + '];\n    return source;'),
-        ('    "kernel_m5_vis_attend",', '    "kernel_proxima_m5_vis_attend",'),
-        ('m5_dispatch(M5_K_VIS_ATTEND, &args, sizeof(args), b, 4, grid, MTLSizeMake(32,1,1));',
-         'm5_dispatch(M5_K_VIS_ATTEND, &args, sizeof(args), b, 4,\n                    MTLSizeMake((rows + 31u) / 32u, heads, 1), MTLSizeMake(128,1,1));'),
-    ],
-}
+]}
 # --power has no effect on Mistral: only the graph of DeepSeek V4 sleeps between
 # its commands. The same duty cycle here, after each pass of the model. A pass
 # over a long prompt takes seconds, and so does its pause: a stop ends it.
@@ -1463,7 +1484,9 @@ static int sample_full_vocab(
 # Not a reason to stop: a new revision may have repaired or moved this code.
 files = {'ds4_agent.c': (original, source)}
 for edits, missing in (
-        (ENGINE, 'the image encoder of Mistral changed upstream; the changes to it were left out. Check that a large screenshot opens.'),
+        (RANGE, 'the BF16 product changed upstream; its F32 tiles were left out. Check that a large screenshot opens.'),
+        (SHARED, 'the attention of the image encoder changed upstream; the faster one was left out.'),
+        (PRODUCTS, 'the image encoder of Mistral changed upstream; its first and last products stay on the CPU.'),
         (POWER, 'the graph of Mistral changed upstream; GPU power below 100% may not slow it down.'),
         (SAMPLING, 'the choice of a token changed upstream; the faster one was left out.')):
     engine = {name: files[name][1] if name in files else (root/name).read_text() for name in edits}
@@ -1475,6 +1498,14 @@ for edits, missing in (
         for old, new in pairs:
             text = text.replace(old, new)
         files[name] = (files[name][0] if name in files else engine[name], text)
+# The key of a stored picture covers the code that encodes it, as it is compiled.
+part = files.get('ds4.c', ('', (root/'ds4.c').read_text()))[1].partition('static void *m5_vis_mm_worker(')[2]
+head, _, tail = part.partition('static int mistral5_vision_encode_image(\n')
+metal = files.get('ds4_metal.m', ('', ''))[1]
+encoder = hashlib.sha1((head + tail.partition('\n}\n')[0] + (root/'ds4_image.c').read_text() + ''.join(
+    text for name, text in (('kernel_proxima_mul_mm_bf16_f32', F32_TILES), ('kernel_proxima_m5_vis_attend4', ATTENTION))
+    if name in metal)).encode()).hexdigest()[:12]
+files['ds4_agent.c'] = (original, files['ds4_agent.c'][1].replace('@ENCODER@', encoder))
 if '--patch' in sys.argv:
     out = Path(sys.argv[sys.argv.index('--patch') + 1])
     out.write_text(''.join(line for name, (old, new) in sorted(files.items())

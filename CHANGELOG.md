@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+**When you update, rebuild the companion agent** as the manual describes, together with DwarfStar: **Summarize now** and what follows about pictures are in the agent.
+
 - A new composer, a third shorter: one line for the message and one bar over it with the mode, the model and its reasoning effort, what the model is doing and the context in use. Each opens a menu over the bar that says what a choice allows or costs.
 - Reasoning effort, MTP and Qwen's images are one click away, with the writing speed of each model measured on your Mac.
 - Send starts a stopped model and sends the message when it is ready.
@@ -9,6 +11,11 @@
 - **Summarize now** in the context menu, or `/compact`, makes room in the context without waiting until it is full. It needs the companion agent of this version. A message written meanwhile is sent when the summary ends.
 - Commands run with one Enter, are found by what they do and have a button of their own. `/model`, `/mode` and `/context` open the menus; `/file` attaches files from your Mac, as its description said.
 - **Choose model file** in the setup sets the file of the profile you picked, not of the one that ran last.
+- The companion follows DwarfStar `18495dcc`, which resizes pictures for Mistral as its makers do, and no longer squeezes them into one row or column too few.
+- Mistral 5 Nano sees pictures more exactly. Its image encoder rounded its numbers to half precision on the way: on a small screenshot the result was 2.8% off the exact one, and now 0.005%. This also replaces the earlier repair for large screenshots. The change is [pull request 1440](https://github.com/antirez/ds4/pull/1440) of DwarfStar, by a-ratz.
+- The encoder needs up to a quarter fewer GPU cycles, with [pull request 1464](https://github.com/antirez/ds4/pull/1464) by mvid. On an M1 Max with 64 GB a 1000 × 800 picture takes 7.8 seconds instead of 8.6. A 1040 × 1720 one takes 20, as before: there the heat of the Mac sets the pace.
+- Chats with pictures saved until now still open. DwarfStar now makes a few more tokens of most pictures and refuses a chat saved with the old number; the companion takes the new one. The first opening looks at the pictures and reads the chat again, the next ones are fast.
+- When DwarfStar changes one part of the image encoder, the builder leaves out only the edits to that part. It used to leave out all of them, the repair for large screenshots included.
 
 ## 1.3.0
 

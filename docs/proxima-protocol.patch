@@ -84,21 +84,7 @@
      float max_logit = DS4_NEG_INF;
      int best = 0;
      uint32_t finite = 0;
-@@ -74189,8 +74252,11 @@
-              ds4_gpu_m5_rmsnorm_tensor(norm, x, vm->map, vm->size,
-                     vw->layer[i].ffn_norm->abs_offset, rows, vw->dim, 0, vw->norm_eps) &&
-              M5_VIS_MM(gate, norm, ffn_gate) && M5_VIS_MM(up, norm, ffn_up) &&
--             ds4_gpu_swiglu_tensor(gate, gate, up, ff, 0.0f, 1.0f) &&
--             M5_VIS_MM(q, gate, ffn_down) && ds4_gpu_add_tensor(x, x, q, n);
-+             ds4_gpu_swiglu_tensor(gate, gate, up, ff, 0.0f, 0.0625f) &&
-+             M5_VIS_MM(q, gate, ffn_down) &&
-+             ds4_gpu_add_tensor(q, q, q, n) && ds4_gpu_add_tensor(q, q, q, n) &&
-+             ds4_gpu_add_tensor(q, q, q, n) && ds4_gpu_add_tensor(q, q, q, n) &&
-+             ds4_gpu_add_tensor(x, x, q, n);
- #undef M5_VIS_MM
-         if (!ds4_gpu_end_commands()) ok = false;
-     }
-@@ -74299,6 +74365,27 @@
+@@ -74299,6 +74362,27 @@
      free(sc); free(fu); free(fg); free(tmp); free(O); free(Vbuf); free(Kbuf); free(Q); free(xn);
  }
  
@@ -126,16 +112,16 @@
  static int mistral5_vision_encode_image(
          const ds4_model                   *vm,
          const ds4_mistral5_vision_weights *vw,
-@@ -74387,7 +74474,7 @@
+@@ -74330,7 +74414,7 @@
  
      /* 3. patch_conv + ln_pre */
      float *h = xmalloc((size_t)Np * D * sizeof(float));
--    m5_vis_mm_mt(vm, vw->patch_conv, patches, h, Np);
-+    m5_vis_mm(vm, vw->patch_conv, patches, h, Np, gpu);
-     free(patches);
+-    m5_vis_mm_mt(vm, vw->patch_conv, patches.patches, h, Np);
++    m5_vis_mm(vm, vw->patch_conv, patches.patches, h, Np, gpu);
+     ds4_image_patches_free(&patches);
      if (vw->ln_pre) {
          const float *g = qwen4_ref_f32(vm, vw->ln_pre);
-@@ -74466,12 +74553,12 @@
+@@ -74409,12 +74493,12 @@
      free(h);
  
      float *merged = xmalloc((size_t)Nm * D * sizeof(float));
@@ -150,7 +136,7 @@
      free(merged);
      const float *b0 = vw->proj0_b ? qwen4_ref_f32(vm, vw->proj0_b) : NULL;
      for (uint32_t i = 0; i < Nm; i++) {
-@@ -74482,7 +74569,7 @@
+@@ -74425,7 +74509,7 @@
          }
      }
      float *p2 = xmalloc((size_t)Nm * E * sizeof(float));
@@ -159,7 +145,7 @@
      free(p0);
      if (vw->proj2_b) {
          const float *b2 = qwen4_ref_f32(vm, vw->proj2_b);
-@@ -75936,7 +76023,7 @@
+@@ -75879,7 +75963,7 @@
      return true;
  }
  
@@ -168,7 +154,7 @@
                                         const int *tokens, uint32_t n_tokens, bool all_logits,
                                         float *logits_out, int32_t *argmax_out) {
      if (!g || n_tokens == 0 || n_tokens > g->cap_tokens || g->pos + n_tokens > g->ctx_cap) return false;
-@@ -76364,7 +76451,7 @@
+@@ -76307,7 +76391,7 @@
              ds4_gpu_decode_graph_abort(&dg_key);
          } else if (ds4_gpu_decode_graph_end(&dg_key) != 0) {
              /* Capture failed (entry retired to state 3); re-run eagerly! */
@@ -177,7 +163,7 @@
          } else {
              if (!ds4_gpu_end_commands()) ok = false;
          }
-@@ -76377,6 +76464,19 @@
+@@ -76320,6 +76404,19 @@
      if (logits_out && !ds4_gpu_tensor_read(g->logits, 0, logits_out, rows * V * sizeof(float))) return false;
      if (argmax_out && !ds4_gpu_tensor_read(g->argmax_id, 0, argmax_out, rows * sizeof(int32_t))) return false;
      return true;
@@ -197,7 +183,7 @@
  }
  
  static bool m5_graph_forward_tokens(ds4_m5_gpu_graph *g, const ds4_model *m, const ds4_weights *w,
-@@ -79560,6 +79660,7 @@
+@@ -79503,6 +79600,7 @@
      e->ssd_streaming_full_layers = opt->ssd_streaming_full_layers;
      e->ssd_streaming_preload_experts = opt->ssd_streaming_preload_experts;
      if (e->power_percent > 100) e->power_percent = 100;
@@ -205,7 +191,7 @@
      e->mtp_draft_tokens = opt->mtp_draft_tokens > 0 ? opt->mtp_draft_tokens : 1;
      if (e->mtp_draft_tokens > 16) e->mtp_draft_tokens = 16;
      e->mtp_margin = opt->mtp_margin >= 0.0f ? opt->mtp_margin : 3.0f;
-@@ -83070,6 +83171,7 @@
+@@ -83013,6 +83111,7 @@
      }
  #endif
      s->engine->power_percent = power_percent;
@@ -213,7 +199,7 @@
  #ifndef DS4_NO_GPU
      if (!ds4_session_is_cpu(s) && !ds4_session_is_glm(s)) s->graph.power_percent = (uint32_t)power_percent;
  #endif
-@@ -83173,6 +83275,8 @@
+@@ -83116,6 +83215,8 @@
      if (!s) return;
      s->cancel = fn;
      s->cancel_ud = ud;
@@ -574,7 +560,7 @@
 +    return fseeko(fp, start, SEEK_SET) == 0 ? pictures : 0;
 +}
 +
-+#define AGENT_PANEL_ENCODER "df52d114a3ba"
++#define AGENT_PANEL_ENCODER "b6897bf9064b"
 +/* Saved chats of the panel. build_interrupt.py puts this file in front of
 + * agent_read_image_session: it is not compiled on its own.
 + *
@@ -842,7 +828,18 @@
              !ds4_prompt_append_vision(engine, &layout, &span, &embedding, err, err_len)) {
              ds4_vision_embedding_free(&embedding);
              ds4_tokens_free(&layout);
-@@ -5497,10 +5968,15 @@
+@@ -5380,7 +5851,9 @@
+         }
+         /* Some models add start/end tokens outside the span. Those are
+          * ordinary IDs in the saved stream and must not be added twice. */
+-        if (span.embedding.token_count != n || (uint64_t)span.token_start + n > (uint32_t)layout.len) {
++        total = total - n + span.embedding.token_count;
++        n = span.embedding.token_count;
++        if (!n || (uint64_t)span.token_start + n > (uint32_t)layout.len) {
+             ds4_vision_embedding_free(&span.embedding);
+             ds4_tokens_free(&layout);
+             free(file.data);
+@@ -5497,10 +5970,15 @@
          if (has_images)
              ok = agent_read_image_session(fp, w->engine, hdr.tokens, &rebuilt,
                                            &images, err, err_len);
@@ -860,7 +857,7 @@
              ds4_session_invalidate(w->session);
              ok = false;
          }
-@@ -5596,7 +6072,8 @@
+@@ -5596,7 +6074,8 @@
  
      ds4_session_payload_file staged = {0};
      char save_err[160] = {0};
@@ -870,7 +867,7 @@
                                    save_err, sizeof(save_err)) != 0) {
          snprintf(err, err_len, "%s",
                   save_err[0] ? save_err : "session has no valid KV payload");
-@@ -5644,13 +6121,25 @@
+@@ -5644,13 +6123,25 @@
      bool ok = fwrite(h, 1, sizeof(h), fp) == sizeof(h) &&
                fwrite(tb, 1, sizeof(tb), fp) == sizeof(tb) &&
                fwrite(text, 1, text_len, fp) == text_len &&
@@ -898,7 +895,7 @@
      int saved_errno = errno;
      if (fclose(fp) != 0) {
          if (!saved_errno) saved_errno = errno;
-@@ -5666,6 +6155,7 @@
+@@ -5666,6 +6157,7 @@
                   (save_err[0] ? save_err : "failed to write KV file"));
          unlink(tmp);
      }
@@ -906,7 +903,7 @@
  
      ds4_session_payload_file_free(&staged);
      free(tmp);
-@@ -5732,7 +6222,9 @@
+@@ -5732,7 +6224,9 @@
  static int agent_web_confirm(void *privdata, const char *message,
                               char *err, size_t err_len) {
      agent_worker *w = privdata;
@@ -917,7 +914,7 @@
          snprintf(err, err_len,
                   "visible Chrome browser startup requires interactive approval");
          return 0;
-@@ -5892,6 +6384,18 @@
+@@ -5892,6 +6386,18 @@
      return rc;
  }
  
@@ -936,7 +933,7 @@
  /* Start a new session at the system/tool prompt.  A fixed sysprompt.kv
   * checkpoint avoids paying this prefill cost repeatedly, but only when the
   * rendered prompt text still matches the file.  The same fixed path is shared
-@@ -5912,12 +6416,15 @@
+@@ -5912,12 +6418,15 @@
  
      bool loaded = false;
      char load_err[160] = {0};
@@ -952,7 +949,7 @@
              agent_trace(w, "sysprompt kv hit file=%s tokens=%d",
                          w->sysprompt_path, w->transcript.len);
          }
-@@ -7562,8 +8069,11 @@
+@@ -7562,8 +8071,11 @@
      bool whole = agent_parse_bool_default(agent_tool_arg_value(call, "whole"), false);
      int start = agent_parse_int_default(agent_tool_arg_value(call, "start_line"),
                                          1, 1, INT_MAX);
@@ -965,7 +962,7 @@
      bool raw = agent_parse_bool_default(agent_tool_arg_value(call, "raw"), false);
      return agent_read_range(w, path, start, count, whole, raw, true);
  }
-@@ -8860,6 +9370,87 @@
+@@ -8860,6 +9372,87 @@
      return result;
  }
  
@@ -1053,7 +1050,7 @@
  /* Old/new editing is intentionally conservative: exact old text must be unique.
   * For large replacements, old may contain one [upto] marker: the head must be
   * unique, and the tail must be unique after that head before the whole span is
-@@ -8896,6 +9487,7 @@
+@@ -8896,6 +9489,7 @@
          agent_buf_puts(&b, "Tool error: ");
          agent_buf_puts(&b, err);
          agent_buf_puts(&b, "\n");
@@ -1061,7 +1058,7 @@
          return agent_buf_take(&b);
      }
  
-@@ -10070,8 +10662,9 @@
+@@ -10070,8 +10664,9 @@
      char err[256] = {0};
      agent_image_file file = {0};
      if (!ds4_image_read_file(path, &file.data, &file.len, err, sizeof(err)) ||
@@ -1073,7 +1070,7 @@
          free(file.data);
          agent_tool_observation_puts(obs, "Tool error: view_image failed: ");
          agent_tool_observation_puts(obs, err[0] ? err : "unable to decode image");
-@@ -10081,7 +10674,9 @@
+@@ -10081,7 +10676,9 @@
  
      char shown[PATH_MAX + 80];
      snprintf(shown, sizeof(shown), "\n[tool:view_image] %s\n", path);
@@ -1084,7 +1081,7 @@
      agent_tool_observation_add_image(obs, &embedding, file);
      char meta[192];
      snprintf(meta, sizeof(meta),
-@@ -10095,9 +10690,203 @@
+@@ -10095,9 +10692,203 @@
  /* Execute one parsed DSML tool call and return the text that will be appended as
   * the tool-role result.  UI visualization already happened while streaming; this
   * function is only about side effects and the model-visible observation. */
@@ -1288,7 +1285,7 @@
  
      if (!strcmp(call->name, "read")) return agent_tool_read(w, call);
      if (!strcmp(call->name, "more")) return agent_tool_more(w, call);
-@@ -10147,7 +10936,7 @@
+@@ -10147,7 +10938,7 @@
  
      {
          char header[256];
@@ -1297,7 +1294,7 @@
          agent_publish(w, header, strlen(header));
          agent_buf_puts(&result, "Tool error: unknown tool: ");
          agent_buf_puts(&result, call->name);
-@@ -10259,24 +11048,80 @@
+@@ -10259,24 +11050,80 @@
      return loop->copies;
  }
  
@@ -1378,7 +1375,7 @@
          chatlog_tool(&w->chatlog, &calls->v[i], res);
          agent_tool_observation_puts(&obs, res);
          if (res[0] && res[strlen(res) - 1] != '\n')
-@@ -10762,6 +11607,14 @@
+@@ -10762,6 +11609,14 @@
          reason && reason[0] ? reason : "context");
  
      char *prompt_text = agent_compact_make_prompt(reason);
@@ -1393,7 +1390,7 @@
      ds4_tokens summary_suffix = {0};
      ds4_chat_append_message(w->engine, &summary_suffix, "user", prompt_text);
      free(prompt_text);
-@@ -11184,6 +12037,24 @@
+@@ -11184,6 +12039,24 @@
      return rc;
  }
  
@@ -1418,7 +1415,7 @@
  /* ============================================================================
   * Model Worker Thread
   * ============================================================================
-@@ -11225,14 +12096,51 @@
+@@ -11225,14 +12098,51 @@
             (sr->pending_len || sr->dsml_start_len);
  }
  
@@ -1471,7 +1468,7 @@
  }
  
  static void worker_set_greedy_sampling(agent_worker *w, bool greedy) {
-@@ -11300,6 +12208,7 @@
+@@ -11300,6 +12210,7 @@
                  period, w->transcript.len, forced.len);
      int rc = worker_accept_generated_tokens(w, &forced, generated, t0, stream, err, err_len);
      ds4_tokens_free(&forced);
@@ -1479,7 +1476,7 @@
      return rc ? -1 : 1;
  }
  
-@@ -11312,7 +12221,6 @@
+@@ -11312,7 +12223,6 @@
      const bool mistral = ds4_engine_is_mistral5(w->engine);
      const bool sample_tool_syntax = ds4_engine_is_qwen4_35b(w->engine) || mistral;
      pthread_mutex_lock(&w->mu);
@@ -1487,7 +1484,7 @@
      w->status.error[0] = '\0';
      agent_wake_locked(w);
      pthread_mutex_unlock(&w->mu);
-@@ -11406,6 +12314,7 @@
+@@ -11406,6 +12316,7 @@
          int cached = common == old_pos && w->transcript.len >= old_pos ? common : 0;
  
          int suffix = prompt_for_sync->len - cached;
@@ -1495,7 +1492,7 @@
          agent_trace(w, "prefill tool_round=%d transcript=%d prompt=%d cached=%d suffix=%d think=%s",
                      tool_round, w->transcript.len, prompt_for_sync->len,
                      cached, suffix, ds4_think_mode_name(think_mode));
-@@ -11446,6 +12355,7 @@
+@@ -11446,6 +12357,7 @@
                      tool_round, prompt_for_sync->len, cached, suffix,
                      sync_rc, (t_sync1 - t_sync0) * 1000.0);
          if (sync_rc == DS4_SESSION_SYNC_INTERRUPTED) {
@@ -1503,7 +1500,7 @@
              agent_publish_system_status(
                  w, "Model reading interrupted; the model may only be aware of the prefix processed so far.");
              agent_worker_append_assistant_turn_end(w);
-@@ -11493,7 +12403,9 @@
+@@ -11493,7 +12405,9 @@
              .syntax = tool_syntax,
              .in_think = in_think,
          };
@@ -1513,7 +1510,7 @@
          bool got_tool = false;
          bool malformed_tool = false;
          bool early_tool_error = false;
-@@ -11540,6 +12452,13 @@
+@@ -11540,6 +12454,13 @@
              }
              int token = worker_sample_with_mode(w, cfg, greedy_sampling, &rng);
              if (ds4_token_is_stop_for_think_mode(w->engine, token, think_mode)) {
@@ -1527,7 +1524,7 @@
                  model_stopped = true;
                  if (tool_syntax == AGENT_TOOL_SYNTAX_GLM &&
                      token != ds4_token_eos(w->engine)) {
-@@ -11589,6 +12508,17 @@
+@@ -11589,6 +12510,17 @@
                  if (ds4_token_is_stop_for_think_mode(w->engine,
                                                       token,
                                                       think_mode)) {
@@ -1545,7 +1542,7 @@
                      model_stopped = true;
                      ds4_session_rewind(w->session, block_start + ti);
                      stop_block = true;
-@@ -11737,6 +12667,8 @@
+@@ -11737,6 +12669,8 @@
  
          agent_trace(w, "generation finished tool_round=%d generated=%d carried=%d context_limited=%d",
                      tool_round, generated, carried_generation, context_limited);
@@ -1554,7 +1551,7 @@
          bool interrupted = worker_should_interrupt(w);
          const bool partial_tool = stream.dsml_active || stream.dsml_start_len > 0 ||
                                    dsml.state != AGENT_DSML_SEARCH;
-@@ -11857,6 +12789,10 @@
+@@ -11857,6 +12791,10 @@
                  stream.tool_preflight_error_msg :
                  "edit old selector failed before new was generated");
              agent_tool_observation_puts(&observation, "\n");
@@ -1565,7 +1562,7 @@
          } else if (malformed_tool) {
              const char *event = "Malformed tool call, skipped";
              chatlog_record(&w->chatlog, "event", event, strlen(event));
-@@ -11886,6 +12822,7 @@
+@@ -11886,6 +12824,7 @@
          if (agent_loop_record_round(&loop, round) == 3) {
              agent_trace(w, "tool loop copies=3 thinking=%d generated=%d", thinking_tokens, generated);
              agent_publish_system_status(w, "Repeated reasoning and tool results. Asking the model to change approach.");
@@ -1573,7 +1570,7 @@
              agent_tool_observation_puts(&observation,
                  "\n[Agent reminder] You repeated the same reasoning and tool calls three times "
                  "and got the same results. Unless you are deliberately monitoring something, "
-@@ -11970,6 +12907,11 @@
+@@ -11970,6 +12909,11 @@
          free(queued_user);
          if (loop.copies > 3 && agent_loop_escaping_enabled(w)) {
              agent_trace(w, "tool loop copies=%d pausing", loop.copies);
@@ -1585,7 +1582,7 @@
              agent_set_error(w, "Paused after the same reasoning, tool calls and results repeated despite a reminder.");
              return 1;
          }
-@@ -12291,6 +13233,11 @@
+@@ -12291,6 +13235,11 @@
              agent_set_status(w, AGENT_WORKER_IDLE);
              return;
          }
@@ -1597,7 +1594,7 @@
          agent_set_error(w, err[0] ? err : "context compaction failed");
      }
  }
-@@ -12417,6 +13364,7 @@
+@@ -12417,6 +13366,7 @@
      bool ok = w->initialized && w->status.state == AGENT_WORKER_IDLE &&
                !w->cmd_text && !w->think_requested;
      if (ok) {
@@ -1605,7 +1602,7 @@
          w->cmd_text = xstrdup(text);
          /* A submitted turn is no longer idle, even if the worker thread has
           * not yet reached its real prefill accounting.  Non-interactive mode
-@@ -14060,8 +15008,25 @@
+@@ -14060,8 +15010,25 @@
   */
  
  static void agent_noninteractive_marker(const char *msg) {
@@ -1633,7 +1630,7 @@
  }
  
  static int agent_read_stdin_available(agent_input_buf *in, bool *eof) {
-@@ -14088,11 +15053,97 @@
+@@ -14088,11 +15055,97 @@
   * stdin protocol: announce readiness on stderr, collect bytes until stdin has
   * been quiet for 200 ms, submit that buffer as one prompt, and keep reading so
   * later input can be queued while the model is still working. */
@@ -1731,7 +1728,7 @@
      bool one_shot_submitted = false;
      bool stdin_eof = false;
      bool waiting_announced = false;
-@@ -14116,6 +15167,26 @@
+@@ -14116,6 +15169,26 @@
          bool initialized = worker_is_initialized(&worker, NULL);
          bool idle = worker_is_idle(&worker);
  
@@ -1758,7 +1755,7 @@
          if (one_shot && !one_shot_submitted && initialized) {
              if (worker_submit(&worker, cfg->gen.prompt))
                  one_shot_submitted = true;
-@@ -14136,7 +15207,24 @@
+@@ -14136,7 +15209,24 @@
          if (!one_shot && initialized && idle && !queue.len &&
              input.len == 0 && !stdin_eof && !waiting_announced)
          {
@@ -1783,7 +1780,7 @@
              waiting_announced = true;
          }
  
-@@ -14170,10 +15258,63 @@
+@@ -14170,10 +15260,63 @@
                  rc = 1;
                  break;
              }
@@ -1847,7 +1844,7 @@
          }
  
          char *out = NULL;
-@@ -14186,6 +15327,23 @@
+@@ -14186,6 +15329,23 @@
          }
          free(out);
  
@@ -1871,7 +1868,7 @@
          if (worker_take_queued_user_drain_request(&worker)) {
              char *queued = agent_prompt_queue_take_all(&queue);
              worker_answer_queued_user_drain(&worker, queued);
-@@ -14203,7 +15361,9 @@
+@@ -14203,7 +15363,9 @@
          {
              char *prompt = agent_input_buf_take(&input);
              if (worker_is_idle(&worker) && queue.len == 0) {
@@ -1882,7 +1879,7 @@
                      agent_prompt_queue_push(&queue, prompt);
                      agent_noninteractive_marker("+DWARFSTAR_QUEUED");
                  }
-@@ -14217,8 +15377,11 @@
+@@ -14217,8 +15379,11 @@
  
          if (one_shot && one_shot_submitted && worker_is_idle(&worker)) break;
          if (!one_shot && stdin_eof && input.len == 0 &&
@@ -1897,111 +1894,126 @@
      /* Drain anything published between the final status transition and the
 --- a/ds4_metal.m
 +++ b/ds4_metal.m
-@@ -4972,6 +4972,88 @@
+@@ -4972,6 +4972,65 @@
          }
          [source appendFormat:@"\n// appended %@\n%@\n", loaded_path, loaded];
      }
 +    [source appendString:@""
-+        "/* Attention of Mistral's image encoder, 32 queries of one head per threadgroup.\n"
-+        " * Its four simdgroups share each tile of 32 keys and values, so every tile is\n"
-+        " * read from memory once instead of 32 times. Products and sums use FP32. */\n"
-+        "kernel void kernel_proxima_m5_vis_attend(\n"
++        "/* The batched BF16 product with its tiles in F32. A half cannot hold every\n"
++        " * activation: the last SwiGLU of the Mistral 5 image encoder goes above 65504.\n"
++        " * From pull request 1440 of DwarfStar, by a-ratz (MIT). */\n"
++        "typedef decltype(kernel_mul_mm<\n"
++        "        float, float4x4, simdgroup_float8x8,\n"
++        "        float, float2x4, simdgroup_float8x8,\n"
++        "        glm53_bf16_block16, 1, glm53_dequantize_bf16,\n"
++        "        float, float4x4, float, float2x4>) proxima_mul_mm_bf16_t;\n"
++        "\n"
++        "template [[host_name(\"kernel_proxima_mul_mm_bf16_f32\")]]\n"
++        "kernel proxima_mul_mm_bf16_t kernel_mul_mm<\n"
++        "        float, float4x4, simdgroup_float8x8,\n"
++        "        float, float2x4, simdgroup_float8x8,\n"
++        "        glm53_bf16_block16, 1, glm53_dequantize_bf16,\n"
++        "        float, float4x4, float, float2x4>;\n"
++    ];
++    [source appendString:@""
++        "/* Attention of Mistral's image encoder. One SIMD group works on four queries of\n"
++        " * a head and shares each key and value among them, without changing the order of\n"
++        " * the sums. From pull request 1464 of DwarfStar, by mvid (MIT). */\n"
++        "template<uint N, uint Groups = 1>\n"
++        "kernel void proxima_m5_vis_attend(\n"
 +        "        constant uint2 &shape, device const float4 *q, device const float4 *k,\n"
-+        "        device const float4 *v, device float *out,\n"
-+        "        uint2 tg [[threadgroup_position_in_grid]], ushort sg [[simdgroup_index_in_threadgroup]],\n"
-+        "        ushort lane [[thread_index_in_simdgroup]], ushort thread_id [[thread_index_in_threadgroup]]) {\n"
-+        "    threadgroup float4 tile[2048];\n"
-+        "    threadgroup float *keys = (threadgroup float *)tile, *values = keys + 4096;\n"
-+        "    const short quad = lane / 4;\n"
-+        "    const uint col = (quad & 2) * 2 + (lane % 2) * 2, line = (quad & 4) + ((lane / 2) % 4);\n"
-+        "    const uint rows = shape.x, width = shape.y * 32, head = tg.y * 32;\n"
-+        "    const uint first = tg.x * 32;\n"
-+        "    for (uint i = thread_id; i < 1024; i += 128)\n"
-+        "        tile[i] = q[min(first + i / 32, rows - 1) * width + head + i % 32];\n"
-+        "    threadgroup_barrier(mem_flags::mem_threadgroup);\n"
-+        "    simdgroup_float8x8 query[16], acc[16];\n"
-+        "    for (uint d = 0; d < 16; d++) {\n"
-+        "        simdgroup_load(query[d], keys + sg * 1024 + d * 8, 128, 0, false);\n"
-+        "        acc[d] = make_filled_simdgroup_matrix<float, 8>(0.0f);\n"
++        "        device const float4 *v, device float4 *out,\n"
++        "        uint2 tg [[threadgroup_position_in_grid]], ushort lane [[thread_index_in_simdgroup]],\n"
++        "        ushort sg [[simdgroup_index_in_threadgroup]]) {\n"
++        "    const uint first = (Groups == 1 ? tg.x : tg.x * Groups + sg) * N;\n"
++        "    if (Groups > 1 && first >= shape.x) return;\n"
++        "    const uint stride = shape.y * 32, base = tg.y * 32 + lane;\n"
++        "    float4 query[N], acc[N] = {};\n"
++        "    float mx[N], den[N] = {};\n"
++        "    #pragma unroll\n"
++        "    for (uint i = 0; i < N; i++) {\n"
++        "        query[i] = q[min(first + i, shape.x - 1) * stride + base];\n"
++        "        mx[i] = -INFINITY;\n"
 +        "    }\n"
-+        "    const float scale = rsqrt(128.0f);\n"
-+        "    float maximum = -FLT_MAX, sum = 0;\n"
-+        "    for (uint start = 0; start < rows; start += 32) {\n"
-+        "        threadgroup_barrier(mem_flags::mem_threadgroup);\n"
-+        "        for (uint i = thread_id; i < 1024; i += 128) {\n"
-+        "            const uint at = min(start + i / 32, rows - 1) * width + head + i % 32;\n"
-+        "            tile[i] = k[at];\n"
-+        "            tile[i + 1024] = v[at];\n"
-+        "        }\n"
-+        "        threadgroup_barrier(mem_flags::mem_threadgroup);\n"
-+        "        simdgroup_float8x8 p[4];\n"
-+        "        float m = maximum;\n"
-+        "        for (uint b = 0; b < 4; b++) {\n"
-+        "            p[b] = make_filled_simdgroup_matrix<float, 8>(0.0f);\n"
-+        "            for (uint d = 0; d < 16; d++) {\n"
-+        "                simdgroup_float8x8 kt;\n"
-+        "                simdgroup_load(kt, keys + b * 1024 + d * 8, 128, 0, true);\n"
-+        "                simdgroup_multiply_accumulate(p[b], query[d], kt, p[b]);\n"
-+        "            }\n"
-+        "            for (uint i = 0; i < 2; i++) {\n"
-+        "                p[b].thread_elements()[i] *= scale;\n"
-+        "                if (start + b * 8 + col + i < rows) m = max(m, p[b].thread_elements()[i]);\n"
-+        "            }\n"
-+        "        }\n"
-+        "        /* The four lanes that share a row differ in bits 0 and 3. */\n"
-+        "        m = max(m, simd_shuffle_xor(m, 1));\n"
-+        "        m = max(m, simd_shuffle_xor(m, 8));\n"
-+        "        const float old = start ? exp(maximum - m) : 0.0f;\n"
-+        "        float block = 0;\n"
-+        "        maximum = m;\n"
-+        "        for (uint b = 0; b < 4; b++) {\n"
-+        "            for (uint i = 0; i < 2; i++) {\n"
-+        "                const float w = start + b * 8 + col + i < rows ? exp(p[b].thread_elements()[i] - m) : 0.0f;\n"
-+        "                p[b].thread_elements()[i] = w;\n"
-+        "                block += w;\n"
-+        "            }\n"
-+        "        }\n"
-+        "        block += simd_shuffle_xor(block, 1);\n"
-+        "        block += simd_shuffle_xor(block, 8);\n"
-+        "        sum = sum * old + block;\n"
-+        "        for (uint d = 0; d < 16; d++) {\n"
-+        "            acc[d].thread_elements()[0] *= old;\n"
-+        "            acc[d].thread_elements()[1] *= old;\n"
-+        "            for (uint b = 0; b < 4; b++) {\n"
-+        "                simdgroup_float8x8 value;\n"
-+        "                simdgroup_load(value, values + b * 1024 + d * 8, 128, 0, false);\n"
-+        "                simdgroup_multiply_accumulate(acc[d], p[b], value, acc[d]);\n"
-+        "            }\n"
++        "    for (uint j = 0; j < shape.x; j++) {\n"
++        "        const uint b = j * stride + base;\n"
++        "        const float4 key = k[b], value = v[b];\n"
++        "        #pragma unroll\n"
++        "        for (uint i = 0; i < N; i++) {\n"
++        "            const float score = simd_sum(dot(query[i], key)) * rsqrt(128.0f);\n"
++        "            const float next = max(mx[i], score), old = exp(mx[i]-next), prob = exp(score-next);\n"
++        "            acc[i] = acc[i]*old + prob*value;\n"
++        "            den[i] = den[i]*old + prob;\n"
++        "            mx[i] = next;\n"
 +        "        }\n"
 +        "    }\n"
-+        "    const uint row = first + sg * 8 + line;\n"
-+        "    if (row < rows) {\n"
-+        "        const uint base = (row * width + head) * 4 + col;\n"
-+        "        for (uint d = 0; d < 16; d++) {\n"
-+        "            out[base + d * 8] = acc[d].thread_elements()[0] / sum;\n"
-+        "            out[base + d * 8 + 1] = acc[d].thread_elements()[1] / sum;\n"
-+        "        }\n"
++        "    #pragma unroll\n"
++        "    for (uint i = 0; i < N; i++) {\n"
++        "        if (first + i < shape.x) out[(first + i) * stride + base] = acc[i] / den[i];\n"
 +        "    }\n"
-+        "}\n"];
++        "}\n"
++        "\n"
++        "typedef decltype(proxima_m5_vis_attend<4>) proxima_m5_vis_attend_t;\n"
++        "template [[host_name(\"kernel_proxima_m5_vis_attend4\")]] kernel proxima_m5_vis_attend_t proxima_m5_vis_attend<4>;\n"
++        "template [[host_name(\"kernel_proxima_m5_vis_attend16\")]] kernel proxima_m5_vis_attend_t proxima_m5_vis_attend<4, 4>;\n"
++    ];
      return source;
  }
  
-@@ -55170,7 +55252,7 @@
-     "kernel_m5_dense_gemv",
+@@ -49149,7 +49208,7 @@
+         id<MTLComputePipelineState> pipeline = use_mv
+             ? ds4_gpu_get_pipeline("kernel_glm53_mul_mv_bf16_f32")
+             : ds4_gpu_get_mul_mm_pipeline(
+-                "kernel_glm53_mul_mm_bf16_f32", bc_inp, bc_out);
++                "kernel_proxima_mul_mm_bf16_f32", bc_inp, bc_out);
+         if (!pipeline) return 0;
+         int owned = 0;
+         id<MTLCommandBuffer> cb = ds4_gpu_command_buffer(&owned);
+@@ -49182,7 +49241,7 @@
+                     offset:ds4_gpu_tensor_offset(x) atIndex:2];
+             [enc setBuffer:ds4_gpu_tensor_buffer(out)
+                     offset:ds4_gpu_tensor_offset(out) atIndex:3];
+-            [enc setThreadgroupMemoryLength:(bc_out ? 8192u : 6144u) atIndex:0];
++            [enc setThreadgroupMemoryLength:12288u atIndex:0];
+             [enc dispatchThreadgroups:MTLSizeMake((n_rows + 31u) / 32u,
+                                                   (out_dim + 63u) / 64u, 1)
+                 threadsPerThreadgroup:MTLSizeMake(128, 1, 1)];
+@@ -55113,6 +55172,8 @@
+     M5_K_TP_FILTER,
+     M5_K_VIS_ROTATE,
+     M5_K_VIS_ATTEND,
++    M5_K_VIS_ATTEND4,
++    M5_K_VIS_ATTEND16,
+     M5_K_COUNT
+ };
+ 
+@@ -55171,6 +55232,8 @@
      "kernel_m5_tp_filter_experts",
      "kernel_m5_vis_rotate",
--    "kernel_m5_vis_attend",
-+    "kernel_proxima_m5_vis_attend",
+     "kernel_m5_vis_attend",
++    "kernel_proxima_m5_vis_attend4",
++    "kernel_proxima_m5_vis_attend16",
  };
  
  static id<MTLComputePipelineState> g_m5_pipelines[M5_K_COUNT];
-@@ -55224,7 +55306,8 @@
+@@ -55215,6 +55278,11 @@
+     const uint64_t r = (uint64_t)rows * 64u * sizeof(float);
+     struct { uint32_t rows, heads; } args = {rows, heads};
+     MTLSize grid = MTLSizeMake(rows, heads, 1);
++    /* Small images need the parallelism of one SIMD group per query. */
++    const bool wide = rows >= 2048 && heads == 16 && ds4_gpu_device_name_contains("M5 Max");
++    const NSUInteger tile = wide ? 16 : rows >= 256 ? 4 : 1;
++    const int kernel = wide ? M5_K_VIS_ATTEND16 : rows >= 256 ? M5_K_VIS_ATTEND4 : M5_K_VIS_ATTEND;
++    MTLSize queries = MTLSizeMake(((NSUInteger)rows + tile - 1) / tile, heads, 1);
+     qwen4_bind b[4];
+     return rows && heads &&
+         qwen4_bind_tensor(&b[0], q, n, "vision q") &&
+@@ -55224,7 +55292,7 @@
          m5_dispatch(M5_K_VIS_ROTATE, &args, sizeof(args), b, 4, grid, MTLSizeMake(64,1,1)) &&
          qwen4_bind_tensor(&b[2], v, n, "vision v") &&
          qwen4_bind_tensor(&b[3], out, n, "vision attention") &&
 -        m5_dispatch(M5_K_VIS_ATTEND, &args, sizeof(args), b, 4, grid, MTLSizeMake(32,1,1));
-+        m5_dispatch(M5_K_VIS_ATTEND, &args, sizeof(args), b, 4,
-+                    MTLSizeMake((rows + 31u) / 32u, heads, 1), MTLSizeMake(128,1,1));
++        m5_dispatch(kernel, &args, sizeof(args), b, 4, queries, MTLSizeMake(32, wide ? 4 : 1, 1));
  }
  
  int ds4_gpu_m5_embed_replicate_tensor(

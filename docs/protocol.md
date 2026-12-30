@@ -8,7 +8,7 @@ The stock agent already provides the first two stderr markers and the stdin fram
 python3 scripts/build_interrupt.py /absolute/path/to/ds4 --patch docs/proxima-protocol.patch
 ```
 
-The panel protocol lives in `ds4_agent.c`. The same patch repairs and speeds up the image encoder of Mistral 5 Nano in `ds4.c` and `ds4_metal.m`; it also makes `--power` work with that model, and chooses each token without going through the blocks of the vocabulary that min-p leaves out, which gives the same token sooner. If upstream changes that code, the builder leaves those edits out and says so. `docs/proxima-protocol.patch` is the whole diff for upstream revision `c9f4f1ed436bca455439dc8662e1c5e790bb0251`. A weekly CI job applies the patch to the latest upstream revision and compiles it (`build_interrupt.py --check`).
+The panel protocol lives in `ds4_agent.c`. The same patch repairs and speeds up the image encoder of Mistral 5 Nano in `ds4.c` and `ds4_metal.m`; it also makes `--power` work with that model, and chooses each token without going through the blocks of the vocabulary that min-p leaves out, which gives the same token sooner. The shaders of the encoder come from two pull requests of DwarfStar, [1440](https://github.com/antirez/ds4/pull/1440) and [1464](https://github.com/antirez/ds4/pull/1464); the builder adds them to the source the agent compiles, and the checkout keeps its own. If upstream changes that code, the builder leaves out the edits that no longer fit, and says which. `docs/proxima-protocol.patch` is the whole diff for upstream revision `18495dccf94a1f15c5e3442437dcfc01f1649859`. A weekly CI job applies the patch to the latest upstream revision and compiles it (`build_interrupt.py --check`).
 
 ## Channels
 
