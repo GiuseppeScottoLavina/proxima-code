@@ -60,7 +60,7 @@ For DeepSeek V4 Flash 0731, run `./download_model.sh ds4f-dspark` in the DwarfSt
 
 **Project instructions.** Put your conventions in a short `PROXIMA.md` (or `AGENTS.md`) in the project root: Proxima reads it when the model starts and hands it to the agent for the whole session, so you never have to repeat that a file needs a header or that tests run with `npm test`. Restart the model to pick up your edits.
 
-**Everyday comfort.** Long replies stay fast with dynamic rendering. Rename, delete or export a chat to Markdown. Keyboard shortcuts open the chat and attach the selection. Dictation runs on the device, in English or Italian, with voice commands. The interface is in English and Italian, and screen readers announce when a reply completes.
+**Everyday comfort.** Long replies stay fast with dynamic rendering. Rename, delete or export a chat to Markdown. Keyboard shortcuts open the chat and attach the selection. On macOS 26 and later dictation runs on the device, in English or Italian, with voice commands. The interface is in English and Italian, and screen readers announce when a reply completes.
 
 ## Requirements
 
@@ -73,7 +73,7 @@ For DeepSeek V4 Flash 0731, run `./download_model.sh ds4f-dspark` in the DwarfSt
 1. Download `proxima-code-<version>.vsix` from the [latest release](https://github.com/GiuseppeScottoLavina/proxima-code/releases/latest) and install it:
 
    ```sh
-   code --install-extension proxima-code-1.3.1.vsix
+   code --install-extension proxima-code-1.4.0.vsix
    ```
 
    To build it yourself, install Python 3.9+ and the Xcode Command Line Tools, then run `code --install-extension "$(python3 scripts/package.py)"` in this repository.

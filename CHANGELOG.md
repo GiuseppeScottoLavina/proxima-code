@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.4.0
 
 **When you update, rebuild the companion agent** as the manual describes: **Summarize now** needs it.
 
