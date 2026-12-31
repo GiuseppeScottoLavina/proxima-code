@@ -3,6 +3,7 @@
 ## 1.5.1
 
 - In the narrowest panel the title of **Model settings**, the state of the model in the **…** menu and the language list show all their words. They were cut.
+- The companion agent has not changed since 1.5.0. Coming from an earlier version, rebuild it as the manual describes.
 
 ## 1.5.0
 

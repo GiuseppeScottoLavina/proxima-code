@@ -1,7 +1,7 @@
 {
   "name": "proxima-code",
   "publisher": "proxima",
-  "version": "1.5.0",
+  "version": "1.5.1",
   "displayName": "Proxima",
   "description": "%description%",
   "engines": {
