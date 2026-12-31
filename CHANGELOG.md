@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.5.1
+
+- In the narrowest panel the title of **Model settings**, the state of the model in the **…** menu and the language list show all their words. They were cut.
+
 ## 1.5.0
 
 **When you update, rebuild the companion agent** as the manual describes. With an older one a queued message leaves when a tool starts, and an interruption in the seconds that follow can still lose it.

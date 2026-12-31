@@ -431,6 +431,22 @@ test('the chat is summarized on request, and a message written meanwhile waits',
     });
 });
 
+test('in the narrowest panel no title and no list is cut', { skip }, async () => {
+    await open(240, async ({ page, send, state, click }) => {
+        const whole = target => page.evaluate(`(e => e.checkVisibility() && e.scrollWidth <= e.clientWidth)(document.querySelector('${target}'))`);
+        await state({ ...busy, model: 'qwen' });
+        await page.evaluate(`document.getElementById('tools').open = true`);
+        assert.equal(await whole('#phase'), true, 'the state and the name of the model');
+        // The browser cuts the word of a closed list without telling anyone.
+        const [needs, has] = await page.evaluate(`(e => { const pen = document.createElement('canvas').getContext('2d'), look = getComputedStyle(e); pen.font = look.font;
+            return [Math.max(...[...e.options].map(o => pen.measureText(o.textContent).width)), e.clientWidth - parseFloat(look.paddingLeft) - parseFloat(look.paddingRight)]; })(document.getElementById('panel-language'))`);
+        assert.ok(has >= needs, 'the language: ' + needs + ' px in ' + has);
+        await page.evaluate(`document.getElementById('tools').open = false`);
+        await click('#tune');
+        assert.equal(await whole('#tuning-title'), true, 'the title of the settings');
+    });
+});
+
 test('at work the box keeps its gradient edge, and nothing in it moves', { skip }, async () => {
     await open(420, async ({ page, send, state }) => {
         await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
