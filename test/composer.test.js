@@ -1,5 +1,5 @@
 'use strict';
-// The bar over the message and the box under it: what fits at each width, what
+// The box where a message is written: what fits at each width, what
 // the menus ask for, and what a message does with a model that is not ready.
 const test = require('node:test');
 const assert = require('node:assert/strict');
@@ -29,43 +29,51 @@ const open = (width, run) => withPage({ language: 'it', theme: 'dark', width, he
     return run({ page, send, state, type, click, posted });
 });
 
-test('the bar and the box fit at every width, in one row each', { skip }, async () => {
-    for (const width of [240, 300, 420, 560]) await open(width, async ({ page, send, state, type }) => {
-        const look = () => page.evaluate(`(() => { const box = id => document.querySelector(id).getBoundingClientRect(), bar = document.getElementById('compose-bar'), row = document.querySelector('.compose-actions');
-            const seen = [...bar.querySelectorAll(':scope > .compose-chip, :scope > #turn-stats'), ...row.children].filter(n => n.checkVisibility()).map(n => n.getBoundingClientRect());
-            return { bar: box('#compose-bar').height, footer: box('footer').height, wide: bar.scrollWidth <= bar.clientWidth && row.scrollWidth <= row.clientWidth,
-                inside: seen.every(r => r.left >= 0 && r.right <= document.documentElement.getBoundingClientRect().right - 3),
-                apart: [...bar.querySelectorAll(':scope > .compose-chip, :scope > #turn-stats')].map(n => n.getBoundingClientRect()).every((r, i, all) => !i || r.left >= all[i - 1].right - 1),
-                model: document.getElementById('model-chip').innerText.replace(/\\s+/g, ' ').trim(), stats: document.getElementById('turn-stats').innerText.replace(/\\s+/g, ' ').trim(),
-                gap: (a => a && document.getElementById('follow-up').getBoundingClientRect().left - document.getElementById('interrupt').getBoundingClientRect().right)(document.getElementById('follow-up').checkVisibility()) }; })()`);
+test('everything is in the box, and its row fits whole at every width', { skip }, async () => {
+    const wide = { ...profiles, mistral: { ...profiles.mistral, values: { ...profiles.mistral.values, effort: 3 }, running: { ...profiles.mistral.running, effort: 3 } } };
+    for (const width of [240, 300, 330, 420, 560]) await open(width, async ({ page, state, type }) => {
+        const look = () => page.evaluate(`(() => { const row = document.querySelector('.compose-actions'), box = document.querySelector('footer').getBoundingClientRect(), text = document.getElementById('draft').getBoundingClientRect();
+            const seen = [...row.children].filter(n => n.checkVisibility() && n.className !== 'compose-gap'), at = seen.map(n => n.getBoundingClientRect());
+            return { ids: seen.map(n => n.id).join(' '), one: at.every(r => Math.abs(r.top + r.height / 2 - at[0].top - at[0].height / 2) < 1.5), under: at.every(r => r.top >= text.bottom),
+                inside: at.every(r => r.left >= box.left && r.right <= box.right), apart: at.every((r, i) => !i || r.left >= at[i - 1].right - 1),
+                cut: [...document.querySelectorAll('#model-name > *')].some(n => n.scrollWidth > n.clientWidth && n.checkVisibility() && n.tagName === 'SPAN'),
+                mode: document.getElementById('mode-chip').innerText.trim(), model: document.getElementById('model-name').innerText.replace(/\\s+/g, ' ').trim(), left: Math.round(document.getElementById('model-chip').getBoundingClientRect().width) }; })()`);
+        const fits = (seen, when) => assert.deepEqual([seen.one, seen.under, seen.inside, seen.apart, seen.cut], [true, true, true, true, false], width + ' px, ' + when + ': ' + JSON.stringify(seen));
         const rest = await look();
-        assert.deepEqual([rest.bar, rest.footer, rest.wide, rest.inside, rest.apart], [28, 44, true, true, true], width + ' px: ' + JSON.stringify(rest));
-        assert.equal(rest.model, width >= 560 ? 'Mistral 5 Nano Basso' : width >= 420 ? 'Nano Basso' : 'Nano');
+        fits(rest, 'ready');
+        assert.equal(rest.mode, width >= 560 ? 'Modifica' : '');
+        assert.equal(rest.model, width >= 420 ? 'Mistral 5 Nano Basso' : 'Nano Basso');
+        assert.equal(rest.ids, width >= 300 ? 'files commands mode-chip model-chip context-meter voice send' : 'files commands mode-chip model-chip send');
+        // At the first letter two buttons come, and what is on the left stays as it is.
         await state(busy);
-        await send({ type: 'activity', activity: { kind: 'writing', since: Date.now() - 4000, turnStarted: Date.now() - 65000 } });
-        await type('Ora i test');
         const work = await look();
-        assert.deepEqual([work.bar, work.wide, work.inside, work.apart], [28, true, true, true], width + ' px, at work: ' + JSON.stringify(work));
-        assert.ok(work.gap >= 6, width + ' px: Stop is ' + work.gap + ' px from the button that sends');
-        assert.match(work.stats, width >= 560 ? /^Scrive la risposta 4 s 38 tok\/s$/ : width >= 420 ? /^Scrive 38 tok\/s$/ : /^Scrive$/);
-        await state({ ...ready, mode: 'full', selectedMode: 'full' });
-        const full = await look();
-        assert.deepEqual([full.wide, full.inside, full.apart], [true, true, true], width + ' px, full access');
+        fits(work, 'at work');
+        await type('Ora i test');
+        const draft = await look();
+        fits(draft, 'at work with a draft');
+        assert.match(draft.ids, /queue-follow-up interrupt-follow-up interrupt$/);
+        assert.deepEqual([draft.model, draft.left], [work.model, work.left], width + ' px: the model moved at the first letter');
+        await state({ ...ready, mode: 'full', selectedMode: 'full' }, wide);
+        fits(await look(), 'full access, longest effort');
+        await state({ ...ready, phase: 'stopped' });
+        const stopped = await look();
+        fits(stopped, 'stopped');
+        assert.match(stopped.ids, /model-chip start/);
     });
 });
 
-test('a longer message takes the whole width and keeps it until it is sent', { skip }, async () => {
-    await open(420, async ({ page, type }) => {
-        const look = () => page.evaluate(`({ tall: document.querySelector('.compose-actions').classList.contains('tall'), wide: document.getElementById('draft').offsetWidth, height: document.querySelector('footer').offsetHeight })`);
-        await type('Ciao');
-        assert.equal((await look()).tall, false);
-        await type('Aggiungi la paginazione all’elenco degli ordini e mostra quanti sono');
-        const long = await look();
-        assert.ok(long.tall && long.wide > 370, JSON.stringify(long));
-        await type('Aggiungi la paginazione');
-        assert.equal((await look()).tall, true, 'the row does not jump back while a word is deleted');
+test('a menu opens over the box and over the prompt pinned at the top', { skip }, async () => {
+    await open(420, async ({ page, type, click }) => {
+        await page.evaluate(`document.documentElement.style.height = document.body.style.height = '460px'`);
+        await type('/');
+        await page.sleep(80);
+        const top = id => page.evaluate(`(() => { const m = document.getElementById('${id}'), r = m.getBoundingClientRect(), box = document.querySelector('footer').getBoundingClientRect(), pin = document.querySelector('.message[data-role=user]').getBoundingClientRect();
+            const y = Math.max(r.top, pin.top) + 12; return { mine: m.contains(document.elementFromPoint(pin.right - 20, y)), crosses: r.top < pin.bottom, above: r.bottom <= box.top, width: Math.abs(r.width - box.width) }; })()`);
+        assert.deepEqual(await top('reference-suggestions'), { mine: true, crosses: true, above: true, width: 0 });
         await type('');
-        assert.deepEqual([(await look()).tall, (await look()).height], [false, 44]);
+        await click('#model-chip');
+        const menu = await top('model-menu');
+        assert.deepEqual([menu.above, menu.width], [true, 0]);
     });
 });
 
@@ -141,6 +149,9 @@ test('the model menu says what a change costs and asks for exactly that', { skip
 test('with no model running a choice is taken at once, and Send starts the model', { skip }, async () => {
     await open(420, async ({ page, send, state, type, click, posted }) => {
         await state({ ...ready, phase: 'stopped' });
+        await click('#start');
+        assert.deepEqual(await posted(), [{ type: 'selectModel', model: 'mistral' }]);
+        await send({ type: 'launchSettled' });
         await click('#model-chip');
         await click('#model-menu [data-key=qwen]');
         await click('#model-menu [data-key=effort-1]');
@@ -178,18 +189,21 @@ test('a message for a model at work is queued, or interrupts it', { skip }, asyn
         const enter = metaKey => page.evaluate(`document.getElementById('draft').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', metaKey: ${metaKey}, bubbles: true, cancelable: true }))`);
         const again = async () => { await page.evaluate(`window.dispatchEvent(new MessageEvent('message', { data: { type: 'notice', text: '' } }))`); await state(busy); };
         await state(busy);
-        assert.equal(await page.evaluate(`document.getElementById('follow-up').checkVisibility()`), false);
+        const ways = () => page.evaluate(`['queue-follow-up', 'interrupt-follow-up'].filter(id => document.getElementById(id).checkVisibility()).map(id => document.getElementById(id).title)`);
+        assert.deepEqual(await ways(), []);
         await type('E i test');
-        assert.equal(await page.evaluate(`document.getElementById('follow-up-send').textContent`), 'Accoda');
+        assert.deepEqual(await ways(), ['Accoda messaggio (↵)', 'Interrompi e invia (⌘↵)']);
         await enter(false);
         assert.deepEqual(await posted(), [{ type: 'followUp', text: 'E i test', interrupt: false }]);
         await again(); await enter(true);
         assert.deepEqual(await posted(), [{ type: 'followUp', text: 'E i test', interrupt: true }]);
-        await again(); await click('#follow-up-more'); await click('#follow-up-menu [data-key=interrupt]');
+        await again(); await click('#interrupt-follow-up');
         assert.deepEqual(await posted(), [{ type: 'followUp', text: 'E i test', interrupt: true }]);
         // An agent that cannot queue offers the one way it has.
         await again(); await state({ ...busy, canQueue: false });
-        assert.deepEqual(await page.evaluate(`[document.getElementById('follow-up-send').textContent, document.getElementById('follow-up-more').checkVisibility()]`), ['Invia ora', false]);
+        assert.deepEqual(await ways(), ['Interrompi e invia (↵)']);
+        await enter(false);
+        assert.deepEqual(await posted(), [{ type: 'followUp', text: 'E i test', interrupt: true }]);
     });
 });
 
@@ -226,7 +240,7 @@ test('the chat is summarized on request, and a message written meanwhile waits',
         assert.deepEqual(await posted(), [{ type: 'command', name: '/compact' }]);
         await state({ ...busy, compactFrom: 20000, compacting: true });
         await type('Poi i test');
-        const seen = await page.evaluate(`({ queue: document.getElementById('follow-up').checkVisibility(), stop: document.getElementById('interrupt').checkVisibility(), apart: document.getElementById('send').getBoundingClientRect().left - document.getElementById('interrupt').getBoundingClientRect().right >= 6, send: document.getElementById('send').title })`);
+        const seen = await page.evaluate(`({ queue: document.getElementById('queue-follow-up').checkVisibility(), stop: document.getElementById('interrupt').checkVisibility(), apart: document.getElementById('send').getBoundingClientRect().left - document.getElementById('interrupt').getBoundingClientRect().right >= 6, send: document.getElementById('send').title })`);
         assert.deepEqual(seen, { queue: false, stop: true, apart: true, send: 'Invia dopo il riassunto' });
         await page.key('Enter');
         assert.deepEqual(await posted(), [], 'the message went to a model that is summarizing');
@@ -235,13 +249,13 @@ test('the chat is summarized on request, and a message written meanwhile waits',
     });
 });
 
-test('at work the box keeps its gradient edge, and nothing in the bar moves', { skip }, async () => {
+test('at work the box keeps its gradient edge, and nothing in it moves', { skip }, async () => {
     await open(420, async ({ page, send, state }) => {
         await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
         await state(busy);
         await send({ type: 'activity', activity: { kind: 'writing', since: Date.now(), turnStarted: Date.now() } });
         await page.settled();
         assert.match(await page.evaluate(`getComputedStyle(document.querySelector('footer')).backgroundImage`), /linear-gradient\(106deg/);
-        assert.deepEqual(await page.evaluate(`document.getAnimations().filter(a => a.effect.target.closest('#compose-bar, footer') && a.effect.getTiming().iterations === Infinity).length`), 0);
+        assert.deepEqual(await page.evaluate(`document.getAnimations().filter(a => a.effect.target.closest('footer') && a.effect.getTiming().iterations === Infinity).length`), 0);
     });
 });

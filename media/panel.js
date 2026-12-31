@@ -387,7 +387,7 @@
     const tip = $('hover-tip');
     let hovered;
     function describe(control) {
-        if (control.getAttribute('aria-expanded')==='true' && control.closest('#compose-bar,footer')) return '';
+        if (control.getAttribute('aria-expanded')==='true' && control.closest('footer')) return '';
         const said = control.dataset.tip || control.title || control.getAttribute('aria-label');
         // A tip that repeats a label already in full view only covers the panel.
         return said || (control.scrollWidth > control.clientWidth ? control.textContent.trim() : '');
@@ -423,8 +423,6 @@
         thinking:t('Thinking'), preparing:t('Preparing'), tool:t('Running'), results:t('Reading the results'), writing:t('Writing the reply'),
         compacting:t('Making room in the context'), finalizing:t('Checking the changed files'), opening:t('Opening a new chat')
     };
-    const briefNames = {thinking:t('Thinks'), prefill:t('Reads'), results:t('Reads'), writing:t('Writes'), compacting:t('Summarizes'), saving:t('Saves'),
-        waitingSave:t('Saves'), finalizing:t('Checks'), stopping:t('Stops'), opening:t('Opens')};
     function activityText(a) {
         return (activityNames[a.kind] || '') + (a.label && a.kind!=='loading' ? ': ' + a.label : '');
     }
@@ -609,7 +607,6 @@
             (u.saved ? t(' tokens · where this chat was left') : t(' tokens · latest ds4 sample')) :
             state.phase==='terminal' ? t('See the native terminal status bar for context usage') : t('Context window · waiting for a sample from ds4');
         meter.setAttribute('aria-label',meter.title);
-        $('context-share').textContent=u ? percent+'%' : '–';
         if (openMenu==='context') drawContextMenu();
         renderStats(u, percent);
         if(hovered===meter)showTip(meter);
@@ -652,15 +649,6 @@
         return node;
     }
     const unit = text => { const u = el('span','unit'); u.textContent = text; return u; };
-    /** The state of a model that is not working: a dot and a word. */
-    function resting(kind, word, about) {
-        const node = el('span','stat rest'), text = el('span','label');
-        text.textContent = word;
-        node.append(el('span','dot'), text);
-        node.dataset.state = kind;
-        node.dataset.tip = about;
-        return node;
-    }
     const pair = (...parts) => { const f = document.createDocumentFragment(); f.append(...parts); return f; };
     // Generation speed over the turn, drawn as a sparkline: one sample for each
     // second of writing, whatever else makes the panel draw itself.
@@ -842,7 +830,7 @@
         if (generating && Number.isFinite(speed))
             composer.style.setProperty('--nova-energy', String(Math.min(1, speed / 40)));
         else composer.style.removeProperty('--nova-energy');
-        const speedChip = () => chip('zap', pair(num(Math.round(speed)), unit('tok/s'), ...(speedSamples.length > 1 ? [sparkline(speedSamples)] : [])),
+        const speedChip = () => chip('zap', pair(decimal(speed), unit('tok/s'), ...(speedSamples.length > 1 ? [sparkline(speedSamples)] : [])),
             t('Generation') + ' ' + decimal(speed) + ' tok/s' + (m.currentTps ? ' · ' + t('average') + ' ' + decimal(m.generationTps) : '') + (details.length ? '\n' + details.join('\n') : ''));
         if (live) {
             const {verb, what, info, mono} = doing(activity);
@@ -859,7 +847,6 @@
                 const name = el('span','doing');
                 name.textContent = verb;
                 text.append(name);
-                if (briefNames[activity.kind]) { const one = el('span','brief'); one.textContent = briefNames[activity.kind]; one.setAttribute('aria-hidden','true'); text.append(one); }
                 if (what) {
                     const object = el('span','object' + (mono ? ' mono' : ''));
                     object.textContent = what;
@@ -873,7 +860,7 @@
             step.dataset.tip = activityText(activity) + ' · ' + elapsed(activity.since);
             chips.push(step);
             if (activity.turnStarted && activity.turnStarted!==activity.since)
-                chips.push(chip('clock', elapsed(activity.turnStarted), t('Turn') + ' ' + elapsed(activity.turnStarted), 'clock'));
+                chips.push(chip('clock', elapsed(activity.turnStarted), t('Turn') + ' ' + elapsed(activity.turnStarted)));
             const reading = activity.kind==='prefill' || activity.kind==='results';
             const processing = reading && prefill && prefill.total > 0 && Date.now() - prefill.at < 5000 && prefill.done < prefill.total;
             if (generating) chips.push(speedChip());
@@ -884,13 +871,19 @@
             }
             else if (m?.stage==='prefill' && m.prefillTps>0) chips.push(chip('zap', pair(decimal(m.prefillTps), unit('tok/s')), t('Prefill ') + decimal(m.prefillTps) + ' tok/s' + '\n' + details.join('\n')));
         } else if (!busy && state.phase==='ready') {
-            // The recap under the reply has the numbers of the turn; the last
-            // ones stay one hover away.
+            const ready = el('span','stat');
+            ready.append(el('span','dot ok'), t('Ready'));
+            ready.dataset.tip = [t('Ready') + (names[state.model] ? ' · ' + names[state.model] : ''), ...details, systemSummary()].filter(Boolean).join('\n');
+            chips.push(ready);
             const sum = activity?.summary;
-            chips.push(resting('ready', t('Ready'), [t('Ready') + (names[state.model] ? ' · ' + names[state.model] : ''),
-                sum && [t('Last turn') + ' ' + duration(sum.duration), sum.firstOutput!==undefined && t('first output') + ' ' + duration(sum.firstOutput),
-                    sum.tools && sum.tools + ' ' + (sum.tools===1 ? t('tool') : t('tools')), sum.tokens && num(sum.tokens) + ' ' + t('tokens')].filter(Boolean).join(' · '),
-                ...details, systemSummary()].filter(Boolean).join('\n')));
+            if (sum) {
+                // The recap under the reply has the time, and the steps are above it.
+                const told = records.get(String(sum.replyId))?.recap;
+                if (!told) chips.push(chip('clock', duration(sum.duration), t('Last turn') + ' ' + duration(sum.duration)));
+                if (sum.firstOutput!==undefined) chips.push(chip('first', duration(sum.firstOutput), t('first output') + ' ' + duration(sum.firstOutput)));
+                if (sum.tools && !told) chips.push(chip('tools', sum.tools, sum.tools + ' ' + (sum.tools===1 ? t('tool') : t('tools'))));
+                if (sum.tokens) chips.push(chip('', pair(num(sum.tokens), unit('tok')), num(sum.tokens) + ' ' + t('tokens')));
+            }
         } else if (busy) {
             const now = el('span','stat now');
             const text = el('span','label');
@@ -900,18 +893,18 @@
             now.dataset.tip = [text.textContent, ...details].join('\n');
             chips.push(now);
             if (generating) chips.push(speedChip());
-        } else if (state.phase==='loading' || requestedModel) chips.push(resting('loading', t('Starting'), t('Starting ') + (names[requestedModel || state.model] || '')));
-        else chips.push(resting(state.phase==='error' ? 'error' : 'stopped', state.phase==='error' ? t('Error') : state.phase==='terminal' ? t('Terminal') : t('Stopped'),
-            (phases[state.phase] || t('Stopped')) + (state.phase==='stopped' ? '\n' + t('Sending a message starts the model.') : '')));
+        }
         chips.push(...systemChips(busy || state.phase==='loading'));
         if (step?.parentNode === stats) {
             while (step.nextSibling) step.nextSibling.remove();
             stats.append(...chips.slice(1));
         } else stats.replaceChildren(...chips);
+        stats.hidden = !chips.length;
         const summary = chips.map(c => c.dataset.tip.split('\n')[0]).join(' · ');
         stats.setAttribute('aria-label', t('Agent statistics') + ': ' + summary);
         stats.dataset.tip = chips.map(c => c.dataset.tip).join('\n');
         stats.classList.toggle('warn', chips.some(c => c.classList.contains('warn')));
+        $('engine-dot').dataset.state = state.phase==='loading' || requestedModel ? 'loading' : active() ? (chips.some(c => c.classList.contains('warn')) ? 'warn' : busy ? 'busy' : 'ready') : 'off';
         if (hovered && stats.contains(hovered)) showTip(hovered);
     }
     let historyItems=[], currentChatId, activeId, historyWanted;
@@ -1097,18 +1090,13 @@
         post('language',{value});
     });
     $('tools').addEventListener('click',e=>{if(e.target.closest('button'))$('tools').open=false;});
-    // One line shares its row with the buttons. The first text that does not fit
-    // there takes the whole width, with the buttons under it, and keeps it until
-    // the field is empty: a layout that followed every word would flicker.
     function resizeDraft(){
-        const atEnd = nearEnd(), row = draft.parentElement;
-        if (!draft.value) row.classList.remove('tall');
+        const atEnd = nearEnd();
         draft.style.height='auto';
-        if (draft.value && !row.classList.contains('tall') && draft.scrollHeight > draft.clientHeight + 2) row.classList.add('tall');
         draft.style.height=Math.ceil(draft.scrollHeight)+'px';
         if (atEnd) requestFollow();
     }
-    new ResizeObserver(()=>resizeDraft()).observe(document.documentElement);
+    new ResizeObserver(()=>{ resizeDraft(); fitRow(); }).observe(document.documentElement);
     let requestedModel;
     // The ways a draft can reach a model that is working, the first one with
     // Enter; and whether a draft waits for the model that is starting.
@@ -1130,6 +1118,7 @@
         title.title = echo ? state.cwd : full;
     }
     function refreshControls() {
+        resizeDraft();
         drawTitle();
         renderUsage();
         const loadingModel=requestedModel || (state.phase==='loading' && state.model);
@@ -1138,7 +1127,6 @@
         const runningTurn=state.phase==='busy' || sentDraft!==null;
         languageSelector.disabled = runningTurn || !!state.pending || !!loadingModel ||
             state.phase==='stopping' || $('voice').getAttribute('aria-pressed')==='true';
-        drawChips();
         const processing = state.phase === 'busy' ||
             (state.phase === 'ready' && (state.pending || sentDraft !== null));
         const spinner = $('turn-spinner');
@@ -1155,12 +1143,14 @@
         const hasDraft = Boolean(draft.value.trim() || attachments.some(item => item.path));
         const canFollowUp = state.phase==='busy' && !state.compacting && !state.pending && !state.queued && !state.followUpPending && sentDraft===null && hasDraft && !saving;
         followUpWays = canFollowUp ? [state.canQueue && 'queue', state.canCancel && 'interrupt'].filter(Boolean) : [];
-        $('follow-up').hidden = !followUpWays.length;
-        $('follow-up-more').hidden = followUpWays.length < 2;
-        $('follow-up-send').textContent = followUpWays[0]==='interrupt' ? t('Send now') : t('Queue');
-        $('follow-up-send').title = followUpWays[0]==='interrupt' ? t('Interrupt and send') + ' (↵)' : t('It is sent when this turn ends') + ' (↵)';
-        if (openMenu==='follow-up' && followUpWays.length < 2) closeMenu();
+        $('queue-follow-up').hidden = !followUpWays.includes('queue');
+        $('interrupt-follow-up').hidden = !followUpWays.includes('interrupt');
+        $('queue-follow-up').title = t('Queue message') + ' (↵)';
+        $('interrupt-follow-up').title = t('Interrupt and send') + (followUpWays[0]==='interrupt' ? ' (↵)' : ' (⌘↵)');
         // A message written during a summary waits for it, like for a model that loads.
+        $('start').disabled = !!requestedModel || active() || state.phase==='stopping';
+        $('start').title = t('Start the selected model');
+        $('start').setAttribute('aria-label', t('Start model'));
         $('send').hidden=runningTurn && !(state.compacting && hasDraft);
         $('interrupt').hidden=!runningTurn;
         $('interrupt').disabled=state.phase==='busy' && !state.canCancel;
@@ -1174,8 +1164,7 @@
         $('send').innerHTML = waiting ? CLOCK : ARROW;
         $('send').title = waiting ? t('It is sent when the model is ready. Press to keep it here.') : state.compacting ? t('Send after the summary') : starts ? t('Start the model and send') : t('Send');
         $('send').setAttribute('aria-label', $('send').title);
-        // The buttons are in place now, and the text has what they leave.
-        resizeDraft();
+        drawChips();
         $('stop').disabled = state.phase === 'stopping';
         $('restart').disabled = state.phase === 'stopping';
         // Rewind works on any quiet moment of this chat, even after a stop.
@@ -3124,16 +3113,16 @@
             if (event.metaKey && followUpWays.includes('interrupt')) send('interrupt'); else send();
         }
     });
-    // The bar over the message: what Proxima may do, the model and the context.
-    // Each opens a menu over the bar, one at a time, and none of them moves.
+    // The row under the message: what Proxima may do, the model and the context.
+    // Each opens a menu over the box, one at a time.
     const MODES = [
-        ['read','read',t('Read'),t('Read'),t('Reads and searches, changes nothing')],
-        ['plan','plan',t('Plan'),t('Plan'),t('Proposes, then you approve')],
-        ['edit','edit',t('Edit'),t('Edit'),t('Writes in the project, no network')],
-        ['full','unlock',t('Full access'),t('Full'),t('Network, Chrome and other files')]
+        ['read','read',t('Read'),t('Reads and searches, changes nothing')],
+        ['plan','plan',t('Plan'),t('Proposes, then you approve')],
+        ['edit','edit',t('Edit'),t('Writes in the project, no network')],
+        ['full','unlock',t('Full access'),t('Network, Chrome and other files')]
     ];
     const EFFORTS = {1:[t('Low'),t('Answers sooner')], 2:[t('High'),t('Reasons more before it writes')], 3:[t('Max'),t('For hard problems, much slower')]};
-    const MENUS = {mode:['mode-chip',drawModeMenu], model:['model-chip',drawModelMenu], context:['context-meter',drawContextMenu], 'follow-up':['follow-up-more',drawFollowUpMenu]};
+    const MENUS = {mode:['mode-chip',drawModeMenu], model:['model-chip',drawModelMenu], context:['context-meter',drawContextMenu]};
     // The model menu holds what the user picked and has not applied yet.
     let openMenu, fromKeys = false, askingFull = false, picked;
     let wantedMode, modeTimer;
@@ -3158,7 +3147,6 @@
     function showMenu(name, keys=false) {
         closeMenu(); hideReferences(); hideTip();
         $('tools').open = false;
-        if (name==='follow-up' && followUpWays.length < 2) return;
         openMenu = name; fromKeys = keys;
         const menu = $(name+'-menu');
         menu.hidden = false; menu.scrollTop = 0;
@@ -3223,20 +3211,38 @@
     };
 
     function drawChips() {
-        const mode = wantedMode || state.selectedMode || 'edit', [,icon,name,short] = MODES.find(([key]) => key===mode);
+        const mode = wantedMode || state.selectedMode || 'edit', [,icon,name] = MODES.find(([key]) => key===mode);
         const words = (long, brief) => [menuNode('span','long',long), menuNode('span','short',brief)];
         const svgNode = (...args) => { const node = el('span'); node.innerHTML = glyph(...args); return node.firstChild; };
-        fill($('mode-chip'), svgNode(icon), ...words(name,short), svgNode('down','chev'));
+        fill($('mode-chip'), svgNode(icon), menuNode('span','long',name), svgNode('down','chev'));
         $('mode-chip').dataset.mode = mode;
         $('mode-chip').title = t('Session mode') + ': ' + name + '\n' + t('Shift+Tab in the message changes it');
         $('mode-chip').setAttribute('aria-label', t('Session mode') + ': ' + name);
         const model = chipModel(), facts = profiles[model];
         const effort = EFFORTS[(active() && facts?.running || facts?.values)?.effort]?.[0];
-        fill($('model-chip'), ...words(names[model] || t('Model'), shortNames[model] || t('Model')), effort && menuNode('span','effort',effort), svgNode('down','chev'));
-        $('model-chip').title = (names[model] || '') + (effort ? '\n' + t('Reasoning') + ': ' + effort : '');
+        fill($('model-name'), ...words(names[model] || t('Model'), shortNames[model] || t('Model')), effort && menuNode('span','effort',effort), svgNode('down','chev'));
+        $('model-chip').title = (names[model] || '') + ' · ' + (phases[state.phase] || t('Waiting')) + (effort ? '\n' + t('Reasoning') + ': ' + effort : '');
         $('model-chip').setAttribute('aria-label', t('Model') + ': ' + (names[model] || '') + (effort ? ', ' + t('Reasoning') + ' ' + effort : ''));
+        fitRow();
         if (openMenu==='mode') drawModeMenu();
         if (openMenu==='model') drawModelMenu();
+    }
+
+    /** Takes from the row under the message what its width has no room for, one step
+     * at a time. It measures only when the width or something in the row changed. */
+    let fitted;
+    function fitRow() {
+        const row = $('mode-chip').parentElement, gap = row.querySelector('.compose-gap'), name = $('model-name');
+        const width = row.clientWidth, seen = [...row.children].filter(node => !node.hidden && !(node.id==='start' && node.disabled)).map(node => node.id);
+        const key = [width, seen, $('mode-chip').textContent, name.textContent, $('voice').getAttribute('aria-pressed')].join(' ');
+        if (!width || key===fitted) return;
+        fitted = key;
+        // A model at work leaves room for the two buttons a draft brings, so that
+        // nothing moves at the first letter.
+        gap.style.minWidth = !$('interrupt').hidden && !followUpWays.length ? '60px' : '';
+        const cut = () => row.scrollWidth > row.clientWidth || [...name.children].some(part => part.scrollWidth > part.clientWidth);
+        row.className = 'compose-actions';
+        for (let step = 1; step < 8 && cut(); step++) row.classList.add('fit-'+step);
     }
 
     function pickMode(value) {
@@ -3272,7 +3278,7 @@
                 menuButton('give', t('Give access'), () => pickMode('full'), {kind:'risk'})));
             return;
         }
-        fill($('mode-menu'), radios(t('Session mode'), MODES.map(([key,icon,name,,about]) => menuRow(key, name, about,
+        fill($('mode-menu'), radios(t('Session mode'), MODES.map(([key,icon,name,about]) => menuRow(key, name, about,
             () => { if (key==='full' && mode!=='full') { askingFull = true; drawModeMenu(); } else pickMode(key); },
             {icon, on:key===mode, tone:key, disabled:locked && key!==mode}))),
         menuFoot(locked ? t('You can change it when the model is not working.') : t('macOS enforces these limits.') + (active() ? ' ' + restartText(state.model, t('A change restarts the model')) : '')));
@@ -3371,11 +3377,6 @@
             menuButton('fresh', t('New chat'), () => { closeMenu(true); post('fresh'); }, {disabled:modeLocked()})));
     }
 
-    function drawFollowUpMenu() {
-        const how = (way, name, about, keys) => menuRow(way, name, about, () => { closeMenu(); send(way); draft.focus(); }, {fact:keys});
-        fill($('follow-up-menu'), how('queue', t('Queue'), t('it is sent when this turn ends'), '↵'),
-            how('interrupt', t('Interrupt and send'), t('the turn stops here'), '⌘↵'));
-    }
     // Model settings. A choice between off and on is a switch; the SSD
     // streaming field is a switch with the cache budget beside it, since its
     // zero means "off" and every other value is a size. Sections follow what
@@ -3522,6 +3523,7 @@
         $('tuning-note').textContent=data.model==='mistral'?t('Mistral 5 Nano includes vision and MTP. SSD streaming is optional; lower the context or enable streaming if memory pressure is high.'):data.model==='deepseek'?t('DeepSeek V4 Flash 0731 requires resident weights for DSpark. Disable SSD streaming only if the model and support GGUF fit in RAM. V4.1 supports DSpark with SSD streaming.'):t('On a 64 GB Mac, a 32K context with MTP and without image input is what fits in memory. For pictures or a longer context, turn on SSD streaming and turn MTP off.');
         refreshTuning();
     }
+    button('start', () => requestStart(preferred || configured));
     button('search-chat',()=>post('searchChat'));
     button('review-all',()=>post('diff',{path:'*'}));
     button('thread-lines',()=>post('diff',{path:'*'}));
@@ -3534,7 +3536,8 @@
     button('implement-plan',()=>post('implementPlan'));
     button('check-setup',()=>post('checkSetup'));
     button('send',()=>send());
-    button('follow-up-send',()=>send());
+    button('queue-follow-up',()=>send('queue'));
+    button('interrupt-follow-up',()=>send('interrupt'));
     button('interrupt',()=>post('interrupt'));
     for (const id of ['fresh','voice']) button(id,()=>post(id));
     // The + button hands the ask to the host, which answers with the files of

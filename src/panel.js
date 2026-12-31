@@ -135,34 +135,33 @@ function panelHtml(vscode, webview, mediaUri, language = 'en', preference = 'aut
     </div>
 </section>
 <div id="turn-actions" hidden><button id="implement-plan" type="button" class="primary">${attribute(t("Implement plan"))}</button><small>${attribute(t("Switches to Edit mode and asks the agent to proceed."))}</small></div>
+<div id="turn-stats" tabindex="0" aria-label="${attribute(t("Agent statistics"))}" hidden></div>
 <div id="announcer" class="sr-only" role="status" aria-live="polite"></div>
 <div id="launch-progress" hidden></div>
-<!-- One line over the composer: what the next message runs with on the left,
-     what the model is doing and the room it has left on the right. The menus
-     open over this line, so none of them covers the text being written. -->
-<div id="compose-bar">
+<!-- Everything about a message is in one box: the text, and under it a row with
+     what to attach and run on the left and what acts on the text on the right.
+     The menus of the row open over the box, so none covers the text. -->
+<footer>
     <div id="reference-suggestions" class="compose-menu" role="listbox" aria-label="${attribute(t('Project file and folder suggestions'))}" data-commands="${attribute(JSON.stringify(SLASH_COMMANDS.map(([name, text, menu]) => [name, t(text), menu || ''])))}" hidden></div>
     <section id="mode-menu" class="compose-menu" role="group" aria-label="${attribute(t('Session mode'))}" hidden></section>
     <section id="model-menu" class="compose-menu" role="group" aria-label="${attribute(t('Model and reasoning'))}" hidden></section>
     <section id="context-menu" class="compose-menu end" role="group" aria-label="${attribute(t('Context window'))}" hidden></section>
-    <section id="follow-up-menu" class="compose-menu end" role="group" aria-label="${attribute(t('Ways to send'))}" hidden></section>
-    <button id="mode-chip" class="compose-chip" type="button" aria-expanded="false" aria-controls="mode-menu"></button>
-    <button id="model-chip" class="compose-chip" type="button" aria-expanded="false" aria-controls="model-menu"></button>
-    <div id="turn-stats" tabindex="0" role="group" aria-label="${attribute(t("Agent statistics"))}"></div>
-    <button id="context-meter" class="compose-chip" type="button" aria-expanded="false" aria-controls="context-menu" aria-label="${attribute(t("Context window"))}"><svg aria-hidden="true" width="15" height="15" viewBox="0 0 20 20"><circle class="track" cx="10" cy="10" r="7.5"/><circle id="context-fill" cx="10" cy="10" r="7.5" pathLength="100" stroke-dasharray="0 100" transform="rotate(-90 10 10)"/></svg><span id="context-share"></span></button>
-</div>
-<footer>
     <div id="drop-veil" aria-hidden="true">${icon('M12 4v11 M7 10l5 5 5-5 M5 20h14')}<span>${attribute(t("Drop to attach"))}</span></div>
     <div id="attachments" role="group" aria-label="${attribute(t("Attachments"))}"></div><label class="sr-only" for="draft">${attribute(t("Message for Proxima"))}</label>
+    <textarea id="draft" rows="1" placeholder="${attribute(t("Ask Proxima…"))}" maxlength="250000" spellcheck="false" aria-describedby="keys" aria-controls="reference-suggestions" aria-autocomplete="list"></textarea>
     <div class="compose-actions">
-        <textarea id="draft" rows="1" placeholder="${attribute(t("Ask Proxima…"))}" maxlength="250000" spellcheck="false" aria-describedby="keys" aria-controls="reference-suggestions" aria-autocomplete="list"></textarea>
         <button id="files" type="button" title="${attribute(t("Attach files from your Mac, or drop them here\nFrom the VS Code Explorer, hold Shift while you drop"))}" aria-label="${attribute(t("Attach files"))}">${icon('M12 5v14 M5 12h14')}</button>
         <button id="commands" type="button" aria-expanded="false" aria-controls="reference-suggestions" title="${attribute(t('Commands'))}" aria-label="${attribute(t('Commands'))}">${icon('M8 3h8a5 5 0 0 1 5 5v8a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5V8a5 5 0 0 1 5-5z M14 8l-4 8')}</button>
+        <button id="mode-chip" class="compose-chip" type="button" aria-expanded="false" aria-controls="mode-menu"></button>
+        <button id="model-chip" class="compose-chip" type="button" aria-expanded="false" aria-controls="model-menu"><span id="engine-dot" aria-hidden="true"></span><span id="model-name"></span></button>
+        <button id="start" class="primary" type="button">${icon('M7 4l13 8-13 8z')}</button>
         <span class="compose-gap"></span>
+        <button type="button" id="context-meter" aria-expanded="false" aria-controls="context-menu" aria-label="${attribute(t("Context window"))}"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20"><circle class="track" cx="10" cy="10" r="7.5"/><circle id="context-fill" cx="10" cy="10" r="7.5" pathLength="100" stroke-dasharray="0 100" transform="rotate(-90 10 10)"/></svg></button>
         <button id="voice" type="button" title="${attribute(t("Dictate a message or speak a command"))}" aria-label="${attribute(t("Dictation"))}">${icon('M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0z M5 11a7 7 0 0 0 14 0 M12 18v4 M8 22h8')}</button>
+        <button id="queue-follow-up" type="button" hidden title="${attribute(t('Queue message'))}" aria-label="${attribute(t('Queue message'))}">${icon('M6 6h12M6 12h12M6 18h5m5 0h6m-3-3v6')}</button>
+        <button id="interrupt-follow-up" type="button" hidden title="${attribute(t('Interrupt and send'))}" aria-label="${attribute(t('Interrupt and send'))}">${icon('M11 3 4 13h7l-1 8 10-11h-8l1-7z')}</button>
         <button id="interrupt" type="button" hidden title="${attribute(t("Interrupt this turn"))}" aria-label="${attribute(t("Interrupt turn"))}">${icon('M7 7h10v10H7z')}</button>
         <button id="send" type="button" class="primary" title="${attribute(t("Send"))}" aria-label="${attribute(t("Send"))}" disabled>${icon('M12 19V5 M5.5 11.5 12 5l6.5 6.5')}</button>
-        <span id="follow-up" hidden><button id="follow-up-send" type="button"></button><button id="follow-up-more" type="button" aria-expanded="false" aria-controls="follow-up-menu" title="${attribute(t('Ways to send'))}" aria-label="${attribute(t('Ways to send'))}">${icon('M6 9l6 6 6-6')}</button></span>
     </div>
     <div id="keys" class="sr-only">${attribute(t("Enter to send · Shift+Enter for a new line · ↑ and ↓ to recall sent prompts · Shift+Tab to change mode"))}</div>
 </footer>

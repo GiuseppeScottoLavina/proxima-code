@@ -208,7 +208,7 @@ test('only new attachment chips animate and reduced motion keeps them still', { 
 });
 
 test('the live line names the step, moves once per step and leaves nothing said twice', { skip }, async () => {
-    await withPage({ ...options, width: 560 }, async page => {
+    await withPage(options, async page => {
         await page.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'no-preference' }] });
         const { send, append } = await setup(page);
         const act = (kind, label, since = Date.now()) => send({ type:'activity', activity:{ kind, label, since, turnStarted:since } });

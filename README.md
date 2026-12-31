@@ -73,7 +73,7 @@ For DeepSeek V4 Flash 0731, run `./download_model.sh ds4f-dspark` in the DwarfSt
 1. Download `proxima-code-<version>.vsix` from the [latest release](https://github.com/GiuseppeScottoLavina/proxima-code/releases/latest) and install it:
 
    ```sh
-   code --install-extension proxima-code-1.3.0.vsix
+   code --install-extension proxima-code-1.3.1.vsix
    ```
 
    To build it yourself, install Python 3.9+ and the Xcode Command Line Tools, then run `code --install-extension "$(python3 scripts/package.py)"` in this repository.
@@ -93,7 +93,7 @@ For DeepSeek V4 Flash 0731, run `./download_model.sh ds4f-dspark` in the DwarfSt
    Only the profile you start needs a model file. Mistral 5 Nano's default is the balanced 64 GB GGUF. If the executable lives outside the engine checkout, set `proxima.engineDirectory` to the folder containing `metal/`.
 
 3. Run **Proxima: Check Setup**. It verifies the executable, shaders, models and free disk space, and opens the setting to fix.
-4. Run **Proxima: Open Chat**, choose the profile in the bar over the message and send your first prompt: Proxima starts the model.
+4. Run **Proxima: Open Chat**, choose the profile under the message and send your first prompt: Proxima starts the model.
 
 The stock `ds4-agent` runs the chat. Build the [companion agent](docs/manual.md#enable-cancellation-of-a-single-turn) for:
 - Read and Plan modes;

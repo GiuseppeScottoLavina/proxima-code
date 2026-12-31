@@ -2,15 +2,21 @@
 
 ## Unreleased
 
-**When you update, rebuild the companion agent** as the manual describes, together with DwarfStar: **Summarize now** and what follows about pictures are in the agent.
+**When you update, rebuild the companion agent** as the manual describes: **Summarize now** needs it.
 
-- A new composer, a third shorter: one line for the message and one bar over it with the mode, the model and its reasoning effort, what the model is doing and the context in use. Each opens a menu over the bar that says what a choice allows or costs.
-- Reasoning effort, MTP and Qwen's images are one click away, with the writing speed of each model measured on your Mac.
+- The box where you write keeps its place and its look, and has a button for the commands and the reasoning effort beside the model's name.
+- The mode, the model and the context gauge open a menu over the box, which says what each choice allows or costs. Reasoning effort, MTP and Qwen's images are there, with the writing speed of each model measured on your Mac.
+- In a narrow panel the row under the text gives up one thing at a time, and never cuts a name in half.
 - Send starts a stopped model and sends the message when it is ready.
 - Shift+Tab goes through Read, Plan and Edit. During a turn Enter queues the message and Cmd+Enter interrupts the turn.
 - **Summarize now** in the context menu, or `/compact`, makes room in the context without waiting until it is full. It needs the companion agent of this version. A message written meanwhile is sent when the summary ends.
-- Commands run with one Enter, are found by what they do and have a button of their own. `/model`, `/mode` and `/context` open the menus; `/file` attaches files from your Mac, as its description said.
+- Commands run with one Enter and are found by what they do. `/model`, `/mode` and `/context` open the menus; `/file` attaches files from your Mac, as its description said.
 - **Choose model file** in the setup sets the file of the profile you picked, not of the one that ran last.
+
+## 1.3.1
+
+**When you update, rebuild the companion agent** as the manual describes, together with DwarfStar: all of what follows is in the agent.
+
 - The companion follows DwarfStar `18495dcc`, which resizes pictures for Mistral as its makers do, and no longer squeezes them into one row or column too few.
 - Mistral 5 Nano sees pictures more exactly. Its image encoder rounded its numbers to half precision on the way: on a small screenshot the result was 2.8% off the exact one, and now 0.005%. This also replaces the earlier repair for large screenshots. The change is [pull request 1440](https://github.com/antirez/ds4/pull/1440) of DwarfStar, by a-ratz.
 - The encoder needs up to a quarter fewer GPU cycles, with [pull request 1464](https://github.com/antirez/ds4/pull/1464) by mvid. On an M1 Max with 64 GB a 1000 × 800 picture takes 7.8 seconds instead of 8.6. A 1040 × 1720 one takes 20, as before: there the heat of the Mac sets the pace.
