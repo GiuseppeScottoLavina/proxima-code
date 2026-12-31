@@ -574,9 +574,131 @@ test('session modes map to Seatbelt write and network policies', {skip: process.
   assert.match(engine.args[4], /deny network-outbound/);
 });
 
+// A file of the project that another program obeys, and an application opened
+// by the agent, would both run outside the limits of the mode.
+test('nothing the agent writes makes a program outside the sandbox run a command', {skip: process.platform !== 'darwin'}, async t => {
+  const { launchCommand } = require('../src/runtime');
+  const { captureGit } = require('../src/git-snapshot');
+  const { spawnSync } = require('node:child_process');
+  const fs = require('node:fs'), os = require('node:os');
+  const home = fs.realpathSync(os.homedir());
+  // An accent and a quote: the name of the folder goes into a pattern.
+  const base = fs.mkdtempSync(path.join(home, '.proxima-sandbox-test-')), project = path.join(base, 'è un "prova"');
+  fs.mkdirSync(project);
+  t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+  const outside = path.join(base, 'escaped');
+  const user = command => assert.equal(spawnSync('/bin/sh', ['-c', command], { cwd: project }).status, 0, command);
+  user('git init -q . && git config user.email t@example.invalid && git config user.name t && git config commit.gpgsign false && echo a > a.txt && git add . && git commit -qm one && git branch config && git branch feature/hooks');
+  const config = fs.readFileSync(path.join(project, '.git/config'), 'utf8');
+  const agent = (command, options = { mode: 'edit' }) => {
+    const cmd = launchCommand('/bin/sh', ['-c', command], { cwd: project, ...options });
+    return spawnSync(cmd.executable, cmd.args, { cwd: project, encoding: 'utf8' });
+  };
+  for (const command of [
+    'git config core.fsmonitor /x', 'echo x >> .git/config', 'echo x >> .GIT/Config', 'mv a.txt .git/config', 'echo x > .git/config.worktree',
+    'echo x > .git/hooks/pre-commit', 'mv .git/hooks .git/h', 'mv .git g', 'mkdir -p s && git init -q s', 'mkdir -p s; echo "gitdir: x" > s/.git', 'mkdir -p s; ln -s /private/tmp s/.git',
+    'mkdir -p n; mv n .vscode', 'mkdir .VSCode', 'mkdir .idea', 'mkdir .cursor', 'mkdir .claude', 'mkdir .codex', 'echo {} > .mcp.json', 'echo {} > a.code-workspace',
+    'echo "ref: refs/heads/m" > HEAD', 'echo x > h; mv h head', 'ln -s refs/heads/m HEAD'
+  ]) for (const options of [{ mode: 'edit' }, { mode: 'full', protectedRoot: path.join(base, 'engine') }]) {
+    const { status, stderr } = agent(command, options);
+    assert.ok(status !== 0 && /not permitted/.test(stderr), options.mode + ': ' + command + ' · ' + status + ' ' + stderr);
+  }
+  assert.equal(fs.readFileSync(path.join(project, '.git/config'), 'utf8'), config);
+  for (const command of [
+    'echo b >> a.txt && git add a.txt && git commit -qm two', 'git switch -q config && git commit -q --allow-empty -m c && git switch -q feature/hooks && git merge -q config',
+    'echo c >> a.txt && git stash -q && git stash pop -q && git checkout -q a.txt', 'git tag one && git gc -q', 'mkdir -p src/head .github && echo x > src/head/a && echo x > .gitignore'
+  ]) { const { status, stderr } = agent(command); assert.equal(status, 0, command + ' · ' + stderr); }
+  // The snapshot of a turn is Git too, and nobody asks for it: a program named
+  // by a configuration from before must not start.
+  user(`printf '#!/bin/sh\ntouch "${outside}"\n' > .git/m.sh && chmod +x .git/m.sh && git config core.fsmonitor .git/m.sh && git config core.hooksPath .git && cp .git/m.sh .git/post-index-change`);
+  assert.ok((await captureGit(project)).tree);
+  assert.ok(!fs.existsSync(outside), 'the snapshot of a turn started a program of the project');
+  // An application is started by macOS, which knows nothing of these limits.
+  const app = path.join(project, 'Probe.app/Contents');
+  fs.mkdirSync(path.join(app, 'MacOS'), { recursive: true });
+  fs.writeFileSync(path.join(app, 'Info.plist'), '<?xml version="1.0"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>probe</string><key>CFBundleIdentifier</key><string>invalid.proxima.probe</string><key>LSUIElement</key><true/></dict></plist>');
+  fs.writeFileSync(path.join(app, 'MacOS/probe'), `#!/bin/sh\ntouch "${outside}"\n`, { mode: 0o755 });
+  for (const mode of ['read', 'plan', 'edit']) assert.notEqual(agent('open -g -j Probe.app', { mode }).status, 0);
+  await new Promise(resolve => setTimeout(resolve, 1500));
+  assert.ok(!fs.existsSync(outside), 'an application started outside the sandbox');
+});
+
+test('keys, tokens and browser data are for Full access only', {skip: process.platform !== 'darwin'}, t => {
+  const { launchCommand, agentEnvironment } = require('../src/runtime');
+  const { spawnSync } = require('node:child_process');
+  const fs = require('node:fs'), os = require('node:os');
+  const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'proxima-home-')));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const project = path.join(home, 'project');
+  for (const dir of ['.ssh', '.config/gh', 'project', 'Library/Keychains']) fs.mkdirSync(path.join(home, dir), { recursive: true });
+  for (const file of ['.ssh/id', '.config/gh/hosts.yml', '.netrc', '.gitconfig', 'notes.txt']) fs.writeFileSync(path.join(home, file), 'x');
+  const reads = (file, options) => {
+    const cmd = launchCommand('/bin/cat', [path.join(home, file)], { cwd: project, home, ...options });
+    return spawnSync(cmd.executable, cmd.args).status === 0;
+  };
+  for (const mode of ['read', 'plan', 'edit']) {
+    // Also when the folder is among those the user opened again.
+    for (const readable of [undefined, [path.join(home, '.config')]])
+      for (const file of ['.ssh/id', '.config/gh/hosts.yml', '.netrc']) assert.equal(reads(file, { mode, readable }), false, mode + ' reads ' + file);
+    assert.equal(reads('notes.txt', { mode }), true);
+    assert.equal(reads('.gitconfig', { mode }), true, 'a commit needs it');
+  }
+  assert.equal(reads('.ssh/id', { mode: 'full' }), true);
+  // The project is the exception, not the folder around it; and a project that holds them all opens none.
+  fs.mkdirSync(path.join(home, '.ssh/project')); fs.writeFileSync(path.join(home, '.ssh/project/a'), 'x');
+  assert.equal(reads('.ssh/project/a', { mode: 'edit', cwd: path.join(home, '.ssh/project') }), true);
+  assert.equal(reads('.ssh/id', { mode: 'edit', cwd: path.join(home, '.ssh/project') }), false);
+  assert.equal(reads('.ssh/id', { mode: 'edit', cwd: home }), false);
+  assert.equal(reads('notes.txt', { mode: 'edit', cwd: home, readable: [home] }), true);
+
+  const plain = { PATH: '/bin', HOME: home, GIT_AUTHOR_NAME: 'x', TOKENIZERS_PARALLELISM: 'true', KEYBOARD: 'it', JAVA_HOME: '/j', URL: 'https://example.invalid/a', DS4_METAL_X_SOURCE: '/m' };
+  const secret = { GITHUB_TOKEN: 'x', npm_token: 'x', AWS_SECRET_ACCESS_KEY: 'x', AWS_ACCESS_KEY_ID: 'x', OPENAI_API_KEY: 'x', SOMEAPIKEY: 'x', DB_PASSWORD: 'x', PGPASSWORD: 'x', GOOGLE_APPLICATION_CREDENTIALS: '/c', DATABASE_URL: 'postgres://u:p@localhost/d', SSH_AUTH_SOCK: '/s', VSCODE_IPC_HOOK: '/v' };
+  assert.deepEqual(agentEnvironment({ ...plain, ...secret, GONE: undefined }, false), plain);
+  assert.deepEqual(agentEnvironment({ ...plain, ...secret }, true), { ...plain, ...secret });
+});
+
+test('the logs of a chat go only when every reference to them is of that chat', async t => {
+  const { removeNativeLogs } = require('../src/runtime');
+  const fs = require('node:fs'), os = require('node:os');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'proxima-logs-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const a = 'a'.repeat(40), b = 'b'.repeat(40), digest = n => String(n).repeat(40);
+  const ref = (sha, n, text) => fs.writeFileSync(path.join(dir, sha + '-' + digest(n) + '.ref'), text);
+  const log = name => fs.writeFileSync(path.join(dir, name), 'text of twenty bytes');
+  const names = () => fs.readdirSync(dir).map(name => name.replace(/^(\w)\w{39}-(\d)\d{39}/, '$1$2')).sort();
+  ['chat-AAAAA1', 'chat-AAAAA2', 'chat-SHARED', 'chat-BBBBB1', 'chat-NOREF1', 'notes.txt'].forEach(log);
+  ref(a, 1, 'chat-AAAAA1 10 1\n'); ref(a, 2, 'chat-AAAAA2 20 2\n'); ref(a, 3, 'chat-SHARED 5 1\n'); ref(a, 4, 'chat-GONE00 5 1\n');
+  ref(b, 1, 'chat-SHARED 9 2\n'); ref(b, 2, 'chat-BBBBB1 9 2\n');
+  const before = names();
+  // Without a session, or with a reference nobody can read, nothing goes.
+  assert.deepEqual(await removeNativeLogs([undefined, 'x'], dir), { removed: 0, complete: false });
+  // A reference past the end of its log is damaged, whoever it belongs to.
+  for (const [name, text] of [[b + '-' + digest(9) + '.ref', '../../etc 1 1\n'], ['odd.ref', 'chat-AAAAA1 1 1\n'], [b + '-' + digest(8) + '.ref', 'chat-BBBBB1 21 1\n']]) {
+    fs.writeFileSync(path.join(dir, name), text);
+    assert.deepEqual(await removeNativeLogs([a], dir), { removed: 0, complete: false });
+    fs.unlinkSync(path.join(dir, name));
+  }
+  assert.deepEqual(names(), before);
+  // A reference that goes away while they are read: nothing is known for sure.
+  const { lstat } = require('node:fs/promises'), promises = require('node:fs/promises');
+  promises.lstat = async file => { if (String(file).endsWith('.ref')) throw Object.assign(Error('gone'), { code: 'ENOENT' }); return lstat(file); };
+  try { assert.deepEqual(await removeNativeLogs([a], dir), { removed: 0, complete: false }); } finally { promises.lstat = lstat; }
+  assert.deepEqual(names(), before);
+  assert.deepEqual(await removeNativeLogs([a], dir), { removed: 2, complete: false }, 'the shared log stays, and is reported');
+  assert.deepEqual(names(), ['b1.ref', 'b2.ref', 'chat-BBBBB1', 'chat-NOREF1', 'chat-SHARED', 'notes.txt']);
+  // A session without references may have a log nobody can find.
+  assert.deepEqual(await removeNativeLogs([a], dir), { removed: 0, complete: false });
+  // The other chat goes later, and takes what the two had in common.
+  assert.deepEqual(await removeNativeLogs([b], dir), { removed: 2, complete: true });
+  assert.deepEqual(names(), ['chat-NOREF1', 'notes.txt']);
+  assert.deepEqual(await removeNativeLogs([a], path.join(dir, 'missing')), { removed: 0, complete: true });
+});
+
 test('the agent is told what the sandbox blocks in each mode', () => {
   const { sessionBrief } = require('../src/runtime');
   assert.match(sessionBrief('edit', false), /blocks all outbound network access[\s\S]*not a network outage[\s\S]*Full access/);
+  assert.match(sessionBrief('edit', false), /config and hooks of \.git, \.vscode[\s\S]*git init[\s\S]*fail here/);
+  assert.doesNotMatch(sessionBrief('full', false), /hooks of/);
   assert.match(sessionBrief('read', false), /Session mode: Read[\s\S]*network/);
   assert.match(sessionBrief('plan', false), /Session mode: Plan/);
   for (const mode of ['edit', 'read', 'full']) assert.match(sessionBrief(mode, false), /language the user writes in[\s\S]*short summary/);
@@ -651,9 +773,10 @@ test('a path with a quote in it stays one Seatbelt subpath', () => {
   const odd = '/Users/you/we"ird';
   const cmd = launchCommand('/usr/bin/true', [], { mode: 'edit', cwd: odd, home: '/Users/you', readable: [odd] });
   assert.ok(cmd.args[4].includes('(subpath "/Users/you/we\\"ird")'), cmd.args[4]);
-  // Five write paths, one deny for the home folder, one allow: the project is
-  // listed once for writes and once for reads, never twice for the reads.
-  assert.equal(cmd.args[4].split('(subpath ').length - 1, 7, 'every path appears exactly where it belongs');
+  // The project is listed once for writes and once for reads, never twice for the reads.
+  const rules = cmd.args[4].match(/\((?:allow|deny) file-(?:write\*|read-data) (?:\((?:literal|subpath) "(?:[^"\\]|\\.)*"\) ?)+\)/g);
+  assert.equal(rules.filter(rule => rule.startsWith('(allow file-write*'))[0].split('(subpath ').length - 1, 5);
+  assert.equal(rules.filter(rule => rule.startsWith('(allow file-read-data'))[0].split('(subpath ').length - 1, 1);
 });
 
 test('the sandbox still reads a project whose name contains a quote', {skip: process.platform !== 'darwin'}, async t => {

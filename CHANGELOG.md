@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased
+
+**This version closes two ways out of the sandbox of Edit mode.** The agent could write a command in the Git configuration of the project, and Proxima or VS Code would run it outside the sandbox; and it could open an application, which macOS starts outside the sandbox. Update as soon as you can.
+
+- In Read, Plan and Edit the agent cannot change the files other programs take orders from: the config and hooks of `.git`, `.vscode`, `.idea`, `.cursor`, `.claude`, `.codex`, `.mcp.json` and `*.code-workspace`. It cannot open applications. Commits, branches, merges and builds work as before; `git init`, `git config` and `git worktree add` need Full access.
+- **Full access** lasts as long as the model you gave it to. It used to stay on after a stop and a reload of the window. Now the mode of before comes back, and VS Code asks again each time.
+- Outside Full access the agent cannot read the usual places of keys, tokens and browser data, and the variables that hold a secret are not passed to its commands. When you hide the home folder in your own settings, a project cannot show it again.
+- Deleting a chat also removes its messages from the recall with the up arrow and the logs DwarfStar kept of it, and says when a copy may be left. Its title no longer goes to **Diagnostics**. **Proxima: Clear Recalled Messages** empties the recall.
+- A chat that leaves the thirty of the history takes with it the state the model saved, which could take gigabytes.
+- **Export chat** writes the names of the project and of the attachments, without their folders, in a file only you can read.
+- Read and Plan start a turn sooner in a Git project: they no longer take the snapshot for the changes, since the agent cannot write there.
+- **⏻** pressed right after a restart, or while the model starts again, always leaves it off. A change of mode restarts the model in its own project, also when the editor shows a file of another one.
+- The companion agent has not changed since 1.5.0.
+
 ## 1.5.1
 
 - In the narrowest panel the title of **Model settings**, the state of the model in the **…** menu and the language list show all their words. They were cut.

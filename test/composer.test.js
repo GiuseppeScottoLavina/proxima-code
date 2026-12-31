@@ -87,16 +87,14 @@ test('a menu opens over the box and over the prompt pinned at the top', { skip }
     });
 });
 
-test('the mode is chosen with its limits in sight, and full access asks first', { skip }, async () => {
+test('the mode is chosen with its limits in sight, and full access is asked by VS Code', { skip }, async () => {
     await open(420, async ({ page, state, click, posted }) => {
         await click('#mode-chip');
         assert.deepEqual(await page.evaluate(`[...document.querySelectorAll('#mode-menu [role=radio]')].map(r => r.dataset.key + ' ' + r.getAttribute('aria-checked'))`), ['read false', 'plan false', 'edit true', 'full false']);
         assert.match(await page.evaluate(`document.querySelector('#mode-menu .menu-foot').textContent`), /macOS.*riavvia il modello, di solito 5 s/);
+        // The panel only passes the wish on: it cannot say that it was confirmed.
         await click('#mode-menu [data-key=full]');
-        assert.deepEqual(await posted(), [], 'full access was given with one click');
-        assert.equal(await page.evaluate('document.activeElement.dataset.key'), 'cancel', 'Enter must not give it');
-        await click('#mode-menu [data-key=give]');
-        assert.deepEqual(await posted(), [{ type: 'sessionMode', value: 'full', confirmed: true }]);
+        assert.deepEqual(await posted(), [{ type: 'sessionMode', value: 'full', confirmed: false }]);
         // The chip follows the host, not the click.
         assert.equal(await page.evaluate(`document.getElementById('mode-chip').dataset.mode`), 'edit');
         await state({ ...ready, selectedMode: 'plan', mode: 'plan' });

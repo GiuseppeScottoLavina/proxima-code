@@ -18,6 +18,15 @@ class PromptHistory {
         while (this.items.length > this.maxItems || this.chars > this.maxChars) this.chars -= this.items.pop().length;
     }
 
+    /** Take away the prompts `gone` says yes to. @param {(text:string)=>boolean} gone @returns {boolean} whether one went */
+    forget(gone) {
+        const kept = this.items.filter(text => !gone(text));
+        if (kept.length === this.items.length) return false;
+        this.items.splice(0, this.items.length, ...kept);
+        this.chars = kept.reduce((sum, text) => sum + text.length, 0);
+        return true;
+    }
+
     // Saved lists are newest first; replay them oldest first.
     load(saved) {
         for (const text of [...saved].reverse()) this.remember(text);

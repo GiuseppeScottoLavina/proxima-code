@@ -18,10 +18,16 @@ const MAX_BATCH_BYTES = 32 * 1024 * 1024;
 const TIMEOUT_MS = 15000;
 const binaryExtension = /\.(?:gguf|safetensors|pt|pth|onnx|npy|npz|bin|exe|dll|so|dylib|o|a|class|pyc|wasm|pak|zip|gz|bz2|xz|7z|tar|vsix|jar|pdf|png|jpe?g|gif|ico|webp|avif|heic|mp[34]|mov|mkv|wav|woff2?|ttf|otf|sqlite3?|db|dmg)$/i;
 
+// Git runs here outside the sandbox of the agent, at every turn and without
+// anyone asking. It must not start a program the project names: the sandbox
+// keeps the agent away from the configuration, and these two hold for one that
+// was already there. The filters stay, or a project with LFS would look changed.
+const SAFE = ['-c', 'core.fsmonitor=false', '-c', 'safe.bareRepository=explicit', '-c', 'core.hooksPath=/dev/null'];
+
 /** @param {string} cwd @param {string[]} args @param {{env?: Record<string,string>, input?: string, encoding?: string}} [options] @returns {Promise<any>} */
 function git(cwd, args, { env, input, encoding = 'utf8' } = {}) {
     return new Promise((resolve, reject) => {
-        const child = execFile('git', ['-c', 'core.quotepath=off', ...args], {
+        const child = execFile('git', ['-c', 'core.quotepath=off', ...SAFE, ...args], {
             cwd, env: { ...process.env, ...env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' },
             encoding, maxBuffer: 64 * 1024 * 1024, timeout: TIMEOUT_MS
         }, (error, stdout) => error ? reject(error) : resolve(stdout));

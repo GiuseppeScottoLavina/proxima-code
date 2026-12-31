@@ -31,3 +31,15 @@ test('prompt history keeps newest first within its budgets', () => {
   history.remember('0123456789');
   assert.deepEqual(history.items, ['0123456789']);
 });
+
+test('a prompt taken out of the recall frees its room', () => {
+  const history = new PromptHistory({ maxItems: 9, maxChars: 10 }), { items } = history;
+  history.load(['cccc', 'bbb', 'aaa']);
+  assert.equal(history.forget(text => text === 'x'), false);
+  assert.equal(history.forget(text => text === 'bbb'), true);
+  assert.deepEqual(items, ['cccc', 'aaa'], 'the list the extension holds is the same one');
+  history.remember('ddd');
+  assert.deepEqual(items, ['ddd', 'cccc', 'aaa']);
+  assert.equal(history.forget(() => true), true);
+  assert.deepEqual([items.length, history.chars], [0, 0]);
+});

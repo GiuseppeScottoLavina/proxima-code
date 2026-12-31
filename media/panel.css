@@ -494,13 +494,9 @@ label.menu-set { cursor: pointer; }
 .menu-foot > .menu-buttons:only-child { flex: 1; }
 .menu-button { min-height: 26px; padding: 0 10px; border: 1px solid var(--vscode-contrastBorder, transparent); border-radius: var(--radius-md); background: var(--hover); color: var(--vscode-foreground); font-size: var(--text-sm); white-space: nowrap; }
 .menu-button.main { background: var(--nova-fire, var(--vscode-button-background)); color: var(--nova-surface, var(--vscode-button-foreground)); font-weight: 600; }
-.menu-button.risk { background: var(--vscode-errorForeground); color: var(--vscode-sideBar-background); font-weight: 600; }
 .menu-button.link { margin-inline-end: auto; padding-inline: 0; background: transparent; color: var(--muted); }
 .menu-button.link:hover { color: var(--vscode-foreground); }
 .menu-button:disabled { opacity: .5; cursor: default; }
-.menu-ask { padding: 6px 7px 2px; }
-.menu-ask strong { color: var(--vscode-errorForeground); font-weight: 600; }
-.menu-ask p { margin: 2px 0 0; }
 .menu-gauge { height: 6px; margin: 4px 7px 8px; border-radius: 2px; overflow: hidden; background: var(--hover); }
 .menu-gauge i { display: block; height: 100%; background: var(--vscode-charts-blue, #4daafc); }
 .menu-gauge[data-level=mid] i { background: var(--vscode-editorWarning-foreground); }

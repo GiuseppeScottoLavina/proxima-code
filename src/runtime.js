@@ -188,6 +188,55 @@ function realHome() {
 // full: unrestricted, except an overlapping engine checkout.
 const TASKPOLICY = '/usr/sbin/taskpolicy';
 
+// Files inside the project that make a program outside the sandbox run a
+// command: the configuration and the hooks of Git, which this extension and
+// VS Code call at every turn, the settings and tasks of the editors, and those
+// of other agents. Writing one of them would carry a command out of the limits
+// of the mode. `.git` itself is in the list, or it could be moved away and
+// made again; what Git keeps inside it for a commit is not.
+const OUTSIDE_COMMANDS = [
+  '\\.git',
+  '\\.git/((modules|worktrees)/.*/)?(config|config\\.worktree|hooks(/.*)?)(\\.lock)?',
+  '(\\.vscode|\\.idea|\\.cursor|\\.claude|\\.codex)(/.*)?',
+  '\\.mcp\\.json', '[^/]*\\.code-workspace'
+];
+/** Seatbelt compares the letters as they are, the disk of a Mac does not. */
+const anyCase = text => text.replace(/[a-z]/g, letter => '[' + letter.toUpperCase() + letter + ']');
+/** The project folder as a pattern: anything unusual in its name matches as any character. */
+const folderPattern = dir => dir.replace(/[^A-Za-z0-9/_-]+/g, '[^/]+');
+/** @param {string} cwd */
+function guardProject(cwd) {
+  const inside = '^' + folderPattern(cwd) + '/(.*/)?', folder = '(subpath ' + JSON.stringify(cwd) + ')';
+  const rules = OUTSIDE_COMMANDS.map(name => '(require-all ' + folder + ' (regex #"' + inside + anyCase(name) + '$"))');
+  // A folder with HEAD, objects and refs is a repository to Git, also without a
+  // `.git`, and its config is then a file like any other.
+  rules.push('(require-all ' + folder + ' (vnode-type REGULAR-FILE) (regex #"' + inside + anyCase('head') + '$") (require-not (regex #"/' + anyCase('\\.git') + '/")))',
+    '(require-all ' + folder + ' (vnode-type SYMLINK) (regex #"' + inside + anyCase('head') + '$") (require-not (regex #"/' + anyCase('\\.git') + '/")))');
+  return '(deny file-write* ' + rules.join(' ') + ')';
+}
+
+// Where programs keep keys, tokens and cookies. Without the network a task has
+// no honest use for them, so only Full access reads them.
+const CREDENTIALS = ['.ssh', '.aws', '.azure', '.gnupg', '.kube', '.docker', '.netrc', '.git-credentials', '.pypirc',
+  '.config/gh', '.config/gcloud', '.config/git/credentials', '.codex', '.claude', '.claude.json',
+  'Library/Keychains', 'Library/Cookies', 'Library/Safari', 'Library/Application Support/Google/Chrome',
+  'Library/Application Support/Chromium', 'Library/Application Support/BraveSoftware', 'Library/Application Support/Microsoft Edge',
+  'Library/Application Support/Arc', 'Library/Application Support/Firefox'];
+
+const SECRET_NAME = /(^|_)(TOKENS?|SECRETS?|CREDENTIALS?|PAT)(_|$)|PASSWORD|PASSWD|PASSPHRASE|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|SECRET_?KEY/i;
+const SECRET_VALUE = /^[a-z][a-z0-9+.-]*:\/\/[^/\s:@]*:[^/\s@]+@/i;
+/**
+ * The environment of the agent and of every command it runs. Outside Full
+ * access the network is off, so what opens a remote service stays out of it,
+ * with the addresses of VS Code's own sockets.
+ * @param {NodeJS.ProcessEnv} env @param {boolean} open true in Full access
+ * @returns {Record<string,string>}
+ */
+function agentEnvironment(env, open) {
+  return /** @type {Record<string,string>} */ (Object.fromEntries(Object.entries(env).filter(([name, value]) => value !== undefined &&
+    (open || !(SECRET_NAME.test(name) || SECRET_VALUE.test(value) || name === 'SSH_AUTH_SOCK' || name.startsWith('VSCODE_'))))));
+}
+
 /**
  * System text for the agent (ds4-agent -sys), so the model knows what the
  * sandbox allows. Without it a blocked connection reads as a network outage.
@@ -234,13 +283,14 @@ function sessionRules(mode, protectedRoot, intro, vision) {
   const offline = ' The macOS sandbox blocks all outbound network access in this session: connections fail with errors such as "Operation not permitted" or "Could not resolve host", and web tools cannot work. This is the sandbox, not a network outage.';
   if (mode === 'full' && !protectedRoot)
     return intro + ' Session mode: Full access. The user approved network access and writes anywhere their account can.';
+  const guarded = ' Files that make other programs run commands are read-only too: the config and hooks of .git, .vscode, .idea, .cursor, .claude, .codex, .mcp.json and *.code-workspace. So git init, git config, git worktree add and "open" fail here, while add, commit, switch and merge work (create a branch with --no-track). Folders with keys and passwords are not readable.';
   if (mode === 'full')
     return intro + ' Session mode: Full access, but this folder is a DwarfStar checkout, which stays read-only.' + offline + ' Do not retry network steps; tell the user they need another project folder.';
   if (mode === 'read' || mode === 'plan') {
     const tools = vision ? 'read, more, list, search and view_image' : 'read, more, list and search';
     return intro + ' Session mode: ' + (mode === 'plan' ? 'Plan' : 'Read') + '. Only ' + tools + ' work; other tools are refused and writes are blocked.' + offline + ' If a task needs more, say so and ask the user to switch Session mode.';
   }
-  return intro + ' Session mode: Edit. You can write only inside the project and temporary folders.' + offline + ' Do not retry network steps or diagnose the network: say what needs the network or files outside the project and ask the user to switch Session mode to Full access.';
+  return intro + ' Session mode: Edit. You can write only inside the project and temporary folders.' + guarded + offline + ' Do not retry network steps or diagnose the network: say what needs the network, those files or files outside the project and ask the user to switch Session mode to Full access.';
 }
 /**
  * A chat keeps the system text it began with, also when it is opened again in
@@ -268,6 +318,9 @@ function launchCommand(executable, args, { protectedRoot, mode = 'full', cwd, ho
     profile += '(deny file-write*)(allow file-write*' + subpaths(writable) + ')';
   }
   if (protectedRoot) profile += '(deny file-write* (subpath ' + quote(protectedRoot) + '))';
+  // An application opened from here would run outside these limits.
+  const limited = mode !== 'full' || Boolean(protectedRoot);
+  if (limited) profile += (cwd ? guardProject(cwd) : '') + '(deny lsopen)(deny appleevent-send)';
   // A later rule wins, so the allows re-open the blanket deny on the home
   // folder. Only file contents are hidden: stat and existence checks still
   // work, and the home folder itself can still be listed (`literal`), while a
@@ -275,6 +328,13 @@ function launchCommand(executable, args, { protectedRoot, mode = 'full', cwd, ho
   const hidden = readable?.length ? home : '';
   if (hidden) profile += '(deny file-read-data (subpath ' + quote(hidden) + '))' +
     '(allow file-read-data (literal ' + quote(hidden) + ')' + subpaths([...new Set([cwd, ...readable])]) + ')';
+  // After the allows, which would open them again. Of a folder that holds the
+  // project only the project is readable.
+  if (limited) {
+    const secrets = CREDENTIALS.map(name => path.join(home, name));
+    profile += '(deny file-read-data' + subpaths(secrets) + ')';
+    if (cwd && secrets.some(dir => cwd === dir || cwd.startsWith(dir + '/'))) profile += '(allow file-read-data' + subpaths([cwd]) + ')';
+  }
   // taskpolicy execs in place (same PID) with the highest disk I/O tier, so
   // SSD expert streaming is never throttled by a policy inherited from VS Code.
   const prioritized = (program, rest) => require('node:fs').existsSync(TASKPOLICY) && require('node:fs').existsSync(program)
@@ -283,7 +343,7 @@ function launchCommand(executable, args, { protectedRoot, mode = 'full', cwd, ho
   if (mode === 'full' && !protectedRoot && !hidden) return prioritized(executable, args);
   // Full access keeps the network, except when the project overlaps the engine
   // checkout: that case stays read-only and offline in every mode.
-  if (mode !== 'full' || protectedRoot) profile += '(deny network-outbound)';
+  if (limited) profile += '(deny network-outbound)';
   return prioritized('/usr/bin/sandbox-exec', ['-p', profile, executable, ...args]);
 }
 
@@ -310,11 +370,60 @@ async function pruneSystemCaches(dir = nativeDir(), keep = 6, visionBytes = VISI
   for (const { name } of [...prompts.sort(newest).slice(keep), ...old]) await fs.unlink(path.join(dir, name)).catch(() => {});
 }
 
-/** Remove what the agent saved of one chat: its session, and its state when it has pictures. */
+/**
+ * Remove what the agent saved of one chat: its session, and its state when it has pictures.
+ * @returns {Promise<string[]>} why a file is still there, one line for each
+ */
 async function removeNativeSession(sha, dir = nativeDir()) {
-  if (!/^[a-f0-9]{40}$/.test(sha || '')) return;
+  const failed = [];
+  if (!/^[a-f0-9]{40}$/.test(sha || '')) return failed;
   for (const suffix of ['.kv', '.proxima-state'])
-    await require('node:fs/promises').rm(path.join(dir, sha + suffix), { force: true }).catch(() => {});
+    await require('node:fs/promises').rm(path.join(dir, sha + suffix), { force: true })
+      .catch(error => { failed.push(sha.slice(0, 8) + suffix + ': ' + (error.code || error.message)); });
+  return failed;
+}
+
+/**
+ * Remove the plain text logs DwarfStar kept of the sessions `shas`. Every save
+ * leaves `<session>-<digest>.ref` next to the logs, with the name of the log it
+ * belongs to: a log goes only when references name it and all of them are of
+ * these sessions. One reference that cannot be read, or that does not fit its
+ * log, could be about any of them, so then they all stay.
+ * @param {string[]} shas @param {string} [dir]
+ * @returns {Promise<{removed: number, complete: boolean}>} `complete` is false when a copy may be left
+ */
+async function removeNativeLogs(shas, dir = path.join(os.homedir(), '.ds4', 'chatlogs')) {
+  const fs = require('node:fs/promises');
+  const mine = new Set(shas.filter(sha => /^[a-f0-9]{40}$/.test(sha || '')));
+  if (!mine.size) return { removed: 0, complete: false };
+  const refs = [];
+  try {
+    const names = await fs.readdir(dir).catch(error => { if (error.code !== 'ENOENT') throw error; });
+    if (!names) return { removed: 0, complete: true };
+    for (const name of names) {
+      if (!name.endsWith('.ref')) continue;
+      const file = path.join(dir, name), info = await fs.lstat(file);
+      const sha = /^([a-f0-9]{40})-[a-f0-9]{40}\.ref$/.exec(name)?.[1];
+      const [, log, end] = sha && info.isFile() && info.size < 256 && /^(chat-[A-Za-z0-9]{6}) (\d+) \d+\n?$/.exec(await fs.readFile(file, 'utf8')) || [];
+      if (!log) return { removed: 0, complete: false };
+      const text = await fs.lstat(path.join(dir, log)).catch(error => { if (error.code !== 'ENOENT') throw error; });
+      if (text && (!text.isFile() || text.size < Number(end))) return { removed: 0, complete: false };
+      refs.push({ file, log, sha });
+    }
+  } catch { return { removed: 0, complete: false }; }
+  const ours = refs.filter(ref => mine.has(ref.sha)), others = new Set(refs.filter(ref => !mine.has(ref.sha)).map(ref => ref.log));
+  // A session nobody refers to may have a log of its own, with no name to find it by.
+  let removed = 0, complete = [...mine].every(sha => ours.some(ref => ref.sha === sha));
+  for (const log of new Set(ours.map(ref => ref.log))) {
+    try {
+      // A log another session needs stays for as long as that one does.
+      if (others.has(log)) complete = false;
+      else await fs.unlink(path.join(dir, log)).then(() => { removed++; }, error => { if (error.code !== 'ENOENT') throw error; });
+      // The references last: with one left, the next attempt finds the log.
+      for (const ref of ours) if (ref.log === log) await fs.unlink(ref.file);
+    } catch { complete = false; }
+  }
+  return { removed, complete };
 }
 
 class AgentSession extends EventEmitter {
@@ -382,7 +491,7 @@ class AgentSession extends EventEmitter {
         const cmd = launchCommand(executable, args, { protectedRoot, mode, cwd, readable });
         child = spawn(cmd.executable, cmd.args, {
           cwd, stdio: measureContext ? ['pipe','pipe','pipe','pipe'] : ['pipe','pipe','pipe'], detached: process.platform !== 'win32',
-          env: { ...process.env, ...env, PROXIMA_MODE:nativeMode, PROXIMA_APPROVALS:approvalsAllowed ? '1' : '', PROXIMA_WEB_APPROVAL:approvalsAllowed ? '1' : '', PROXIMA_SESSIONS:'1', PROXIMA_STEPS:'1', PROXIMA_SNAPSHOT_CADENCE:String(({everyTurn:1,everyThreeTurns:3,onStop:0,off:-1})[snapshotFrequency] ?? 1), PROXIMA_RESTORE_SHA:nativeSession || '', TERM: 'dumb', NO_COLOR: '1' },
+          env: { ...agentEnvironment(process.env, approvalsAllowed), ...env, PROXIMA_MODE:nativeMode, PROXIMA_APPROVALS:approvalsAllowed ? '1' : '', PROXIMA_WEB_APPROVAL:approvalsAllowed ? '1' : '', PROXIMA_SESSIONS:'1', PROXIMA_STEPS:'1', PROXIMA_SNAPSHOT_CADENCE:String(({everyTurn:1,everyThreeTurns:3,onStop:0,off:-1})[snapshotFrequency] ?? 1), PROXIMA_RESTORE_SHA:nativeSession || '', TERM: 'dumb', NO_COLOR: '1' },
         });
       } catch (err) {
         this._phase('error', err.message);
@@ -663,4 +772,4 @@ class AgentSession extends EventEmitter {
   }
 }
 
-module.exports = { pruneSystemCaches, removeNativeSession, modeNote, launchCommand, AgentSession, MODES, PROFILES, resolveLauncher, sessionBrief, readProtocol };
+module.exports = { pruneSystemCaches, removeNativeSession, removeNativeLogs, modeNote, launchCommand, agentEnvironment, AgentSession, MODES, PROFILES, resolveLauncher, sessionBrief, readProtocol };

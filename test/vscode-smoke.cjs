@@ -672,6 +672,176 @@ async function run() {
       await waitReady('deepseek', timeout);
       record('A late save and a change of mode reach the model with the next prompt');
 
+      // Full access is asked every time, and lasts as long as the model it was
+      // given for: through a restart, and not after a stop, a crash or the
+      // native terminal. Then the mode of before is back.
+      let answerFull = true;
+      const askedFull = [];
+      const fullDialog = stub(vscode.window, 'showWarningMessage', async (text, how, yes) => { askedFull.push(text); return answerFull ? yes : undefined; });
+      const modes = async () => { const { mode, selectedMode } = await call('status', false); return mode + ' ' + selectedMode; };
+      const off = async () => { await call('stop'); await waitFor('Stopped', timeout, async () => (await call('status', false)).phase === 'stopped'); };
+      const on = async () => { await call('selectModel', 'deepseek'); await waitReady('deepseek', timeout); };
+      try {
+        await call('sessionMode', 'plan'); await waitReady('deepseek', timeout);
+        askedFull.length = 0;
+        answerFull = false;
+        await call('sessionMode', 'full');
+        assert.deepEqual([await modes(), askedFull.length], ['plan plan', 1], 'refused');
+        answerFull = true;
+        await call('sessionMode', 'full'); await waitReady('deepseek', timeout);
+        assert.equal(await modes(), 'full full');
+        await call('restart'); await waitReady('deepseek', timeout);
+        await call('saveTuning', 'deepseek', { power: 80 });
+        await call('prompt', '/clear'); await waitReady('deepseek', timeout);
+        await call('saveTuning', 'deepseek', {});
+        assert.deepEqual([await modes(), askedFull.length], ['full full', 2], 'a restart of ours asks nothing');
+        await off();
+        assert.equal((await call('status', false)).selectedMode, 'plan', 'the stop ends it');
+        assert.match((await call('status', false)).notice, /Full access is over\. The mode now is Plan\.|L’accesso completo è finito\. Ora la modalità è Piano\./);
+        await on();
+        assert.deepEqual([await modes(), askedFull.length], ['plan plan', 2], 'the next start is without it');
+        await call('sessionMode', 'full');
+        const doomed = await waitReady('deepseek', timeout);
+        process.kill(doomed.pid, 'SIGKILL');
+        await waitFor('The agent died', timeout, async () => (await call('status', false)).phase === 'error');
+        assert.equal((await call('status', false)).selectedMode, 'plan', 'a crash ends it');
+        // Chosen with the model off: it is for the next start, that one only.
+        await call('sessionMode', 'full');
+        assert.equal((await call('status', false)).selectedMode, 'full');
+        await on();
+        assert.equal(await modes(), 'full full');
+        await off();
+        assert.equal((await call('status', false)).selectedMode, 'plan');
+        // A start that is given up at the choice of the model uses it up.
+        await call('sessionMode', 'full');
+        const noModel = stub(vscode.window, 'showQuickPick', async () => undefined);
+        try { await call('selectModel'); } finally { noModel(); }
+        assert.equal((await call('status', false)).selectedMode, 'plan');
+        // A Stop while the model is starting again ends it, and wins.
+        await call('sessionMode', 'full'); await on();
+        assert.equal(await modes(), 'full full');
+        const again = call('restart');
+        await call('stop');
+        await again;
+        assert.deepEqual([(await call('status', false)).phase, (await call('status', false)).selectedMode], ['stopped', 'plan']);
+        await call('sessionMode', 'full');
+        await call('native');
+        await waitFor('The terminal', timeout, async () => (await call('status', false)).phase === 'terminal');
+        await call('stop');
+        await waitFor('The terminal closed', timeout, async () => (await call('status', false)).selectedMode === 'plan');
+        await call('sessionMode', 'edit');
+        await on();
+        assert.equal(await modes(), 'edit edit');
+        // With two projects open it is for the one the model works in, also when
+        // the editor shows a file of the other; a start there is without it.
+        const second = path.join(path.dirname(cwd), 'second');
+        fs.mkdirSync(second, { recursive: true });
+        const [here, there] = [cwd, second].map((dir, index) => ({ uri: vscode.Uri.file(dir), name: path.basename(dir), index }));
+        const place = async () => { const { cwd: at } = await call('status', false); return path.basename(at) + ' ' + await modes(); };
+        const pair = [stub(vscode.workspace, 'workspaceFolders', [here, there]), stub(vscode.workspace, 'getWorkspaceFolder', () => there),
+          stub(vscode.window, 'activeTextEditor', { document: { uri: there.uri } })];
+        try {
+          await call('sessionMode', 'full'); await waitReady('deepseek', timeout);
+          assert.equal(await place(), 'project full full');
+          await call('restart'); await waitReady('deepseek', timeout);
+          assert.equal(await place(), 'second edit edit', 'the permission went to another project');
+          // The folder of the model is not in the window any more: the start
+          // does not happen, and the permission does not wait for another one.
+          const gone = stub(vscode.workspace, 'workspaceFolders', [here]);
+          try { await call('sessionMode', 'full'); } finally { gone(); }
+          assert.equal(await place(), 'second edit edit', 'a permission nobody used stayed');
+          // The other way round: a model that cannot start again with less does
+          // not go on with full access behind a panel that says Edit.
+          await call('sessionMode', 'full'); await waitReady('deepseek', timeout);
+          assert.equal(await place(), 'second full full');
+          const left = stub(vscode.workspace, 'workspaceFolders', [here]);
+          try { await call('sessionMode', 'edit'); } finally { left(); }
+          await waitFor('The model with full access stopped', timeout, async () => (await call('status', false)).phase === 'stopped');
+          assert.equal((await call('status', false)).selectedMode, 'edit');
+          // Nor does it stay on when the native terminal is asked in the other
+          // project and the mode that comes back does not allow a terminal.
+          await call('sessionMode', 'plan');
+          const start = stub(vscode.window, 'activeTextEditor', { document: { uri: here.uri } }), first = stub(vscode.workspace, 'getWorkspaceFolder', () => here);
+          try { await call('sessionMode', 'full'); await on(); } finally { first(); start(); }
+          assert.equal(await place(), 'project full full');
+          const refused = stub(vscode.window, 'showErrorMessage', async () => undefined);
+          try { await call('native').catch(() => {}); } finally { refused(); }
+          await waitFor('The model with full access stopped', timeout, async () => (await call('status', false)).phase === 'stopped');
+          assert.equal((await call('status', false)).selectedMode, 'plan');
+          // The same with the terminal itself running with full access.
+          const home1 = stub(vscode.window, 'activeTextEditor', { document: { uri: here.uri } }), home2 = stub(vscode.workspace, 'getWorkspaceFolder', () => here);
+          try { await call('sessionMode', 'full'); await call('native'); } finally { home2(); home1(); }
+          await waitFor('The terminal', timeout, async () => (await call('status', false)).phase === 'terminal');
+          assert.equal(await place(), 'project full full');
+          const refusedAgain = stub(vscode.window, 'showErrorMessage', async () => undefined);
+          const endIt = stub(vscode.window, 'showWarningMessage', async (text, yes) => yes);
+          try { await call('restart').catch(() => {}); } finally { endIt(); refusedAgain(); }
+          await waitFor('The terminal with full access closed', timeout, async () => (await call('status', false)).phase === 'stopped');
+          assert.equal((await call('status', false)).selectedMode, 'plan');
+          await call('sessionMode', 'edit');
+          await on();
+        } finally { pair.reverse().forEach(undo => undo()); }
+        await call('restart'); await waitReady('deepseek', timeout);
+        assert.equal(await place(), 'project edit edit');
+      } finally { fullDialog(); }
+      record('Full access is asked by VS Code and ends with the model');
+
+      // Deleting a chat takes its messages out of the recall, and the logs
+      // DwarfStar kept of it. What another chat has as well stays.
+      const logs = path.join(os.homedir(), '.ds4', 'chatlogs');
+      fs.mkdirSync(logs, { recursive: true });
+      const [mine, theirs] = ['f', '7'].map(letter => letter.repeat(40));
+      const logOf = (sha, name, digest) => { fs.writeFileSync(path.join(logs, name), 'text'); fs.writeFileSync(path.join(logs, sha + '-' + digest.repeat(40) + '.ref'), name + ' 4 1\n'); };
+      const recall = async () => (await call('status', false)).recall;
+      await call('prompt', '/reset'); await waitReady('deepseek', timeout);
+      const answerRecall = stub(vscode.window, 'showWarningMessage', async (...args) => args[2]);
+      try {
+        await call('clearRecall');
+        assert.equal(await recall(), 0);
+        await saving('of the first chat', { save: mine });
+        await call('prompt', 'said in both'); await waitReady('deepseek', timeout);
+        const firstOne = (await call('status', false)).chatId;
+        await call('prompt', '/reset'); await waitReady('deepseek', timeout);
+        await saving('of the second chat', { save: theirs });
+        await call('prompt', 'said in both'); await waitReady('deepseek', timeout);
+        logOf(mine, 'chat-MINE01', '1'); logOf(theirs, 'chat-THEIR1', '1');
+        assert.equal(await recall(), 4);
+        await call('deleteChat', firstOne);
+        assert.equal(await recall(), 3, 'only the message no other chat has went away');
+        assert.deepEqual(fs.readdirSync(logs).filter(name => !name.endsWith('.ref')), ['chat-THEIR1']);
+        assert.doesNotMatch((await call('status', false)).notice, /chatlogs/);
+        // A chat DwarfStar never saved has no log to be found by.
+        await call('prompt', '/reset'); await waitReady('deepseek', timeout);
+        await call('prompt', 'never saved'); await waitReady('deepseek', timeout);
+        await call('deleteChat', (await call('status', false)).chatId);
+        assert.match((await call('status', false)).notice, /chatlogs/, 'the user is told of the copies that may be left');
+        await waitReady('deepseek', timeout);
+      } finally { answerRecall(); }
+      record('A deleted chat takes its recalled messages and its DwarfStar logs with it');
+
+      // The history holds thirty chats. The one that leaves it takes the state
+      // the agent saved; a log is not removed when nobody asked for it.
+      process.env.FAKE_NEW = '1';
+      const leavingSha = '9'.repeat(40);
+      await call('restart'); await waitReady('deepseek', timeout);
+      await call('prompt', '/clear'); await waitReady('deepseek', timeout);
+      const leaving = ['.kv', '.proxima-state'].map(suffix => path.join(natives, leavingSha + suffix));
+      for (const file of leaving) fs.writeFileSync(file, 'saved');
+      logOf(leavingSha, 'chat-OLDEST', '1');
+      await saving('the oldest', { save: leavingSha });
+      const oldestChat = (await call('status', false)).chatId;
+      for (let n = 0; n < 30; n++) {
+        assert.ok(leaving.every(file => fs.existsSync(file)), 'gone after ' + n);
+        await call('prompt', '/clear'); await waitReady('deepseek', timeout);
+        await call('prompt', 'chat number ' + n); await waitReady('deepseek', timeout);
+      }
+      await waitFor('The oldest chat left', timeout, async () => !(await call('status', false)).chats.some(chat => chat.id === oldestChat));
+      await waitFor('Its saved state left', timeout, () => leaving.every(file => !fs.existsSync(file)));
+      assert.ok(fs.existsSync(path.join(logs, 'chat-OLDEST')));
+      delete process.env.FAKE_NEW;
+      await call('restart'); await waitReady('deepseek', timeout);
+      record('A chat that leaves the history takes its saved state with it');
+
       // A stop in the middle of a reply saves nothing, and says so.
       const halfName = 'smoke-half-' + randomBytes(6).toString('hex') + '.txt';
       owned.push(path.join(cwd, halfName));
@@ -1001,6 +1171,16 @@ async function run() {
       assert.equal(titled.title, 'Look at the picture', 'the title is the text, not the block');
       const row = titled.chats.find(chat => chat.id === titled.chatId);
       assert(row, 'the open chat is in the list');
+      // The document is for others: the names of the files, not where they are.
+      const shareable = path.join(cwd, 'smoke-export-' + randomBytes(6).toString('hex') + '.md');
+      const answerShare = stub(vscode.window, 'showSaveDialog', async () => vscode.Uri.file(shareable));
+      try { await call('exportChat'); } finally { answerShare(); }
+      owned.push(shareable);
+      const page = fs.readFileSync(shareable, 'utf8');
+      assert.match(page, /- `screenshot\.png`\n- `notes\.md`/);
+      for (const place of [cwd, path.dirname(shot), os.homedir(), os.tmpdir()]) assert.ok(!page.includes(place), 'the export says where things are: ' + place);
+      assert.ok(page.includes(path.basename(cwd)), 'the name of the project is there');
+      assert.equal(fs.statSync(shareable).mode & 0o777, 0o600);
       assert.equal(row.title, 'Look at the picture', 'and the row is named the same way');
       await delay(1200);      // the checkpoint of the turn is what remembers the copies
       const plusFile = path.join(cwd, 'smoke-plus-' + randomBytes(4).toString('hex') + '.txt');

@@ -3240,7 +3240,7 @@
     const EFFORTS = {1:[t('Low'),t('Answers sooner')], 2:[t('High'),t('Reasons more before it writes')], 3:[t('Max'),t('For hard problems, much slower')]};
     const MENUS = {mode:['mode-chip',drawModeMenu], model:['model-chip',drawModelMenu], context:['context-meter',drawContextMenu]};
     // The model menu holds what the user picked and has not applied yet.
-    let openMenu, fromKeys = false, askingFull = false, picked;
+    let openMenu, fromKeys = false, picked;
     let wantedMode, modeTimer;
     const chipModel = () => requestedModel || (active() ? state.model : preferred || configured);
     const modeLocked = () => languageSelector.disabled || state.phase==='terminal';
@@ -3276,7 +3276,7 @@
         const chip = $(MENUS[openMenu][0]);
         $(openMenu+'-menu').hidden = true;
         chip.setAttribute('aria-expanded','false');
-        openMenu = picked = undefined; askingFull = false;
+        openMenu = picked = undefined;
         if (focus) (fromKeys && chip.checkVisibility() ? chip : draft).focus();
     }
     for (const [name,[chip]] of Object.entries(MENUS))
@@ -3366,7 +3366,8 @@
         clearTimeout(modeTimer); modeTimer = undefined;
         wantedMode = undefined;
         closeMenu(true);
-        if (value!==(state.selectedMode || 'edit')) post('sessionMode',{value, confirmed:true});
+        // The menu says what each mode allows. For full access VS Code asks.
+        if (value!==(state.selectedMode || 'edit')) post('sessionMode',{value, confirmed:value!=='full'});
     }
     // Shift+Tab goes through the three modes that stay inside the project. A new
     // mode restarts the model, so it waits for the last press.
@@ -3387,16 +3388,8 @@
     }
     function drawModeMenu() {
         const mode = wantedMode || state.selectedMode || 'edit', locked = modeLocked();
-        if (askingFull && !locked) {
-            const ask = el('div','menu-ask');
-            ask.append(menuNode('strong','',t('Give full access?')),
-                menuNode('p','',t('It can use the network and Chrome, and write wherever your account can, until you change mode.')));
-            fill($('mode-menu'), ask, menuFoot('', menuButton('cancel', t('Cancel'), () => { askingFull = false; drawModeMenu(); }),
-                menuButton('give', t('Give access'), () => pickMode('full'), {kind:'risk'})));
-            return;
-        }
         fill($('mode-menu'), radios(t('Session mode'), MODES.map(([key,icon,name,about]) => menuRow(key, name, about,
-            () => { if (key==='full' && mode!=='full') { askingFull = true; drawModeMenu(); } else pickMode(key); },
+            () => pickMode(key),
             {icon, on:key===mode, tone:key, disabled:locked && key!==mode}))),
         menuFoot(locked ? t('You can change it when the model is not working.') : t('macOS enforces these limits.') + (active() ? ' ' + restartText(state.model, t('A change restarts the model')) : '')));
     }

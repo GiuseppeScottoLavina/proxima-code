@@ -25,7 +25,7 @@ const literal = file => ':(literal)' + file;
 /** @param {string} cwd @param {string[]} args @param {number} [timeout] @returns {Promise<string>} */
 function run(cwd, args, timeout = TIMEOUT_MS) {
     return new Promise((resolve, reject) => {
-        execFile('git', ['-c', 'core.quotepath=off', ...args], {
+        execFile('git', ['-c', 'core.quotepath=off', '-c', 'core.fsmonitor=false', '-c', 'safe.bareRepository=explicit', ...args], {
             cwd,
             env: { ...process.env, GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' },
             maxBuffer: MAX_BUFFER,

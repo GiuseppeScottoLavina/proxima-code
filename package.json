@@ -183,6 +183,11 @@
         "command": "proxima.deleteChat",
         "title": "%deleteChat.title%",
         "category": "%category%"
+      },
+      {
+        "command": "proxima.clearRecall",
+        "title": "%clearRecall.title%",
+        "category": "%category%"
       }
     ],
     "menus": {

@@ -13,7 +13,7 @@ const {Outbox}=require('./outbox');
 const {fieldsFor,overrides,readSaved,settingOf,chunkInUse,modelArgs}=require('./tuning');
 const {SLASH_COMMANDS,commandOf}=require('./slash-commands');
 const {startDictation}=require('./dictation');
-const { launchCommand, AgentSession, MODES, PROFILES, modeNote, pruneSystemCaches, removeNativeSession, resolveLauncher } = require('./runtime');
+const { launchCommand, AgentSession, MODES, PROFILES, modeNote, pruneSystemCaches, removeNativeSession, removeNativeLogs, agentEnvironment, resolveLauncher } = require('./runtime');
 const { captureWorkspace, compareWorkspace, lineStats } = require('./diffs');
 const { panelHtml } = require('./panel');
 const {RenderCache} = require('./render-cache');
@@ -58,8 +58,14 @@ function activate(context) {
     const media = vscode.Uri.joinPath(context.extensionUri, 'media');
     let model = context.workspaceState.get('model', 'qwen');
     if (!Object.hasOwn(PROFILES, model)) model = 'qwen';
-    let mode = context.workspaceState.get('sessionMode','edit');
-    if (!MODES.includes(mode)) mode='edit';
+    // Full access is never kept: it is given for a run of the model, and what
+    // is saved is the mode it goes back to.
+    const savedMode = () => { const saved = context.workspaceState.get('sessionMode','edit'); return MODES.includes(saved) && saved!=='full' ? saved : 'edit'; };
+    let mode = savedMode();
+    if (context.workspaceState.get('sessionMode')==='full') void context.workspaceState.update('sessionMode',mode);
+    /** The Full access in force: the folder it was given for, and whether a model was started with it.
+        @type {{root: string, used?: boolean} | undefined} */
+    let fullAccess;
     let view, viewReady = false, terminal, termState, turn, diffTask = Promise.resolve();
     let messages = [], nextId = 0, assistantId, changes = [], partial = false, changesRoot, engineRoot;
     // Lines added and removed by this chat's earlier turns; the last turn's changes stay in `changes`
@@ -226,15 +232,18 @@ function activate(context) {
     /** Remove what the agent saved for a chat that is gone, unless another chat needs it. */
     async function forgetSession(sha) {
         if (!sha || memory?.sha===sha || history.some(item=>item.id!==chatId && item.nativeSession===sha)) return;
-        await removeNativeSession(sha);
+        for (const line of await removeNativeSession(sha)) log.appendLine('Saved state not removed: '+line);
     }
+    // Sessions this chat left behind when it was cut or read again: their logs
+    // are still about it.
+    let pastSessions = [];
     let checkpointTimer;
     function saveChat() {
         clearTimeout(checkpointTimer); checkpointTimer=undefined;
         const previous=history.find(h=>h.id===chatId);
         const first=messages.find(m=>m.role==='user');
         if (!messages.length || (!first && !previous)) return;
-        const current={id:chatId,model,cwd:archivedCwd || session.state.cwd,title:previous?.title || visibleLine(readMessage(first)).slice(0,90),named:previous?.named||undefined,lines:lineTotals(),messages:messages.map(m=>({...m})),nativeSession:memory?.sha,nativeMessages:memory?.count,nativeMode:memory?.told,context:memory?.usage,time:Date.now()};
+        const current={id:chatId,model,cwd:archivedCwd || session.state.cwd,title:previous?.title || visibleLine(readMessage(first)).slice(0,90),named:previous?.named||undefined,lines:lineTotals(),messages:messages.map(m=>({...m})),nativeSession:memory?.sha,nativePast:pastSessions.length ? pastSessions.slice() : undefined,nativeMessages:memory?.count,nativeMode:memory?.told,context:memory?.usage,time:Date.now()};
         if(historyDir) {
             current.messages=checkpoint(historyDir,current);
             messages=current.messages.map(message=>({...message,text:''}));
@@ -250,6 +259,7 @@ function activate(context) {
             // but only those a chat that stays has no further use for.
             void removeUncited(batches);
         }
+        for(const old of evicted) void forgetSession(old.nativeSession);
         if(!historyDir || evicted.some(old=>legacy.some(h=>h.id===old.id))) return context.workspaceState.update('chatHistory',history.slice());
     }
     function scheduleCheckpoint() {
@@ -275,6 +285,7 @@ function activate(context) {
         await stop(); await saveChat();
 
         model=h.model; chatId=h.id; archivedCwd=h.cwd; turnStack=emptyStack();
+        pastSessions=Array.isArray(h.nativePast) ? h.nativePast.slice() : [];
         messages=h.messages.map(m=>({...m})); nextId=Math.max(nextId,...messages.map(m=>m.id));
         assistantId=undefined;
         resumeText=resumeExcerpt();
@@ -361,7 +372,8 @@ function activate(context) {
         if (['qwenVisionModel','modelsDirectory'].some(key=>event.affectsConfiguration('proxima.'+key))) void refreshVision();
     }));
     let lastNotice = '', stopNotice = '', notices = 0, shownPhase;
-    const showNotice = text => { lastNotice = text; notices++; log.appendLine(text); post({ type:'notice', text }); };
+    /** `logged`: what Diagnostics keeps of it, when the text names something private. */
+    const showNotice = (text, logged=text) => { lastNotice = text; notices++; log.appendLine(logged); post({ type:'notice', text }); };
     // Live activity: what the agent is doing now, shown in the panel and status bar.
     let stdoutParser = new StreamParser();
     const activity = new TurnActivity();
@@ -477,12 +489,52 @@ function activate(context) {
         scheduleCheckpoint();
     }
     function queue(action) {
-        const result = sequence.then(action);
+        const asked = stopAsked;
+        const result = sequence.then(async()=>{
+            working++; stopSeen = asked;
+            try { return await action(); } finally { working--; await settleMode(); }
+        });
         sequence = result.catch(()=>{});
         return result;
     }
-    /** @param {any} key @param {string} [known] the folder of the running session, which asks nothing */
-    async function folderForLaunch(key, known) {
+    // Full access lasts as long as the model it was given for, through the
+    // restarts Proxima makes by itself. It ends when the model is off and no
+    // operation is about to start it again.
+    let working = 0;
+    /** The stop counter when the running operation was asked for: a Stop after that wins, also if it had to wait its turn. */
+    let stopSeen = 0;
+    function settleFull() {
+        if (working || terminal || !fullAccess?.used) return;
+        // Off, or still on in the mode of before: the start with it did not happen.
+        if (modelOn() && session.state.mode==='full') return;
+        endFull();
+    }
+    const modelOn = () => ['ready','busy','loading'].includes(session.state.phase);
+    const RANK = {read:0,plan:0,edit:1,full:2};
+    /**
+     * However an operation ended, refused, failed or half done: no model goes on,
+     * in the chat or in the native terminal, with more than the mode on the
+     * screen allows.
+     */
+    async function settleMode() {
+        const running = terminal ? termState?.mode : modelOn() ? session.state.mode : undefined;
+        if (running && RANK[running]>RANK[mode]) await stop();
+        settleFull();
+    }
+    function endFull() {
+        if (mode!=='full') return;
+        mode=savedMode(); fullAccess=undefined;
+        if (disposed) return;
+        showNotice(t('Full access is over. The mode now is ')+t({read:'Read',plan:'Plan',edit:'Edit'}[mode])+'.');
+        updateState();
+    }
+    /** The user's own choice to hide the home folder holds in every project: a project can add it, not take it away. */
+    function hidesHome() {
+        const set = config().inspect('hideHomeFromAgent');
+        return [config().get('hideHomeFromAgent',false),set?.globalValue,set?.workspaceValue,set?.workspaceFolderValue].includes(true);
+    }
+    /** The project a model would work in. @param {string} [known] a folder already chosen, which asks nothing */
+    async function projectFolder(known) {
         const folders = vscode.workspace.workspaceFolders || [];
         if (!vscode.workspace.isTrusted || !folders.length || vscode.env.remoteName)
             throw Error(t('Open a trusted local folder in VS Code to start Proxima.'));
@@ -496,6 +548,12 @@ function activate(context) {
         if (!folder) folder = await vscode.window.showWorkspaceFolderPick({placeHolder:t('Choose a project for Proxima')});
         if (!folder) return;
         if (folder.uri.scheme !== 'file') throw Error(t('Choose a folder on local disk for this model.'));
+        return fs.realpath(folder.uri.fsPath);
+    }
+    /** @param {any} key @param {string} [known] */
+    async function folderForLaunch(key, known) {
+        const cwd = await projectFolder(known);
+        if (!cwd) return;
         const dir = config().get('launcherDirectory');
         /** @type {{launcher: string, runtime: string, baseArgs: string[], env?: Record<string,string>, modelFile?: string}} */
         let profile;
@@ -511,7 +569,6 @@ function activate(context) {
             launcherFile = launcher;
             profile = {launcher, runtime:path.dirname(path.dirname(launcher)), baseArgs:PROFILES[key].args};
         }
-        const cwd = await fs.realpath(folder.uri.fsPath);
         const runtime = profile.runtime;
         const isEngine = await fs.access(path.join(runtime,'ds4_agent.c')).then(()=>true,()=>false);
         const protectedRoot = isEngine && (within(runtime,cwd) || within(cwd,runtime)) ? runtime : undefined;
@@ -527,7 +584,7 @@ function activate(context) {
         const dspark = key === "deepseek" ? await dsparkOptions(config(),profile.modelFile,tuning) : {};
         // The encoder sits with the models and the pasted files sit under the
         // home, so both are hidden by this setting unless named with the rest.
-        const readable = config().get('hideHomeFromAgent',false) ? readableFolders({
+        const readable = hidesHome() ? readableFolders({
             home, runtime,
             launcher: launcherFile && path.dirname(launcherFile),
             model: profile.modelFile && path.dirname(profile.modelFile),
@@ -824,6 +881,7 @@ function activate(context) {
         }
         if (s.phase==='error') log.appendLine(s.detail || 'Process error Proxima.');
         if (!disposed && turn && ['ready','error','stopped'].includes(s.phase)) void finishTurn();
+        settleFull();
         if (!disposed) updateState();
         if (s.phase==='ready') sendQueue();
     });
@@ -977,12 +1035,16 @@ function activate(context) {
     }
     // The user stopping the model, from the panel or the palette.
     async function stopModel() {
-        const asked=++stopAsked, wasRunning=['loading','ready','busy','stopping'].includes(session.state.phase);
+        const asked=++stopAsked, wasRunning=['loading','ready','busy','stopping'].includes(session.state.phase), wasFull=mode==='full';
         await endTurn();
         const midTurn=session.state.phase==='busy' || Boolean(turn && !turn.finishing);
-        await stop();await saveChat();resumeText=resumeExcerpt();
+        await stop();
+        // Here, and not when the operation that was starting the model is over.
+        endFull();
+        await saveChat();resumeText=resumeExcerpt();
         if (wasRunning && asked===stopAsked && session.state.phase==='stopped')
-            showNotice(stopNotice=t(stopText({chat:messages.length>0, saved:allSaved() && !midTurn, off:config().get('nativeSnapshotFrequency')==='off'})));
+            showNotice(stopNotice=t(stopText({chat:messages.length>0, saved:allSaved() && !midTurn, off:config().get('nativeSnapshotFrequency')==='off'}))+
+                (wasFull && mode!=='full' ? ' · '+t('Full access is over. The mode now is ')+t({read:'Read',plan:'Plan',edit:'Edit'}[mode])+'.' : ''));
     }
     // The user asking to stop the running turn, from the panel button or from
     // the command palette: the same path, so both answer the same way.
@@ -999,6 +1061,12 @@ function activate(context) {
         }
     }
     async function launch(key, native=false, restart=false, keepChat=false, options={}) {
+        // The stop counter of the caller, which may have stopped the model itself,
+        // or of the moment this start was asked for: any later Stop wins.
+        const { asked=working ? stopSeen : stopAsked } = options;
+        // A start that fails or is refused uses up the permission as well.
+        const given = fullAccess && !fullAccess.used ? fullAccess.root : undefined;
+        if (fullAccess) fullAccess.used=true;
         if (!key) {
             // The context the model would really start with, saved or default.
             const contextOf=id=>settingOf(id,context.workspaceState.get('tuning.'+id,{}),'context')/1024+'K';
@@ -1012,14 +1080,15 @@ function activate(context) {
         if (!Object.hasOwn(PROFILES,key)) throw Error(t('Unknown model.'));
         if (native && !['edit','full'].includes(mode)) throw Error(t('Switch to Edit mode to open the native terminal.'));
         if (!restart && terminal && native && key===model) { terminal.show(); return; }
-        const opt=await folderForLaunch(key);
+        const opt=await folderForLaunch(key, options.folder || given);
         if (!opt) return;
         if (!restart && !native && !terminal && session.state.model===key && session.state.mode===mode && session.state.cwd===opt.cwd && ['ready','busy','loading'].includes(session.state.phase)) return;
         if (!(await allowInterrupt())) return;
-        // `asked` is the stop counter of the caller, so an operation that
-        // stopped the model itself can still be cancelled by a Stop the user
-        // asks for while the model closes.
-        const { asked=stopAsked } = options;
+        // The permission was for one folder: another one starts without it.
+        if (fullAccess && fullAccess.root!==opt.cwd) {
+            endFull();
+            if (native && mode!=='edit') throw Error(t('Switch to Edit mode to open the native terminal.'));
+        }
         await stop();
         await saveChat();
         if (asked !== stopAsked) return;   // the user stopped while the model closed
@@ -1034,7 +1103,7 @@ function activate(context) {
         log.appendLine('\n'+PROFILES[key].label+' · '+opt.cwd);
         if (opt.instructions) log.appendLine('Project instructions: '+opt.instructions.name+
             ' · '+opt.instructions.bytes+' bytes'+(opt.instructions.truncated?' (truncated by proxima.instructionsBytes)':''));
-        if (opt.readable) log.appendLine('Agent file reads limited to the project (proxima.hideHomeFromAgent).');
+        if (opt.readable) log.appendLine('Home folder hidden from the agent, except the project, the engine, the models, the attachments, ~/.ds4 and two files of Git (proxima.hideHomeFromAgent).');
         visionCache[key] = key==='mistral' || Boolean(opt.vision);
         if (opt.vision) log.appendLine('Vision encoder: '+opt.vision);
         if (opt.dspark) log.appendLine('DSpark support: '+opt.dspark);
@@ -1045,9 +1114,11 @@ function activate(context) {
         if (asked !== stopAsked) return;
         if (native) {
             const cmd=launchCommand(opt.launcher,modelArgs(key,opt.baseArgs,tuning),{protectedRoot:opt.protectedRoot,mode,cwd:opt.cwd,readable:opt.readable});
-            const nativeTerminal = vscode.window.createTerminal({name:'Proxima · '+PROFILES[key].label,cwd:opt.cwd,shellPath:cmd.executable,shellArgs:cmd.args,env:opt.env,isTransient:true});
+            const open = mode==='full' && !opt.protectedRoot;
+            const nativeTerminal = vscode.window.createTerminal({name:'Proxima · '+PROFILES[key].label,cwd:opt.cwd,shellPath:cmd.executable,shellArgs:cmd.args,isTransient:true,
+                ...(open ? {env:opt.env} : {strictEnv:true,env:{COLORTERM:'truecolor',...agentEnvironment(process.env,false),...opt.env}})});
             runningVision = key==='mistral' || Boolean(opt.vision);
-            terminal=nativeTerminal; termState={phase:'terminal',model:key,cwd:opt.cwd,pid:null,detail:t('Interactive session in the integrated terminal')};
+            terminal=nativeTerminal; termState={phase:'terminal',model:key,mode,cwd:opt.cwd,pid:null,detail:t('Interactive session in the integrated terminal')};
             nativeTerminal.show(); updateState();
             void nativeTerminal.processId.then(pid=>{if (nativeTerminal===terminal) {termState.pid=pid;updateState();}});
         } else {
@@ -1067,7 +1138,7 @@ function activate(context) {
         instructionPrompt(opt.instructions), opt.vision, opt.dspark, opt.tuning, mode, config().get('nativeSnapshotFrequency')]);
     /** The panel without a chat. The one before it stays in the history. */
     function emptyChat() {
-        chatId=require('node:crypto').randomUUID();
+        chatId=require('node:crypto').randomUUID(); pastSessions=[];
         messages=[]; assistantId=undefined; resumeText=''; memory=undefined; covered=undefined; lastUsage=undefined;
         lastSummary=undefined; lastTurnPrompt=''; turnStack=emptyStack(); imageSaveNoticed=false; approvals.clear();
         if (!goingOn) line.hold();
@@ -1135,6 +1206,31 @@ function activate(context) {
         post({type:'promptRecorded',text:promptHistory[0],length:promptHistory.length});
         return context.workspaceState.update('promptHistory',promptHistory.slice());
     }
+    function savePrompts() {
+        post({type:'promptHistory',items:promptHistory});
+        return context.workspaceState.update('promptHistory',promptHistory.slice());
+    }
+    /** The messages of a deleted chat leave the recall too, except those another chat, or the queue, has. */
+    async function forgetPrompts(texts) {
+        const gone = new Set(texts);
+        for (const text of line.texts()) gone.delete(text);
+        const sizes = new Set([...gone].map(text=>Buffer.byteLength(text)));
+        const keep = (id,list) => { for (const message of list) {
+            if (message.role!=='user' || !sizes.has((message.bytes || 0)+Buffer.byteLength(message.text || ''))) continue;
+            try { gone.delete(messageText(historyDir,id,message)); } catch { /* A message that cannot be read keeps nothing. */ }
+        } };
+        for (const chat of history) keep(chat.id,chat.messages);
+        keep(chatId,messages);
+        if (prompts.forget(text=>gone.has(text))) await savePrompts();
+    }
+    async function clearRecall() {
+        if (!promptHistory.length) return showNotice(t('There are no messages to recall.'));
+        const yes = t('Clear');
+        if (await vscode.window.showWarningMessage(t('Clear the messages you recall with the up arrow?'),{modal:true,detail:t('The chats stay as they are.')},yes)!==yes) return;
+        prompts.forget(()=>true);
+        await savePrompts();
+        showNotice(t('Recalled messages cleared.'));
+    }
     function validatePrompt(text) {
         if (typeof text!=='string' || !text.trim() || text.length>256*1024 || /[\0\x03\x1a\x1c-\x1f]/.test(text))
             throw Error(t('Enter a prompt between 1 and 262,144 characters.'));
@@ -1174,19 +1270,23 @@ function activate(context) {
             if (!choice || choice.id===mode) return;
             value=choice.id;
         }
-        const rank={read:0,plan:0,edit:1,full:2};
-        if (!confirmed && rank[value]>Math.max(rank[mode],rank[activeMode] ?? 0)) {
+        // The folder of the running model, whatever file is open in the editor.
+        const wasRunning=session.state.phase==='ready', root=wasRunning ? session.state.cwd : value==='full' ? await projectFolder() : undefined;
+        if (value==='full' && !root) return;
+        // Full access is asked here every time, whoever wants it: the panel does
+        // not have a say in it.
+        if (value==='full' || !confirmed && RANK[value]>Math.max(RANK[mode],RANK[activeMode] ?? 0)) {
             const approve=value==='full' ? t('Allow full access') : t('Enable editing');
             const question=value==='full'
-                ? t('Allow the agent to write anywhere your account can, use the network and open Chrome?')
+                ? t('Allow the agent to write anywhere your account can, use the network and open Chrome? It lasts until the model stops.')
                 : t('Allow the agent to edit files and run shell commands in this project? Writes outside the project and network access stay blocked.');
-            if (await vscode.window.showWarningMessage(question,{modal:true},approve)!==approve) return;
+            if (await vscode.window.showWarningMessage(question,{modal:true,...(root ? {detail:root} : {})},approve)!==approve) return;
         }
-        const wasRunning=session.state.phase==='ready';
         mode=value;
-        await context.workspaceState.update('sessionMode',value);
+        fullAccess=value==='full' ? {root} : undefined;
+        if (value!=='full') await context.workspaceState.update('sessionMode',value);
         updateState();
-        if (wasRunning) await launch(model);
+        if (wasRunning) await launch(model,false,false,false,{folder:root});
     }
     /**
      * @param {string|string[]} text one message, or those of the queue that go together
@@ -1201,7 +1301,8 @@ function activate(context) {
         cancelCapture=false; capturing=true; updateState();
         try {
             const uri=vscode.Uri.file(session.state.cwd);
-            const snapshot=config().get('diffMode','full')==='full' ? await captureWorkspace(vscode,uri) : undefined;
+            // In Read and Plan the agent cannot write: there is nothing to compare.
+            const snapshot=['edit','full'].includes(mode) && config().get('diffMode','full')==='full' ? await captureWorkspace(vscode,uri) : undefined;
             if(cancelCapture){showNotice(t("Send canceled."));return false;}
             if (session.state.phase!=='ready') throw Error(t('The session closed during preparation.'));
             log.appendLine('Prompt preparation: '+Math.round(performance.now()-started)+' ms');
@@ -1295,6 +1396,7 @@ function activate(context) {
         // The session starts again from the transcript, so what was saved of
         // the old one, and its context, say nothing about the new one.
         const dropped = memory?.sha;
+        if (dropped && messages.length && !pastSessions.includes(dropped)) pastSessions.push(dropped);
         memory = covered = lastUsage = undefined;
         assistantId = undefined;
         resumeText = resumeExcerpt();
@@ -1457,6 +1559,9 @@ function activate(context) {
         if (at < 0) throw Error(t('Chat not found.'));
         const chat = history[at];
         const batches = citedBy(chat);
+        const written = chat.messages.filter(message=>message.role==='user').flatMap(message=>{
+            try { return [messageText(historyDir,chat.id,message)]; } catch { return []; }
+        });
         // Read the stop counter and the phase before anything changes: a Stop
         // asked during the dialog or while the model closes has to end with the
         // model off, and a model that was already closing is not started again.
@@ -1467,13 +1572,16 @@ function activate(context) {
         // One confirmation for the whole operation: when the model is working on
         // this chat, the dialog says what happens to it, instead of a second
         // question after the chat was already gone.
-        const detail = t('The transcript and its saved state are removed.')+
+        const detail = t('The transcript, its attachments, its saved state and the DwarfStar logs that belong to it are removed. Files you attached with + stay where they are.')+
             (running && id===chatId ? '\n\n'+t('The model stops and starts again with an empty chat, and the answer of the running turn is lost.') : '');
         if (await vscode.window.showWarningMessage(chat.title,{modal:true,detail},confirm)!==confirm) return;
+        const sessions = new Set([chat.nativeSession,...chat.nativePast || []]);
         if (id===chatId) {
             // Everything asked for: now the state changes, and nothing is left
             // half done when the user refuses.
             if (running) await stop();
+            // After the stop: the model may have saved the chat on its way out.
+            for (const sha of [memory?.sha,...pastSessions]) sessions.add(sha);
             emptyChat();
             await restartSession(running && !closing, asked);
             sync();
@@ -1481,10 +1589,14 @@ function activate(context) {
         history.splice(at,1);
         if (historyDir) removeCheckpoint(historyDir,id);
         await removeUncited(batches);
-        await forgetSession(chat.nativeSession);
+        await forgetPrompts(written);
+        const shared = sha => memory?.sha===sha || history.some(item=>item.nativeSession===sha || item.nativePast?.includes(sha));
+        for (const sha of sessions) await forgetSession(sha);
+        const logs = await removeNativeLogs([...sessions].filter(sha=>!shared(sha)));
         await persistHistory();
         post({type:'historyList',items:history.map(({id,title,time,model})=>({id,title,time,model})),chatId});
-        showNotice(t('Chat deleted: ')+chat.title);
+        showNotice(t('Chat deleted: ')+chat.title+(logs.complete ? '' : ' · '+t('Copies of its text may remain in the DwarfStar logs, in ~/.ds4/chatlogs.')),
+            'Chat deleted · DwarfStar logs removed: '+logs.removed+(logs.complete ? '' : ', others may remain'));
     }
     // /clear: an empty chat in the same project. The question about the running
     // turn comes before anything is cleared, so refusing it changes nothing, and
@@ -1526,10 +1638,11 @@ function activate(context) {
         const line = display.split('\n').map(part => part.trim()).filter(Boolean)[0] || '';
         return line || path.basename([...images, ...files][0] || '');
     }
-    /** A message for the Markdown export: the text, then the files it names. */
+    /** A message for the Markdown export: the text, then the names of its files. The
+        document is made to be shared, and where they are says who the user is. */
     function attachmentText(text) {
         const {display,images,files} = splitBlock(text);
-        const list = [...images.map(file=>'- !['+path.basename(file)+']('+file+')'),...files.map(file=>'- `'+file+'`')];
+        const list = [...images,...files].map(file=>'- `'+path.basename(file)+'`');
         return [display,...list].filter(Boolean).join('\n').trim();
     }
     // Save the transcript as Markdown, so a chat can be reviewed or archived.
@@ -1543,15 +1656,15 @@ function activate(context) {
         });
         if (!target) return;
         const head = ['# '+chatTitle(), '', '_Proxima · '+(PROFILES[model]?.label||model)+
-            ' · '+(session.state.cwd||archivedCwd||'')+' · '+new Date().toLocaleString()+'_', '',
+            ' · '+path.basename(session.state.cwd||archivedCwd||'')+' · '+new Date().toLocaleString()+'_', '',
             '_'+t('Reasoning and tool output are left out.')+'_'];
         const body = messages.filter(message=>message.role!=='system').map(message=>{
             const text = message.role==='assistant' ? answerText(readMessage(message)).trim() : attachmentText(readMessage(message));
             return text ? '## '+(message.role==='user' ? t('You') : 'Proxima')+'\n\n'+text : undefined;
         }).filter(Boolean);
-        await fs.writeFile(target.fsPath, [...head,...body].join('\n\n')+'\n');
+        await fs.writeFile(target.fsPath, [...head,...body].join('\n\n')+'\n',{mode:0o600});
         await vscode.commands.executeCommand('vscode.open', target);
-        showNotice(t('Chat exported: ')+path.basename(target.fsPath));
+        showNotice(t('Chat exported: ')+path.basename(target.fsPath)+' · '+t('Read it before you share it.'));
     }
     // Pick a GGUF file for the selected profile, from the file picker instead
     // of typing a path. Relative paths are kept when the models folder fits.
@@ -1659,7 +1772,7 @@ function activate(context) {
         const s=state();
         if(show!==false) void vscode.window.showInformationMessage([PROFILES[s.model || model]?.label,t(labels[s.phase] || s.phase),s.pid && 'PID '+s.pid,s.cwd,s.says].filter(Boolean).join(' · '),t('Details'))
             .then(choice=>{ if (choice) { log.appendLine(diagnostics()); log.show(true); } });
-        return {...s, sidebarReady:viewReady, notice:lastNotice, title:chatTitle(), named:chatNamed(), chatId,
+        return {...s, sidebarReady:viewReady, notice:lastNotice, title:chatTitle(), named:chatNamed(), chatId, recall:promptHistory.length,
             chats:history.map(item=>({id:item.id,title:item.title,messages:(item.messages||[]).length}))};
     }
     function insert(text) { if(viewReady) post({type:'insert',text}); else inserts.push(text); }
@@ -1942,6 +2055,7 @@ function activate(context) {
         attachBytes:(id,name,bytes)=>receiveBytes({id,name,bytes}),
         attachPaths:(paths,room)=>receivePaths(paths,room),
         renameChat:(id,title)=>queue(()=>renameChat(typeof id==='string' ? id : chatId, typeof title==='string' ? title : undefined)),
+        clearRecall:()=>queue(()=>clearRecall()),
         deleteChat:id=>queue(()=>deleteChat(typeof id==='string' ? id : chatId)),
         exportChat:()=>exportChat(),
         browseModel:key=>browseModel(key),
@@ -2064,7 +2178,7 @@ function activate(context) {
             renderView(v);
         }
     },{webviewOptions:{retainContextWhenHidden:true}});
-    const termClose=vscode.window.onDidCloseTerminal(t=>{if(t===terminal) {terminal=undefined;termState=undefined;updateState();}});
+    const termClose=vscode.window.onDidCloseTerminal(t=>{if(t===terminal) {terminal=undefined;termState=undefined;settleFull();updateState();}});
     context.subscriptions.push(provider,docProvider,termClose,log,statusBar);
     deactivateAgent=async()=>{
         outbox.dispose();

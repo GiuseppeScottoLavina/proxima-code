@@ -3,7 +3,7 @@
 <p align="center"><img src="media/hero.png" alt="Proxima in VS Code: the multi-diff editor shows the three files changed in one turn, and the Proxima panel shows the steps of the turn, the reply, the changed files and the engine status" width="880"></p>
 
 <p align="center"><strong>Run a coding agent entirely on your Mac.</strong><br>
-Proxima is a local AI coding agent for VS Code. It runs DeepSeek V4 Flash, Qwen3.8 Flash Next and Mistral 5 Nano offline on Apple silicon through DwarfStar. You get a sandboxed agent, changes you can review and live engine metrics. You need no account and no API key, and your code never leaves the machine.</p>
+Proxima is a local AI coding agent for VS Code. It runs DeepSeek V4 Flash, Qwen3.8 Flash Next and Mistral 5 Nano offline on Apple silicon through DwarfStar. You get a sandboxed agent, changes you can review and live engine metrics. You need no account and no API key, and the model works on your machine only.</p>
 
 <p align="center">
 <a href="https://github.com/GiuseppeScottoLavina/proxima-code/actions/workflows/check.yml"><img alt="Check" src="https://github.com/GiuseppeScottoLavina/proxima-code/actions/workflows/check.yml/badge.svg"></a>
@@ -17,7 +17,7 @@ Proxima is a local AI coding agent for VS Code. It runs DeepSeek V4 Flash, Qwen3
 
 ## Why Proxima
 
-- **Fully local.** The model runs on your Mac with Metal. Nothing goes to the cloud: not your prompts, not your code.
+- **Fully local.** The model runs on your Mac with Metal. Neither your prompts nor your code go to a cloud model. The agent itself reaches the network only in **Full access**.
 - **Sandboxed by default.** In Edit mode the agent writes only inside your project and has no network access. Wider access is a deliberate choice you confirm.
 - **Every change reviewable.** Each turn ends with the files it changed and the lines it added and removed. Review them in one multi-diff editor, then keep them, undo the whole turn or restore a single file.
 - **Built for large local models.** DeepSeek V4 Flash streams its experts from the SSD, while Qwen3.8 Flash Next and Mistral 5 Nano write faster with multi-token prediction. Nano also accepts images with its embedded vision encoder. Proxima starts the agent at top disk priority and shows the memory, SSD and speed signals that explain a slowdown.
@@ -29,7 +29,7 @@ Proxima is a local AI coding agent for VS Code. It runs DeepSeek V4 Flash, Qwen3
 | **Read** | Ask about the code | Read-only tools, no network |
 | **Plan** | Get a plan to review first | Same as Read. **Implement plan** then switches to Edit and carries it out |
 | **Edit** (default) | Let the agent change the project | All tools. Writes only inside the project, temporary folders and `~/.ds4`, no network |
-| **Full access** | Use the network, a browser or files elsewhere | Everything your account can do, Chrome included, after you confirm |
+| **Full access** | Use the network, a browser or files elsewhere | Everything your account can do, Chrome included, after you confirm and until the model stops |
 
 The [security model](SECURITY.md) lists every limit. Read and Plan need the [companion agent](docs/manual.md#enable-cancellation-of-a-single-turn).
 
