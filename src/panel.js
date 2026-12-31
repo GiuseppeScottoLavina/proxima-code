@@ -56,7 +56,7 @@ function panelHtml(vscode, webview, mediaUri, language = 'en', preference = 'aut
             </div>
             <div class="menu-group">
                 <div class="menu-header">${attribute(t("Model"))}</div>
-                <button id="stop" type="button" title="${attribute(t("Stop the agent and release memory"))}" hidden>${attribute(t("Stop model"))}</button>
+                <button id="stop" type="button" title="${attribute(t("Stop the model and free its memory"))}" hidden>${attribute(t("Stop model"))}</button>
                 <button id="restart" type="button" title="${attribute(t("Close this session and restart the model"))}">${attribute(t("Restart"))}</button>
                 <button id="browse-model" type="button" title="${attribute(t("Choose a GGUF file for the selected profile"))}">${attribute(t("Choose model file"))}</button>
                 <button id="native" type="button" title="${attribute(t("Open an interactive terminal for native commands such as /save"))}">${attribute(t("New native terminal"))}</button>
@@ -154,7 +154,7 @@ function panelHtml(vscode, webview, mediaUri, language = 'en', preference = 'aut
         <button id="commands" type="button" aria-expanded="false" aria-controls="reference-suggestions" title="${attribute(t('Commands'))}" aria-label="${attribute(t('Commands'))}">${icon('M8 3h8a5 5 0 0 1 5 5v8a5 5 0 0 1-5 5H8a5 5 0 0 1-5-5V8a5 5 0 0 1 5-5z M14 8l-4 8')}</button>
         <button id="mode-chip" class="compose-chip" type="button" aria-expanded="false" aria-controls="mode-menu"></button>
         <button id="model-chip" class="compose-chip" type="button" aria-expanded="false" aria-controls="model-menu"><span id="engine-dot" aria-hidden="true"></span><span id="model-name"></span></button>
-        <button id="start" class="primary" type="button">${icon('M7 4l13 8-13 8z')}</button>
+        <button id="power" type="button">${icon('M7 4l13 8-13 8z')}</button>
         <span class="compose-gap"></span>
         <button type="button" id="context-meter" aria-expanded="false" aria-controls="context-menu" aria-label="${attribute(t("Context window"))}"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 20 20"><circle class="track" cx="10" cy="10" r="7.5"/><circle id="context-fill" cx="10" cy="10" r="7.5" pathLength="100" stroke-dasharray="0 100" transform="rotate(-90 10 10)"/></svg></button>
         <button id="voice" type="button" title="${attribute(t("Dictate a message or speak a command"))}" aria-label="${attribute(t("Dictation"))}">${icon('M9 5a3 3 0 0 1 6 0v7a3 3 0 0 1-6 0z M5 11a7 7 0 0 0 14 0 M12 18v4 M8 22h8')}</button>

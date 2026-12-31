@@ -42,8 +42,8 @@ test('everything is in the box, and its row fits whole at every width', { skip }
         const rest = await look();
         fits(rest, 'ready');
         assert.equal(rest.mode, width >= 560 ? 'Modifica' : '');
-        assert.equal(rest.model, width >= 420 ? 'Mistral 5 Nano Basso' : 'Nano Basso');
-        assert.equal(rest.ids, width >= 300 ? 'files commands mode-chip model-chip context-meter voice send' : 'files commands mode-chip model-chip send');
+        assert.equal(rest.model, width >= 560 ? 'Mistral 5 Nano Basso' : 'Nano Basso');
+        assert.equal(rest.ids, width >= 300 ? (width >= 330 ? 'files commands ' : 'files ') + 'mode-chip model-chip power context-meter voice send' : 'files mode-chip model-chip power send');
         // At the first letter two buttons come, and what is on the left stays as it is.
         await state(busy);
         const work = await look();
@@ -53,12 +53,22 @@ test('everything is in the box, and its row fits whole at every width', { skip }
         fits(draft, 'at work with a draft');
         assert.match(draft.ids, /queue-follow-up interrupt-follow-up interrupt$/);
         assert.deepEqual([draft.model, draft.left], [work.model, work.left], width + ' px: the model moved at the first letter');
+        // During a summary a draft brings Send alone.
+        await type('');
+        await state({ ...busy, compacting: true });
+        const summing = await look();
+        fits(summing, 'summing up');
+        await type('Poi i test');
+        const held = await look();
+        fits(held, 'summing up with a draft');
+        assert.match(held.ids, /interrupt send$/);
+        assert.deepEqual([held.model, held.left], [summing.model, summing.left], width + ' px: the model moved at the first letter of a summary');
         await state({ ...ready, mode: 'full', selectedMode: 'full' }, wide);
         fits(await look(), 'full access, longest effort');
         await state({ ...ready, phase: 'stopped' });
         const stopped = await look();
         fits(stopped, 'stopped');
-        assert.match(stopped.ids, /model-chip start/);
+        assert.match(stopped.ids, /model-chip power/);
     });
 });
 
@@ -149,7 +159,7 @@ test('the model menu says what a change costs and asks for exactly that', { skip
 test('with no model running a choice is taken at once, and Send starts the model', { skip }, async () => {
     await open(420, async ({ page, send, state, type, click, posted }) => {
         await state({ ...ready, phase: 'stopped' });
-        await click('#start');
+        await click('#power');
         assert.deepEqual(await posted(), [{ type: 'selectModel', model: 'mistral' }]);
         await send({ type: 'launchSettled' });
         await click('#model-chip');
@@ -181,6 +191,34 @@ test('with no model running a choice is taken at once, and Send starts the model
         await state({ ...ready, phase: 'error', model: 'qwen' });
         await state({ ...ready, model: 'qwen' });
         assert.deepEqual(await posted(), []);
+    });
+});
+
+test('one button starts the model and turns it off, and leaves a running turn to the square', { skip }, async () => {
+    await open(420, async ({ page, send, state, posted }) => {
+        const shown = () => page.evaluate(`['power', 'interrupt'].filter(id => document.getElementById(id).checkVisibility()).map(id => { const b = document.getElementById(id); return b.getAttribute('aria-label') + (b.disabled ? ' (off)' : ''); })`);
+        const press = detail => page.evaluate(`document.getElementById('power').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: ${detail} }))`);
+        await state({ ...ready, phase: 'stopped' });
+        assert.deepEqual(await shown(), ['Avvia modello']);
+        // The second click of a double click must not stop what the first one started.
+        await press(1); await press(2);
+        assert.deepEqual(await posted(), [{ type: 'selectModel', model: 'mistral' }]);
+        assert.deepEqual(await shown(), ['Ferma il modello'], 'a model that is loading can be stopped');
+        await state({ ...ready, phase: 'loading' }); await send({ type: 'launchSettled' });
+        assert.deepEqual(await shown(), ['Ferma il modello']);
+        await state(ready);
+        assert.deepEqual(await shown(), ['Ferma il modello']);
+        await press(1); await press(2);
+        assert.deepEqual(await posted(), [{ type: 'stop' }]);
+        await state({ ...ready, phase: 'stopping' });
+        assert.deepEqual(await shown(), ['Ferma il modello (off)']);
+        await state(busy);
+        assert.deepEqual(await shown(), ['Interrompi esecuzione'], 'one way to stop at a time');
+        // An agent that cannot interrupt a turn can still be stopped.
+        await state({ ...busy, canCancel: false });
+        assert.deepEqual(await shown(), ['Ferma il modello', 'Interrompi esecuzione (off)']);
+        await state({ ...ready, phase: 'terminal' });
+        assert.deepEqual(await shown(), ['Ferma il modello']);
     });
 });
 

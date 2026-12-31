@@ -292,8 +292,6 @@ footer:focus-within{border-color:color-mix(in srgb,currentColor 30%,transparent)
 footer textarea{display:block;resize:none;margin:0;width:100%;min-height:33px;max-height:min(180px,32vh);overflow-y:auto;padding:5px 6px 8px;border:0;outline:0;background:transparent;line-height:1.4}
 footer textarea:focus-visible{outline:0}
 .compose-actions{justify-content:flex-start;gap:2px;margin-block-start:6px}
-#start.primary{color:var(--muted);background:transparent}
-#start:disabled{display:none}
 #send.primary{background:var(--vscode-foreground);color:var(--vscode-sideBar-background);border-radius:50%;min-width:26px;height:26px;min-height:26px}
 #send.primary:disabled{opacity:.3}
 /* Files, the same in the composer and in the message they were sent with: a
@@ -678,8 +676,8 @@ body.vscode-light .brand-star{fill:#ef5a36}body.vscode-light .brand-planet{fill:
 .meter-bar i { position: absolute; inset: 0 auto 0 0; border-radius: 3px; background: currentColor; }
 #engine-dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--vscode-disabledForeground, #6e6e6e); }
 /* The row under the text. On the left, what the next turn runs with: files,
-   commands, the session mode, the model and its reasoning, with Start beside a
-   stopped one. On the right, what acts on the text: the context gauge,
+   commands, the session mode, the model and its reasoning, with the button that
+   starts it or turns it off. On the right, what acts on the text: the context gauge,
    dictation and Send. The two chips are as tall and as round as the buttons. */
 .compose-gap { flex: 1; }
 .compose-actions .compose-chip { display: inline-flex; gap: 5px; align-items: center; flex: none; padding: 0 6px; font-size: var(--text-sm); font-weight: 400; white-space: nowrap; }
@@ -696,10 +694,10 @@ body.vscode-light .brand-star{fill:#ef5a36}body.vscode-light .brand-planet{fill:
 #interrupt:not([hidden]) ~ #send { margin-inline-start: 6px; }
 /* What a narrow row gives up, one step after the other until the rest fits whole
    (fitRow): the name of the mode, the long name of the model, its dot and
-   chevron, dictation, the gauge, the reasoning and, last, the commands. All of
-   it stays in the tooltips, the menus or behind a "/". */
+   chevron, the commands, which a "/" opens as well, dictation, the gauge and,
+   last, the reasoning. All of it stays in the tooltips or the menus. */
 .fit-1 #mode-chip :is(.long, .chev), .fit-2 #model-chip .long, .fit-3 #model-chip .chev, .fit-3 #engine-dot,
-.fit-4 #voice:not([aria-pressed=true]), .fit-5 #context-meter, .fit-6 #model-name .effort, .fit-7 #commands { display: none; }
+.fit-4 #commands, .fit-5 #voice:not([aria-pressed=true]), .fit-6 #context-meter, .fit-7 #model-name .effort { display: none; }
 .fit-2 #model-chip .short { display: inline; }
 .compose-actions.fit-3 { gap: 0; }
 .fit-3 .compose-chip { padding: 0 4px; }
@@ -966,9 +964,9 @@ body.vscode-high-contrast .message details.thinking > .think-body, body.vscode-h
     & footer #send.primary:enabled, & footer .compose-actions #interrupt { background:var(--nova-fire); color:var(--nova-surface); }
     /* The main action of a view is made like the composer: a dark surface with
        an edge of ember. Send stays the only one that is filled. */
-    & button.primary:not(#start,#send) { border:1px solid transparent; color:var(--vscode-foreground); transition:box-shadow var(--dur-base) var(--ease);
+    & button.primary:not(#send) { border:1px solid transparent; color:var(--vscode-foreground); transition:box-shadow var(--dur-base) var(--ease);
       background:linear-gradient(color-mix(in srgb,var(--surface) 90%,var(--nova-fire)),color-mix(in srgb,var(--surface) 90%,var(--nova-rose))) padding-box,linear-gradient(106deg,var(--nova-fire),var(--nova-rose)) border-box; }
-    & button.primary:not(#start,#send):hover:enabled { box-shadow:0 0 0 3px color-mix(in srgb,var(--nova-fire) 14%,transparent),0 4px 18px color-mix(in srgb,var(--nova-rose) 22%,transparent); }
+    & button.primary:not(#send):hover:enabled { box-shadow:0 0 0 3px color-mix(in srgb,var(--nova-fire) 14%,transparent),0 4px 18px color-mix(in srgb,var(--nova-rose) 22%,transparent); }
     & .empty-hero { position:relative; }
     & .constellation { display:block; position:absolute; width:min(200px,100%); top:-9px; fill:var(--nova-fire); pointer-events:none; }
     & .constellation path { fill:none; stroke:var(--nova-rose); stroke-width:.7; opacity:.35; }

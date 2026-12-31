@@ -1101,6 +1101,7 @@
     // The ways a draft can reach a model that is working, the first one with
     // Enter; and whether a draft waits for the model that is starting.
     let followUpWays = [], waiting = false;
+    const PLAY = $('power').innerHTML, POWER = PLAY.replace(/ d="[^"]*"/, ' d="M12 3v8.5 M7 6.6a8 8 0 1 0 10 0"');
     const ARROW = $('send').innerHTML, CLOCK = svg('M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 7.5V12l3 2');
     function requestStart(model) {
         if(requestedModel) return;
@@ -1148,9 +1149,18 @@
         $('queue-follow-up').title = t('Queue message') + ' (↵)';
         $('interrupt-follow-up').title = t('Interrupt and send') + (followUpWays[0]==='interrupt' ? ' (↵)' : ' (⌘↵)');
         // A message written during a summary waits for it, like for a model that loads.
-        $('start').disabled = !!requestedModel || active() || state.phase==='stopping';
-        $('start').title = t('Start the selected model');
-        $('start').setAttribute('aria-label', t('Start model'));
+        // One button beside the model: it starts a stopped one and turns off one
+        // that is loaded. While a turn can be interrupted it leaves that place to
+        // the square on the right, so the row never shows two ways to stop.
+        const on = !!requestedModel || active() || state.phase==='terminal', power = $('power');
+        power.hidden = runningTurn && (state.phase!=='busy' || !!state.canCancel);
+        power.disabled = state.phase==='stopping';
+        if (power.dataset.act !== (on ? 'stop' : 'start')) {
+            power.dataset.act = on ? 'stop' : 'start';
+            power.innerHTML = on ? POWER : PLAY;
+        }
+        power.title = on ? t('Stop the model and free its memory') : t('Start the selected model');
+        power.setAttribute('aria-label', on ? t('Stop model') : t('Start model'));
         $('send').hidden=runningTurn && !(state.compacting && hasDraft);
         $('interrupt').hidden=!runningTurn;
         $('interrupt').disabled=state.phase==='busy' && !state.canCancel;
@@ -3233,13 +3243,14 @@
     let fitted;
     function fitRow() {
         const row = $('mode-chip').parentElement, gap = row.querySelector('.compose-gap'), name = $('model-name');
-        const width = row.clientWidth, seen = [...row.children].filter(node => !node.hidden && !(node.id==='start' && node.disabled)).map(node => node.id);
-        const key = [width, seen, $('mode-chip').textContent, name.textContent, $('voice').getAttribute('aria-pressed')].join(' ');
+        const width = row.clientWidth, seen = [...row.children].filter(node => !node.hidden).map(node => node.id);
+        // A model at work leaves room for the buttons a draft brings, so that
+        // nothing moves at the first letter: two of them, or Send during a summary.
+        const room = $('interrupt').hidden || followUpWays.length ? 0 : !state.compacting ? 60 : $('send').hidden ? 34 : 0;
+        const key = [width, seen, room, $('mode-chip').textContent, name.textContent, $('voice').getAttribute('aria-pressed')].join(' ');
         if (!width || key===fitted) return;
         fitted = key;
-        // A model at work leaves room for the two buttons a draft brings, so that
-        // nothing moves at the first letter.
-        gap.style.minWidth = !$('interrupt').hidden && !followUpWays.length ? '60px' : '';
+        gap.style.minWidth = room ? room + 'px' : '';
         const cut = () => row.scrollWidth > row.clientWidth || [...name.children].some(part => part.scrollWidth > part.clientWidth);
         row.className = 'compose-actions';
         for (let step = 1; step < 8 && cut(); step++) row.classList.add('fit-'+step);
@@ -3523,7 +3534,11 @@
         $('tuning-note').textContent=data.model==='mistral'?t('Mistral 5 Nano includes vision and MTP. SSD streaming is optional; lower the context or enable streaming if memory pressure is high.'):data.model==='deepseek'?t('DeepSeek V4 Flash 0731 requires resident weights for DSpark. Disable SSD streaming only if the model and support GGUF fit in RAM. V4.1 supports DSpark with SSD streaming.'):t('On a 64 GB Mac, a 32K context with MTP and without image input is what fits in memory. For pictures or a longer context, turn on SSD streaming and turn MTP off.');
         refreshTuning();
     }
-    button('start', () => requestStart(preferred || configured));
+    // The second click of a double click would undo the first.
+    button('power', event => {
+        if (event.detail > 1) return;
+        if ($('power').dataset.act==='stop') post('stop'); else requestStart(preferred || configured);
+    });
     button('search-chat',()=>post('searchChat'));
     button('review-all',()=>post('diff',{path:'*'}));
     button('thread-lines',()=>post('diff',{path:'*'}));

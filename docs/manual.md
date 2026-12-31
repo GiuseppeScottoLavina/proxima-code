@@ -88,7 +88,7 @@ Proxima reads a short instruction file from the project root and sends it with e
 | **Interrupt and send**, or `Cmd+Enter` during a turn | Interrupt the current turn, then submit the draft when the agent is ready. |
 | Shift+Tab | Go through Read, Plan and Edit. The model restarts once, after the last press |
 | Stop (■, while a turn runs) | Cancel the turn at the next native polling point, keeping the model loaded. **Proxima: Interrupt Turn** in the palette runs the same action |
-| **… → Stop model** | End the session and release memory |
+| **▶** and **⏻** beside the model | Start the selected model, or stop the loaded one and free its memory. While a turn runs, ■ takes over: interrupt the turn first, or use **… → Stop model** |
 | **… → Rewind** | Take the files back to the start of any turn in this chat |
 | **… → Export chat** | Save the open transcript as a Markdown file |
 | **… → Choose model file** | Pick the profile's GGUF file with a file picker; start the model again to use it |
@@ -100,7 +100,7 @@ The editor command **Attach Selection to Chat** inserts the active selection. A 
 
 ### The composer
 
-Everything about a message is in one box: the text, and a row under it. On the left of the row are the files to attach, the commands, the session mode and the model with its reasoning effort, with **▶** beside a stopped one. On the right are the context gauge, dictation and Send. The mode, the model and the gauge open a menu over the box, so the text you are writing stays in view. In a narrow panel the row shortens the names first, and then leaves out what the menus and `/` also reach.
+Everything about a message is in one box: the text, and a row under it. On the left of the row are the files to attach, the commands, the session mode and the model with its reasoning effort, with the button that starts it (**▶**) or stops it (**⏻**). On the right are the context gauge, dictation and Send. The mode, the model and the gauge open a menu over the box, so the text you are writing stays in view. In a narrow panel the row shortens the names first, and then leaves out what the menus and `/` also reach.
 
 - **Mode** lists the four modes with what each allows.
 - **Model** lists the profiles with their context and the speed measured on your Mac over the last five replies long enough to tell. A change says what it costs before you apply it. With the model stopped, a choice is saved at once. With the model running, **From the next chat** only saves it. **Apply now** restarts the model and keeps the chat. A chat keeps the reasoning effort it began with, so a new effort offers **New chat now**. Another profile starts in a new chat, and the open one stays in the history. On a Mac with 64 GB or less, **Images** for Qwen also turns on SSD streaming and turns off MTP, since the encoder does not fit beside the weights.

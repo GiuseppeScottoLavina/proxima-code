@@ -438,7 +438,7 @@ const italian = {
     "It starts in seconds. This chat stays in the history.": "Parte in pochi secondi. Questa chat resta nella cronologia.",
     "Status and diagnostics": "Stato e diagnostica",
     "Stop agent": "Termina agente",
-    "Stop the agent and release memory": "Termina agente e libera memoria",
+    "Stop the model and free its memory": "Ferma il modello e libera la memoria",
     "Stop the existing ds4 session": "Termina la sessione ds4 già aperta",
     "Stopped": "Fermo",
     "Stopping": "Arresto in corso",

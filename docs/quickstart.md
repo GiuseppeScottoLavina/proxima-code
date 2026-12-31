@@ -9,4 +9,4 @@ The chat starts in **Edit** mode: the agent can change files in the project, but
 
 Your prompt stays pinned while you read the reply. The context ring shows how much of the window is in use. During generation, the sidebar shows tokens per second when native timing data is available. After the turn you can inspect captured text file changes.
 
-**… → Stop model** releases memory; the dot before the model name shows whether it is loaded. To interrupt individual turns and keep the model loaded, follow the [native cancellation instructions](manual.md#enable-cancellation-of-a-single-turn). The [user manual](manual.md) also covers tuning, prompt recall, workspace history and troubleshooting.
+**⏻** beside the model stops it and frees its memory; the dot before the model name shows whether it is loaded. To interrupt individual turns and keep the model loaded, follow the [native cancellation instructions](manual.md#enable-cancellation-of-a-single-turn). The [user manual](manual.md) also covers tuning, prompt recall, workspace history and troubleshooting.
