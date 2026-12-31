@@ -5,13 +5,13 @@ const path = require('node:path');
 const {directProfile,absolute,dsparkOptions,visionEncoder,visionArgs,readableFolders} = require('./installation');
 const fs = require('node:fs/promises');
 const { stripVTControlCharacters } = require('node:util');
-const {StreamParser,TurnActivity,turnText,visibleText,excerptText,answerText,toolOutput,stopText}=require('./activity');
+const {StreamParser,TurnActivity,turnText,visibleText,excerptText,answerText,toolOutput,stopText,stepWords}=require('./activity');
 const {LoadStages,LaunchTimes}=require('./load-stages');
 const {checkSetup,isConfigured,setupSteps}=require('./setup');
 const {watchProcess}=require('./monitor');
 const {Outbox}=require('./outbox');
-const {fieldsFor,overrides,readSaved,settingOf,modelArgs}=require('./tuning');
-const {SLASH_COMMANDS}=require('./slash-commands');
+const {fieldsFor,overrides,readSaved,settingOf,chunkInUse,modelArgs}=require('./tuning');
+const {SLASH_COMMANDS,commandOf}=require('./slash-commands');
 const {startDictation}=require('./dictation');
 const { launchCommand, AgentSession, MODES, PROFILES, modeNote, pruneSystemCaches, removeNativeSession, resolveLauncher } = require('./runtime');
 const { captureWorkspace, compareWorkspace, lineStats } = require('./diffs');
@@ -40,13 +40,15 @@ const {PromptHistory} = require('./prompt-history');
 const {MessageQueue, isCommand, joined} = require('./message-queue');
 let deactivateAgent;
 
-const { resolveLanguage, translator } = require('./localization');
+const { resolveLanguage, translator, explainer } = require('./localization');
 
 function activate(context) {
     const built = path.join(context.extensionPath,'native','proxima-agent');
     ownAgent = context.extensionMode===vscode.ExtensionMode?.Development && require('node:fs').existsSync(built) ? built : '';
     let language = resolveLanguage(config().get('language','auto'),vscode.env.language);
     const t = text => translator(language)(text);
+    // For the sentences that other modules, the agent and macOS write in English.
+    const explain = text => explainer(language)(text);
     const session = new AgentSession();
     const renderCache = new RenderCache();
     const log = vscode.window.createOutputChannel('Proxima');
@@ -253,8 +255,13 @@ function activate(context) {
     function scheduleCheckpoint() {
         if(checkpointTimer || disposed) return;
         checkpointTimer=setTimeout(()=>{
-            try { saveChat(); } catch(e) { showNotice(t('Could not save history: ')+e.message); }
+            try { saveChat(); } catch(e) { showNotice(t('Could not save history: ')+explain(e.message)); }
         },750);
+    }
+    /** The list of the chats, asked for with the voice or with a word of ds4's terminal. */
+    function openHistory() {
+        if (session.state.phase==='busy') showNotice(t('The list of the chats opens when the model is not working.'));
+        else post({type:'openHistory'});
     }
     async function historyAction(id) {
         await saveChat();
@@ -294,11 +301,11 @@ function activate(context) {
                 if(voice===mine) voice=undefined;
                 post({type:'voice',active:false});if(disposed)return;
                 if(refused) return showNotice(t('macOS stopped dictation: it does not let VS Code ask for speech recognition. From macOS 26 dictation does not need it.'));
-                if(error) return showNotice(t(error));
+                if(error) return showNotice(explain(error));
                 if(Object.values(steps).includes(lastNotice)) showNotice('');
                 if(!text) return;
                 const command=text.toLowerCase().replace(/[.!?]+$/,'');
-                const spoken={'agent stop':actions.stop,'agent history':()=>queue(historyAction),'agent status':actions.status, 'agente stop':actions.stop, 'agente storico':()=>queue(historyAction), 'agente stato':actions.status};
+                const spoken={'agent stop':actions.stop,'agent history':openHistory,'agent status':actions.status, 'agente stop':actions.stop, 'agente cronologia':openHistory, 'agente storico':openHistory, 'agente stato':actions.status};
                 if(Object.hasOwn(spoken,command)) await spoken[command](); else insert(text);
             })});
         post({type:'voice',active:true});
@@ -318,6 +325,8 @@ function activate(context) {
         // well, so a stopped model follows the profile the selector is on.
         const running = ['ready','busy','loading','stopping'].includes(s.phase);
         s.visionOff = visionOff;
+        // The panel looks for the words of the agent in `detail`, and shows these.
+        if (s.detail) s.says = explain(s.detail);
         s.visionBy = { qwen: Boolean(visionCache.qwen), deepseek: Boolean(visionCache.deepseek), mistral: true };
         if (running && s.model) s.visionBy[s.model] = runningVision;
         s.vision = running ? runningVision : Boolean(visionCache[s.model || model]);
@@ -351,8 +360,8 @@ function activate(context) {
         if (['qwenModel','deepseekModel','mistralModel','modelsDirectory'].some(key=>event.affectsConfiguration('proxima.'+key))) postSetup();
         if (['qwenVisionModel','modelsDirectory'].some(key=>event.affectsConfiguration('proxima.'+key))) void refreshVision();
     }));
-    let lastNotice = '', stopNotice = '';
-    const showNotice = text => { lastNotice = text; log.appendLine(text); post({ type:'notice', text }); };
+    let lastNotice = '', stopNotice = '', notices = 0, shownPhase;
+    const showNotice = text => { lastNotice = text; notices++; log.appendLine(text); post({ type:'notice', text }); };
     // Live activity: what the agent is doing now, shown in the panel and status bar.
     let stdoutParser = new StreamParser();
     const activity = new TurnActivity();
@@ -399,7 +408,8 @@ function activate(context) {
     }
     function describeActivity(a) {
         if (!a || !activityNames[a.kind]) return '';
-        return t(a.reread ? 'Reading the chat again' : activityNames[a.kind]) + (a.label && a.kind!=='loading' ? ': ' + a.label : '');
+        if (a.label && a.kind!=='loading') { const [verb,what] = stepWords(a.label); return (t(verb)+' '+what).trim(); }
+        return t(a.reread ? 'Reading the chat again' : activityNames[a.kind]);
     }
     function publishActivity() {
         const a = currentActivity();
@@ -434,9 +444,11 @@ function activate(context) {
     function updateState() {
         const s = state();
         updateStatusBar();
-        statusBar.tooltip = ['Proxima', s.cwd, s.pid && 'PID ' + s.pid, s.detail].filter(Boolean).join('\n');
+        statusBar.tooltip = ['Proxima', s.cwd, s.pid && 'PID ' + s.pid, s.says].filter(Boolean).join('\n');
         statusBar.show();
         post({ type:'state', state:s, model, profiles:profileFacts() });
+        // The command palette offers to stop only what is running.
+        if (s.phase!==shownPhase) { shownPhase = s.phase; void vscode.commands.executeCommand('setContext','proxima.phase',s.phase); }
         publishActivity();
     }
     function append(role,text,id) {
@@ -511,7 +523,7 @@ function activate(context) {
         // has no vision and the engine refuses to start when it gets one.
         const tuning = readSaved(key,context.workspaceState.get("tuning."+key,{}));
         const encoder = settingOf(key,tuning,'vision') === 0 ? {} : await visionEncoder(config(),key,profile.modelFile && path.dirname(profile.modelFile));
-        if (encoder.error) throw Error(t('Vision encoder: ')+encoder.error);
+        if (encoder.error) throw Error(t('Vision encoder: ')+explain(encoder.error));
         const dspark = key === "deepseek" ? await dsparkOptions(config(),profile.modelFile,tuning) : {};
         // The encoder sits with the models and the pasted files sit under the
         // home, so both are hidden by this setting unless named with the rest.
@@ -526,7 +538,7 @@ function activate(context) {
         const instructions = await readInstructions(cwd,{
             setting: config().get('instructions','auto'),
             maxBytes: config().get('instructionsBytes',8192)
-        }).catch(error=>{ throw Error(t('Project instructions: ')+error.message); });
+        }).catch(error=>{ throw Error(t('Project instructions: ')+explain(error.message)); });
         return { model:key, launcherDir:dir, ...profile,
             baseArgs:[...profile.baseArgs, ...visionArgs(key,encoder.file), ...(dspark.args || [])],
             cwd, protectedRoot, readable, instructions, vision:encoder.file, dspark:dspark.file, tuning };
@@ -617,7 +629,7 @@ function activate(context) {
                 postChanges();
                 log.appendLine('Diff finalization: '+Math.round(performance.now()-current.finalizingAt)+' ms');
                 if (!disposed && changes.length===1 && config().get('autoOpenDiff')) await openDiff(changes[0].relativePath);
-            } catch(e) { liveLines=undefined; postChanges(); showNotice(t('File comparison: ')+e.message); }
+            } catch(e) { liveLines=undefined; postChanges(); showNotice(t('File comparison: ')+explain(e.message)); }
             finally { await saveChat(); if (turn===current) turn=undefined; if (!disposed) { updateState(); notifyDone(current); } }
         })();
         return diffTask;
@@ -658,7 +670,7 @@ function activate(context) {
             updateState();
         }
     });
-    session.on('chunk', chunk=>{ if (running) running.chunk = chunk; log.appendLine('Prefill chunk: '+chunk+' tokens'); });
+    session.on('chunk', reported=>{ if (!running) return; running.chunk = chunkInUse(running.values.prefill,reported); log.appendLine('Prefill chunk: '+running.chunk+' tokens'); });
     session.on('reread', progress=>{
         if (!reread) log.appendLine('Reading the saved chat again: '+progress.tokens+' tokens, '+progress.pictures+' images');
         reread = {since:Date.now(), ...reread, ...progress};
@@ -746,7 +758,7 @@ function activate(context) {
         try {
             if (grantedByFullAccess(kind)) { allow = true; outcome = 'allowed ' + kind + ' by=full'; log.appendLine(t('Allowed by Full access: ') + kind); return; }
             if (approvals.remembered(kind)) { allow = true; outcome = 'allowed ' + kind + ' by=session'; log.appendLine(t('Allowed for this session: ') + kind); return; }
-            const question = message.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,' ').trim();
+            const question = explain(message.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g,' ').replace(/\(y\/n\)\s*$/i,'').trim());
             if (!question) return;
             // A progress notification closes with the request it announces. A plain
             // message cannot be closed from here, and would go on saying that the
@@ -990,8 +1002,10 @@ function activate(context) {
         if (!key) {
             // The context the model would really start with, saved or default.
             const contextOf=id=>settingOf(id,context.workspaceState.get('tuning.'+id,{}),'context')/1024+'K';
-            const about={qwen:t('Fast Code'),deepseek:t('Streams from the SSD'),mistral:t('Vision')};
-            const choice=await vscode.window.showQuickPick(Object.entries(PROFILES).map(([id,p])=>({id,label:p.label,description:about[id]+' · '+t('Context')+' '+contextOf(id)})),{placeHolder:t('Choose a local model')});
+            // The model menu says the same of each one.
+            const about=id=>[t('Context')+' '+contextOf(id), (id==='mistral' || id==='qwen' && savedTuning(id).vision===1) && t('images'),
+                writingSpeeds.usual(id) && t('about ')+Math.round(writingSpeeds.usual(id))+' tok/s'].filter(Boolean).join(' · ');
+            const choice=await vscode.window.showQuickPick(Object.entries(PROFILES).map(([id,p])=>({id,label:p.label,description:about(id)})),{placeHolder:t('Choose a local model')});
             key=choice?.id;
             if (!key) return;
         }
@@ -1129,8 +1143,9 @@ function activate(context) {
     const ANY_TIME = ['/status','/diff','/help','/model','/mode','/context','/file'];
     async function followUp(text, now) {
         validatePrompt(text);
-        if (ANY_TIME.includes(text.trim())) return handleInput(text);
-        line.add(text,now);
+        if (ANY_TIME.includes(commandOf(text))) return handleInput(text);
+        if (notForModel(text)) return;
+        line.add(commandOf(text),now);
         post({type:'sent',text});
         // The model stopped a moment ago: its user decides what happens to it.
         if (endTurnNow || ['stopped','stopping','error'].includes(session.state.phase)) line.hold();
@@ -1144,11 +1159,20 @@ function activate(context) {
     }
     // `confirmed`: the user picked the mode in the panel, which says what it allows.
     async function chooseMode(value, confirmed=false) {
-        if (!MODES.includes(value) || value===mode) return;
+        if (value!==undefined && !MODES.includes(value) || value===mode) return;
         const activeMode = session.state.mode;
         if (terminal || state().pending || ['busy','loading','stopping'].includes(session.state.phase)) {
             showNotice(t('Finish the current activity before switching mode.'));
             return;
+        }
+        // From the command palette: the menu of the panel, as a list of VS Code.
+        if (value===undefined) {
+            const names={read:[t('Read'),t('Reads and searches, changes nothing')],plan:[t('Plan'),t('Proposes, then you approve')],
+                edit:[t('Edit'),t('Writes in the project, no network')],full:[t('Full access'),t('Network, Chrome and other files')]};
+            const choice=await vscode.window.showQuickPick(MODES.map(id=>({id,label:names[id][0],description:id===mode ? t('current') : '',detail:names[id][1]})),
+                {placeHolder:t('Choose what Proxima may do')});
+            if (!choice || choice.id===mode) return;
+            value=choice.id;
         }
         const rank={read:0,plan:0,edit:1,full:2};
         if (!confirmed && rank[value]>Math.max(rank[mode],rank[activeMode] ?? 0)) {
@@ -1259,7 +1283,7 @@ function activate(context) {
                 if ((engineRoot && within(engineRoot,filename)) ||
                     vscode.workspace.textDocuments.some(doc=>doc.uri.scheme==='file' && doc.uri.fsPath===filename && doc.isDirty))
                     throw Error(t('Save unsaved edits before restoring. Engine checkout files are protected.'));
-            }); } catch(error) { throw Error(t(error.message)); }
+            }); } catch(error) { throw Error(explain(error.message)); }
     }
     // The model keeps its own memory of the conversation, so taking the chat
     // back has to start the session again: without that it still answers as if
@@ -1520,7 +1544,7 @@ function activate(context) {
         if (!target) return;
         const head = ['# '+chatTitle(), '', '_Proxima · '+(PROFILES[model]?.label||model)+
             ' · '+(session.state.cwd||archivedCwd||'')+' · '+new Date().toLocaleString()+'_', '',
-            '_Reasoning and tool output are left out._'];
+            '_'+t('Reasoning and tool output are left out.')+'_'];
         const body = messages.filter(message=>message.role!=='system').map(message=>{
             const text = message.role==='assistant' ? answerText(readMessage(message)).trim() : attachmentText(readMessage(message));
             return text ? '## '+(message.role==='user' ? t('You') : 'Proxima')+'\n\n'+text : undefined;
@@ -1538,7 +1562,7 @@ function activate(context) {
         const start = modelsDir ? path.dirname(absolute(modelsDir,'modelsDirectory')) : session.state.cwd || vscode.workspace.workspaceFolders?.[0]?.uri.fsPath;
         const picked = await vscode.window.showOpenDialog({
             canSelectFiles: true, canSelectFolders: false, canSelectMany: false,
-            openLabel: t('Use this model'), filters: { 'GGUF model': ['gguf'] },
+            openLabel: t('Use this model'), filters: { GGUF: ['gguf'] },
             defaultUri: start && vscode.Uri.file(start)
         });
         if (!picked?.[0]) return;
@@ -1603,7 +1627,7 @@ function activate(context) {
         log.appendLine('Setup check: '+problems+' problems, '+warnings+' warnings');
         for (const item of items) log.appendLine('  '+item.status.padEnd(5)+' '+item.label+' · '+item.detail);
         const title=problems ? t('Proxima setup · problems to fix: ')+problems : warnings ? t('Proxima setup · ready, with notes') : t('Proxima setup · ready');
-        const picked=await vscode.window.showQuickPick(items.map(item=>({label:icons[item.status]+' '+t(item.label),detail:item.detail,setting:item.setting})),
+        const picked=await vscode.window.showQuickPick(items.map(item=>({label:icons[item.status]+' '+t(item.label),detail:explain(item.detail),setting:item.setting})),
             {title,placeHolder:t('Select an item to open its setting'),matchOnDetail:true});
         if (picked?.setting) await vscode.commands.executeCommand('workbench.action.openSettings','proxima.'+picked.setting);
         post({type:'setupChecked'});
@@ -1615,7 +1639,7 @@ function activate(context) {
         if(typeof which==='string') return openDiff(which);
         if(!changes.length) return vscode.window.showInformationMessage(partial?t('No changes found in the captured text files.'):t('No text files changed during this turn.'));
         const all={label:'$(diff-multiple) '+t('Review all changes'),all:true};
-        const item=await vscode.window.showQuickPick([...(changes.length>1?[all]:[]),...changes.map(c=>({label:c.relativePath,description:c.kind}))],{placeHolder:t('Project changes during this turn')});
+        const item=await vscode.window.showQuickPick([...(changes.length>1?[all]:[]),...changes.map(c=>({label:c.relativePath,description:t(c.kind)}))],{placeHolder:t('Project changes during this turn')});
         if(item && 'all' in item) await openAllDiffs(); else if(item) await openDiff(item.label);
     }
     // The numbers behind a slow turn, written to the log when you ask for them.
@@ -1633,7 +1657,7 @@ function activate(context) {
     }
     function report(show) {
         const s=state();
-        if(show!==false) void vscode.window.showInformationMessage([PROFILES[s.model || model]?.label,t(labels[s.phase] || s.phase),s.pid && 'PID '+s.pid,s.cwd,s.detail].filter(Boolean).join(' · '),t('Details'))
+        if(show!==false) void vscode.window.showInformationMessage([PROFILES[s.model || model]?.label,t(labels[s.phase] || s.phase),s.pid && 'PID '+s.pid,s.cwd,s.says].filter(Boolean).join(' · '),t('Details'))
             .then(choice=>{ if (choice) { log.appendLine(diagnostics()); log.show(true); } });
         return {...s, sidebarReady:viewReady, notice:lastNotice, title:chatTitle(), named:chatNamed(), chatId,
             chats:history.map(item=>({id:item.id,title:item.title,messages:(item.messages||[]).length}))};
@@ -1848,26 +1872,44 @@ function activate(context) {
         const files=await vscode.window.showOpenDialog({canSelectMany:true,canSelectFiles:true,canSelectFolders:false,openLabel:t('Attach to chat')});
         if(files?.length) await receivePaths(files.map(f=>f.fsPath), room);
     }
+    /** A word with "/" that is not a command of the panel: the model never gets it. */
+    function notForModel(text) {
+        const slash=commandOf(text);
+        if (/^\/(?:history|list|switch|del)$/.test(slash)) { post({type:'sent',text}); openHistory(); }
+        else if (slash==='/save') { post({type:'sent',text}); showNotice(t('Proxima saves the chat and its session by itself.')); }
+        else if (/^\/(?:connect|local|save|list|quit|exit|new|power|think|steer|hints|loop-escaping|switch|del|strip|history)(?:\s|$)/.test(slash))
+            showNotice(t('This command works only in ds4’s terminal. Open one from the … menu, with New native terminal.'));
+        // A word mistyped would cost a whole turn of the model.
+        else if (/^\/[a-z]+(?:-[a-z]+)*$/.test(slash) && !SLASH_COMMANDS.some(([name])=>name===slash))
+            showNotice(t('Unknown command: ')+slash+t('. Type / for the list.'));
+        else return false;
+        return true;
+    }
+    // A list of VS Code and not a message, which in the middle of a reply would
+    // cut the reply in two.
+    async function listCommands() {
+        const picked=await vscode.window.showQuickPick(SLASH_COMMANDS.filter(([name])=>name!=='/help').map(([name,about])=>({label:name,description:t(about)})),
+            {placeHolder:t('Pick a command to run it')});
+        if (picked) await (session.state.phase==='busy' ? followUp(picked.label,false) : handleInput(picked.label));
+    }
     async function handleInput(text, queued=false) {
-        const slash=text.trim();
+        const slash=commandOf(text);
         const actions={
             '/status':()=>report(), '/diff':()=>showChanges(), '/file':()=>pickFiles(),
             '/model':()=>post({type:'openMenu',menu:'model'}), '/mode':()=>post({type:'openMenu',menu:'mode'}), '/context':()=>post({type:'openMenu',menu:'context'}),
             '/reset':()=>launch(model,false,true), '/clear':clearChat,
             '/compact':compactChat, '/commit':()=>commitTurn(), '/rewind':()=>rewindChat(),
-            '/help':()=>append('system',SLASH_COMMANDS.map(([name])=>name).join(' · ')+'. '+t('Use the native terminal for /save and /switch.'))
+            '/help':listCommands
         };
         if(Object.hasOwn(actions,slash)) { await actions[slash](); if (!queued) post({type:'sent',text}); return; }
-        if(/^\/(connect|local|save|list|quit|exit|new|power|think|steer|hints|loop-escaping|switch|del|strip|history)(?:\s|$)/.test(slash)) {
-            showNotice(t('This command requires the terminal UI. Choose New native terminal to open an interactive session.')); return;
-        }
+        if (notForModel(text)) return;
         // Another turn began meanwhile: this one waits for its place.
         if (session.state.phase==='busy' && !terminal) return followUp(text,false);
         await send(text);
     }
     function guarded(fn) {
         return (...args)=>Promise.resolve().then(()=>fn(...args)).catch(e=>{
-            const msg=e?.message || String(e); log.appendLine(msg);
+            const said=e?.message || String(e), msg=explain(said); log.appendLine(said);
             if(viewReady && view?.visible) post({type:'issue',text:msg});
             else void vscode.window.showErrorMessage('Proxima · '+msg);
             return undefined;
@@ -1906,8 +1948,15 @@ function activate(context) {
         quickTuning:(key,values,then)=>queue(()=>quickTuning(key,values,then)),
         saveTuning
     };
+    // What a command has to say goes to the panel. Whoever chose it from the
+    // command palette, with the panel closed, reads it in a notification.
+    const heard = fn => async (...args) => {
+        const before = notices, result = await fn(...args);
+        if (notices!==before && lastNotice && !view?.visible) void vscode.window.showInformationMessage('Proxima · '+lastNotice);
+        return result;
+    };
     for (const [name,fn] of Object.entries(actions))
-        context.subscriptions.push(vscode.commands.registerCommand('proxima.'+name,guarded(fn)));
+        context.subscriptions.push(vscode.commands.registerCommand('proxima.'+name,guarded(heard(fn))));
     function renderView(v) {
         const preference = config().get('language','auto');
         language = resolveLanguage(preference,vscode.env.language);

@@ -95,3 +95,10 @@ test('Qwen starts without its image encoder, which is a switch and not an engine
  assert.deepEqual(modelArgs('qwen',['--model','weights','--mtp'],{vision:1,mtp:1,effort:2}),modelArgs('qwen',['--model','weights','--mtp'],{mtp:1,effort:2}));
  assert.throws(()=>overrides('mistral',{vision:0}));
 });
+
+test('the chunk in use is the one of the engine, never more than asked', () => {
+    const { chunkInUse } = require('../src/tuning');
+    assert.equal(chunkInUse(0, 2048), 2048, 'automatic: the engine chose it');
+    assert.equal(chunkInUse(2048, 1024), 1024, 'the engine had no room for more');
+    assert.equal(chunkInUse(512, 32768), 512, 'Qwen reports its context');
+});

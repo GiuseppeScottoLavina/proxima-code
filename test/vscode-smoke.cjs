@@ -69,6 +69,12 @@ function fakeAgent() {
   const fs = require('node:fs');
   const path = require('node:path');
   const [model, ...args] = process.argv.slice(2);
+  // In the native terminal: ds4's own interface, which stays until it is closed.
+  if (!args.includes('--non-interactive') && process.stdin.isTTY) {
+    fs.appendFileSync(args[args.indexOf('--prompts')+1], 'TERMINAL ' + model + ' ' + args.join(' ') + '\n');
+    setInterval(() => {}, 1000);
+    return;
+  }
   if (!args.includes('--non-interactive') ||
       (model === 'qwen' ? args[0] !== '--fast-code' : args.includes('--fast-code'))) {
     console.error('Unexpected launcher arguments for ' + model);
@@ -237,7 +243,7 @@ function setUpLaunchers(dir, owned) {
   const prompts = path.join(dir, 'smoke-prompts-' + randomBytes(6).toString('hex') + '.txt');
   fs.writeFileSync(prompts, '');
   owned.push(prompts);
-  for (const model of ['qwen', 'deepseek']) {
+  for (const model of ['qwen', 'deepseek', 'mistral']) {
     const base = [node, file, model].map(shellArg).join(' ');
     const tail = ['--prompts', prompts].map(shellArg).join(' ');
     // The prompt log comes after the extension's own arguments: the fixture
@@ -303,7 +309,7 @@ async function run() {
     await waitFor('Sidebar client handshake', 30000, async () => (await call('status', false)).sidebarReady);
     record('Sidebar JavaScript loaded and connected');
     let previousPid;
-    for (const model of ['qwen', 'deepseek']) {
+    for (const model of ['mistral', 'qwen', 'deepseek']) {
       await call('selectModel', model);
       const status = await waitReady(model, timeout);
       if(!real) await waitFor('Native context count',timeout, async()=> (await call('status',false)).usage?.used===412);
@@ -1143,6 +1149,97 @@ async function run() {
       assert(!(await call('status', false)).chats.some(chat => chat.id === oldest), 'the oldest chat left the history');
       assert(fs.existsSync(evictedFile), 'a chat leaving the history leaves the copies another chat cites');
       record('A chat leaving the history spares the copies still in use');
+
+      // Every command, with each of the three models: the ones of the composer,
+      // the words of ds4's terminal, and the ones of the command palette that
+      // ask something first.
+      process.env.FAKE_NEW = '1';
+      {
+      const stateNow = () => call('status', false);
+      const told = [], asked = [];
+      let pick = () => undefined;
+      const quiet = [
+        stub(vscode.window, 'showInformationMessage', async text => { told.push(text); }),
+        stub(vscode.window, 'showErrorMessage', async text => { told.push(text); }),
+        stub(vscode.window, 'showQuickPick', async (items, how) => { asked.push({ items: await items, how }); return pick(await items); }),
+        stub(vscode.window, 'showOpenDialog', async how => { asked.push({ how }); })
+      ];
+      try {
+        for (const [model, label] of [['mistral', 'Mistral 5 Nano'], ['qwen', 'Qwen3.8 Flash Next'], ['deepseek', 'DeepSeek V4 Flash']]) {
+          clearLog();
+          await call(model);
+          const { pid } = await waitReady(model, timeout);
+          await call('prompt', 'Hello ' + model);
+          await waitReady(model, timeout, () => assistantContains('Reply to the plain prompt'));
+
+          told.length = asked.length = 0;
+          await call('prompt', '/status');
+          assert.ok(told[0].includes(label) && told[0].includes('PID ' + pid), '/status names the model and its process: ' + told[0]);
+          await call('prompt', '/file');
+          assert.equal(asked.pop().how.canSelectMany, true, '/file opens the dialog of the files');
+          await call('prompt', '/help');
+          const list = asked.pop().items;
+          assert.equal(list.length, 11, '/help lists the other commands');
+          assert.ok(list.every(item => item.label.startsWith('/') && item.description), 'with what each one does');
+          told.length = 0;
+          pick = items => items.find(item => item.label === '/status');
+          await call('prompt', '/help');
+          assert.equal(told.length, 1, 'a command chosen from the list runs');
+          pick = () => undefined;
+          assert.ok(!(await call('transcript', false)).some(entry => entry.role === 'system'), 'and nothing of it goes into the chat');
+
+          // What the panel does on the spot, says, or knows by another name.
+          for (const menu of ['/model', '/mode', '/context', '/think', '/power', '/diff', '/history', '/list']) await call('prompt', menu);
+          for (const [text, words] of [['/save', /by itself|da solo/], ['/steer on', /terminal/], ['/comit', /\/comit/]]) {
+            await call('prompt', text);
+            assert.match((await stateNow()).notice, words, text + ' gets an answer');
+          }
+          await call('prompt', '/compact');
+          await waitReady(model, timeout);
+          await call('prompt', '/rewind');
+          assert.ok(asked.pop().items.length >= 1, '/rewind lists the turns of the chat');
+          await call('prompt', '/commit');
+          assert.equal((await stateNow()).phase, 'ready', 'a commit with nothing to commit leaves the model alone');
+          assert.equal((await stateNow()).pid, pid, 'none of these touched the process');
+          assert.deepEqual(promptLog().split('\n').filter(line => line && !line.startsWith('ARGS ')).map(line => line.trim()).filter(line => line.startsWith('/')), [],
+            'and none of them reached the model');
+
+          for (const command of ['/clear', '/new']) {
+            const { chatId } = await stateNow();
+            await call('prompt', command);
+            await waitReady(model, timeout);
+            assert.notEqual((await stateNow()).chatId, chatId, command + ' opens an empty chat');
+          }
+          assert.equal((await stateNow()).pid, pid, 'with the same process');
+          await call('prompt', '/reset');
+          const again = await waitReady(model, timeout, async () => (await stateNow()).pid !== pid);
+          await waitExited(pid);
+
+          // From the palette the mode is chosen in a list.
+          pick = items => items.find(item => item.id === 'plan');
+          await call('sessionMode');
+          await waitReady(model, timeout, async () => (await stateNow()).mode === 'plan');
+          assert.equal(asked.pop().items.length, 4);
+          await waitExited(again.pid);
+          const allow = stub(vscode.window, 'showWarningMessage', async (text, how, yes) => yes);
+          pick = items => items.find(item => item.id === 'edit');
+          try { await call('sessionMode'); } finally { allow(); }
+          await waitReady(model, timeout, async () => (await stateNow()).mode === 'edit');
+          pick = () => undefined;
+
+          // The terminal of ds4, with the arguments of this model.
+          await call('native');
+          await waitFor('The native terminal of ' + model, timeout, () => promptLog().includes('TERMINAL ' + model + ' '));
+          assert.equal((await stateNow()).phase, 'terminal');
+          await call('stop');
+          await waitFor('The terminal closed', timeout, async () => (await stateNow()).phase === 'stopped');
+          await call('selectModel', model);
+          await waitReady(model, timeout);
+          record('Every command answers with ' + label);
+        }
+      } finally { quiet.forEach(undo => undo()); delete process.env.FAKE_NEW; }
+      previousPid = (await stateNow()).pid;
+      }
 
       // The vision encoder is a file the user points at. Qwen gets it when its
       // image switch is on, DeepSeek starts with the arguments it had before.

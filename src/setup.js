@@ -97,7 +97,7 @@ async function checkSetup(config, host = {}) {
             add('ok', 'Metal shaders', shaders.length + ' in ' + path.join(engine, 'metal'), 'engineDirectory');
         }
     } catch {
-        add('error', 'Metal shaders', 'No metal/*.metal in ' + (engine || 'the engine directory') + '. Set proxima.engineDirectory to the DwarfStar checkout.', 'engineDirectory');
+        add('error', 'Metal shaders', 'No metal/*.metal in ' + (engine || config.get('engineDirectory')) + '. Set proxima.engineDirectory to the DwarfStar checkout.', 'engineDirectory');
     }
 
     let anyModel = false, qwenDir;
@@ -143,7 +143,7 @@ async function checkSetup(config, host = {}) {
         add('ok', 'Qwen vision encoder', (bytes ? size(bytes.size) + ' · ' : '') + encoder.file, 'qwenVisionModel');
     } else {
         add('warn', 'Qwen vision encoder',
-            (encoder.error ? encoder.error + ' ' : '') + 'Without it Qwen answers in text only. Run ./download_model.sh qwen38-vision in ' + (ds4 || 'the ds4 folder') + '.',
+            (encoder.error ? encoder.error + ' ' : '') + 'Without it Qwen answers in text only. Run ./download_model.sh qwen38-vision in ' + (ds4 || 'ds4') + '.',
             'qwenVisionModel');
     }
 

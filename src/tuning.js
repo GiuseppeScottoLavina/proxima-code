@@ -83,6 +83,14 @@ function tuningArgs(model,values) {
 }
 // The value a launch would use: the saved one, or the default.
 const settingOf=(model,values,key)=>readSaved(model,values)[key] ?? fieldsFor(model).find(f=>f.key===key)?.initial;
+/**
+ * The prefill chunk a running model uses. The engine may take less than asked
+ * and chooses by itself without a value, so its own number counts. For Qwen it
+ * reports the whole context instead, and never uses more than asked.
+ * @param {number} asked 0 for automatic
+ * @param {number} reported
+ */
+const chunkInUse = (asked,reported) => asked ? Math.min(asked,reported) : reported;
 // Both the sidebar and the integrated terminal use the same launch arguments.
 function modelArgs(model, baseArgs, values) {
     const saved = readSaved(model, values);
@@ -110,4 +118,4 @@ function modelArgs(model, baseArgs, values) {
     }
     return [...args, ...tuningArgs(model, saved)];
 }
-module.exports={fieldsFor,overrides,readSaved,settingOf,tuningArgs,modelArgs};
+module.exports={fieldsFor,overrides,readSaved,settingOf,chunkInUse,tuningArgs,modelArgs};

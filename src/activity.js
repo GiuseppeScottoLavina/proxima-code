@@ -115,6 +115,15 @@ function toolLabel(line) {
     return label || 'tool';
 }
 
+// The words the agent puts before a step, and the verb a person reads instead.
+const VERBS = { Reading: 'Reading', read: 'Reading', more: 'Continue reading', $: 'Running', bash: 'Running', bash_status: 'State of the command', bash_stop: 'Stop the command',
+    edit: 'Editing', write: 'Editing', list: 'Listing', search: 'Searching', google: 'Consulting', google_search: 'Consulting', visit: 'Consulting', visit_page: 'Consulting', view_image: 'Reading' };
+/** @param {string} label @returns {[string, string]} the verb, to translate, and what the step works on */
+function stepWords(label) {
+    const [, tool, rest] = /** @type {RegExpExecArray} */ (/^(\S*)\s*([\s\S]*)$/.exec(label));
+    return Object.hasOwn(VERBS, tool) ? [VERBS[tool], rest.replace(/\b(?:path|pattern|query|url)=/g, '')] : ['Running', label];
+}
+
 // What the agent is doing right now, derived from events, tool header lines and
 // trace metrics. Works with the stock agent too, with less detail.
 class TurnActivity {
@@ -279,4 +288,4 @@ function stopText({ chat, saved, off }) {
     return 'Model stopped, but the session was not saved. The chat is kept, and the next start continues from its recent text.';
 }
 
-module.exports = { stopText, turnText, StreamParser, TurnActivity, visibleText, excerptText, answerText, toolOutput, EVENT_PREFIX };
+module.exports = { stepWords, stopText, turnText, StreamParser, TurnActivity, visibleText, excerptText, answerText, toolOutput, EVENT_PREFIX };

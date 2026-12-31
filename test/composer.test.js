@@ -213,15 +213,15 @@ test('one button starts the model and turns it off, also during a turn', { skip 
         await state({ ...ready, phase: 'stopping' });
         assert.deepEqual(await shown(), ['Ferma il modello (off)']);
         await state(busy);
-        assert.deepEqual(await shown(), ['Ferma il modello', 'Interrompi esecuzione'], 'it does not go away with a turn');
+        assert.deepEqual(await shown(), ['Ferma il modello', 'Interrompi il turno'], 'it does not go away with a turn');
         assert.match(await page.evaluate(`document.getElementById('power').title`), /^Ferma il turno, poi il modello/);
         await press(1);
         assert.deepEqual(await posted(), [{ type: 'stop' }]);
         await state({ ...busy, closing: true });
-        assert.deepEqual(await shown(), ['Ferma il modello (off)', 'Interrompi esecuzione'], 'the turn is ending');
+        assert.deepEqual(await shown(), ['Ferma il modello (off)', 'Interrompi il turno'], 'the turn is ending');
         // An agent that cannot interrupt a turn can still be stopped.
         await state({ ...busy, canCancel: false });
-        assert.deepEqual(await shown(), ['Ferma il modello', 'Interrompi esecuzione (off)']);
+        assert.deepEqual(await shown(), ['Ferma il modello', 'Interrompi il turno (off)']);
         await state({ ...ready, phase: 'terminal' });
         assert.deepEqual(await shown(), ['Ferma il modello']);
     });

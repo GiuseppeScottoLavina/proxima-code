@@ -57,7 +57,7 @@ function panelHtml(vscode, webview, mediaUri, language = 'en', preference = 'aut
             <div class="menu-group">
                 <div class="menu-header">${attribute(t("Model"))}</div>
                 <button id="stop" type="button" title="${attribute(t("Stop the model and free its memory"))}" hidden>${attribute(t("Stop model"))}</button>
-                <button id="restart" type="button" title="${attribute(t("Close this session and restart the model"))}">${attribute(t("Restart"))}</button>
+                <button id="restart" type="button" title="${attribute(t("Restart the model with an empty chat"))}">${attribute(t("Restart"))}</button>
                 <button id="browse-model" type="button" title="${attribute(t("Choose a GGUF file for the selected profile"))}">${attribute(t("Choose model file"))}</button>
                 <button id="native" type="button" title="${attribute(t("Open an interactive terminal for native commands such as /save"))}">${attribute(t("New native terminal"))}</button>
             </div>

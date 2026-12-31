@@ -94,12 +94,14 @@
       {
         "command": "proxima.stop",
         "title": "%stop.title%",
-        "category": "%category%"
+        "category": "%category%",
+        "enablement": "proxima.phase && proxima.phase != stopped && proxima.phase != error"
       },
       {
         "command": "proxima.interrupt",
         "title": "%interrupt.title%",
-        "category": "%category%"
+        "category": "%category%",
+        "enablement": "proxima.phase == busy"
       },
       {
         "command": "proxima.native",

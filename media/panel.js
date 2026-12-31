@@ -435,7 +435,7 @@
         compacting:t('Making room in the context'), finalizing:t('Checking the changed files'), opening:t('Opening a new chat')
     };
     function activityText(a) {
-        return (activityNames[a.kind] || '') + (a.label && a.kind!=='loading' ? ': ' + a.label : '');
+        return a.label && a.kind!=='loading' ? stepText(a.label) : activityNames[a.kind] || '';
     }
     function duration(ms) {
         if (ms < 10000) return (Math.max(0, ms) / 1000).toLocaleString(language, {maximumFractionDigits:1}) + ' s';
@@ -453,12 +453,20 @@
         const info = a.kind==='tool' || a.kind==='preparing' ? toolInfo(a.label || '') : null;
         if (!info) return {verb:activityNames[a.kind] || '', what:''};
         const writing = a.kind==='preparing';
-        if (info.kind==='term') return {info, mono:true, verb:writing ? t('Preparing') : t('Running'), what:info.command ? commandTitle(info.command) || info.command.split('\n')[0] : info.mono ? info.text : t('a command')};
+        if (info.job) return {info, verb:info.text, what:info.extra};
+        if (info.kind==='term') return {info, mono:true, verb:writing ? t('Preparing') : t('Running'), what:info.command ? commandTitle(info.command) || info.command.split('\n')[0] : t('a command')};
         if (info.kind==='edit') return {info, verb:t('Editing'), what:info.path ? info.text : t('a file')};
-        if (info.icon==='search') return {info, verb:t('Searching'), what:info.extra};
+        if (info.icon==='search') return {info, verb:info.list ? t('Listing') : t('Searching'), what:info.extra};
         if (info.kind==='web') return {info, verb:t('Consulting'), what:info.text};
         if (info.kind==='read') return {info, verb:info.more ? info.text : t('Reading'), what:info.path ? info.text : info.more ? '' : t('a file')};
         return {info, verb:writing ? t('Preparing') : t('Running'), what:info.text};
+    }
+    // The same, with the whole path, for a tooltip and for a screen reader. A
+    // command is already as clear as it can be.
+    function stepText(label) {
+        const {info, verb, what} = doing({kind:'tool', label});
+        if (info.command !== undefined) return label;
+        return [verb, info.path ? info.path + (info.extra ? ' ' + info.extra : '') : what].filter(Boolean).join(' ');
     }
     function setActivity(next) {
         clearTimeout(brief);
@@ -762,11 +770,14 @@
         let m;
         // A saved run from an older agent may contain only the tool name.
         if (label === 'read') return {icon:'read', kind:'read', text:t('Read')};
-        if (/^bash(_status|_stop)?$/.test(label)) return {icon:'term', kind:'term', text:label, mono:true};
-        if (/^(google_search|visit_page)$/.test(label)) return {icon:'web', kind:'web', text:label};
+        if (label === 'bash') return {icon:'term', kind:'term', text:t('Terminal')};
+        if ((m = /^bash_(status|stop)\b\s*(.*)$/.exec(label)))
+            return {icon:'term', kind:m[2] ? 'other' : 'term', text:m[1]==='stop' ? t('Stop the command') : t('State of the command'), extra:m[2], job:true};
+        if (label === 'google_search') return {icon:'web', kind:'web', text:t('Web search')};
+        if (label === 'visit_page') return {icon:'web', kind:'web', text:t('Web page')};
         if (/^view_image\b/.test(label)) {
             const path = label.replace(/^view_image\b\s*/i, '').trim();
-            return path ? {icon:'read', kind:'read', ...toolPath(path), extra:''} : {icon:'read', kind:'read', text:label, extra:''};
+            return path ? {icon:'read', kind:'read', ...toolPath(path), extra:''} : {icon:'read', kind:'read', text:t('Image'), extra:''};
         }
         if ((m = /^google\s+(?:query=)?(.*)$/i.exec(label))) return {icon:'web', kind:'web', text:m[1] || label, extra:''};
         if ((m = /^visit\s+(?:url=)?(\S+)/i.exec(label))) return {icon:'web', kind:'web', text:m[1].replace(/^https?:\/\//, '').replace(/\/$/, ''), extra:''};
@@ -782,12 +793,15 @@
         if ((m = /^(?:edit|write|create|patch|apply_patch|replace)\b\s*(.*)$/i.exec(label))) {
             // Mistral writes "edit path=" and puts the path on a line of its own.
             const path = m[1].replace(/(?:^|\s)path=\s*$/, '').trim();
-            return path ? {icon:'edit', kind:'edit', ...toolPath(path), extra:''} : {icon:'edit', kind:'edit', text:label.replace(/\s+path=\s*$/, '').trim(), extra:'', wantsPath:true};
+            return path ? {icon:'edit', kind:'edit', ...toolPath(path), extra:''} : {icon:'edit', kind:'edit', text:t('Edit'), extra:'', wantsPath:true};
         }
         // A command is shown in a box of its own, highlighted as shell. Mistral
         // writes "$" alone and the command on the lines that follow.
         if ((m = /^\$\s*([\s\S]*)$/.exec(label))) return {icon:'term', kind:'term', text:t('Terminal'), extra:'', command:m[1].trim()};
-        if ((m = /^(search|grep|find|glob|list|ls)\b\s*(.*)$/i.exec(label))) return {icon:'search', kind:'read', text:m[1], extra:m[2].replace(/\b(?:path|pattern|query)=/g, '')};
+        if ((m = /^(search|grep|find|glob|list|ls)\b\s*(.*)$/i.exec(label))) {
+            const list = /^(?:list|ls)$/i.test(m[1]);
+            return {icon:'search', kind:'read', text:list ? t('List') : t('Search'), list, extra:m[2].replace(/\b(?:path|pattern|query)=/g, '')};
+        }
         return {icon:'tools', kind:'other', text:label, extra:''};
     }
     // Memory, SSD and throttling: shown only when they explain a slowdown.
@@ -1198,7 +1212,7 @@
         // of the session state, at the head of the menu.
         $('phase').title = state.cwd || '';
         $('detail').hidden = !state.detail;
-        $('detail').textContent = String(state.detail || '').slice(0, 700);
+        $('detail').textContent = String(state.says || state.detail || '').slice(0, 700);
         $('status').title = state.pid ? t('Check agent status · PID ') + state.pid : t('Check agent status');
         drawEmpty();
         conversation.setAttribute('aria-busy', String(processing));
@@ -2194,10 +2208,10 @@
         if (!record.events) {
             record.activeTool = null;
             const row = record.body.appendChild(el('p','tool-call'));
-            row.textContent = label;
+            row.textContent = stepText(label);
             row.prepend(makeStepMark('neutral'));
             setStepState(row,'neutral');
-            row.setAttribute('aria-label',label + ', ' + stepStateText('neutral'));
+            row.setAttribute('aria-label',stepText(label) + ', ' + stepStateText('neutral'));
             return;
         }
         if (!index && record.lastRun) { record.tools.clear(); record.lastRun = 0; }
@@ -2206,13 +2220,14 @@
         details.dataset.kind = info.kind;
         if (info.more) details.dataset.more = '1';
         const summary = el('summary');
-        summary.dataset.tip = label;
-        summary.dataset.stepLabel = label;
+        const words = stepText(label);
+        summary.dataset.tip = words;
+        summary.dataset.stepLabel = words;
         // The head of the row is one line that never wraps: icon, label, and the
         // result with the time on the right. The box of the command goes under it.
         const head = el('span','tool-head');
         head.innerHTML = glyph(info.icon, info.kind);
-        const name = el('span','tool-label' + (info.mono ? ' mono' : ''));
+        const name = el('span','tool-label');
         setToolLabel(name,info);
         const time = el('span','tool-time');
         const status = el('span','tool-state');
@@ -2229,7 +2244,7 @@
         meta.append(time,status);
         head.append(name,meta);
         summary.append(makeStepMark('pending'),head,card);
-        summary.setAttribute('aria-label',label);
+        summary.setAttribute('aria-label',words);
         const body = el('div','tool-body');
         details.append(summary, body);
         // A change is what an edit is for: its diff is open from the start.
@@ -2403,6 +2418,7 @@
         if (/Operation not permitted|getaddrinfo|Could not resolve|connect .* failed/i.test(why)) return t('network blocked by the sandbox or unreachable');
         if (/^interrupted$/i.test(why)) return t('interrupted');
         if (/Tool unavailable in this panel mode/i.test(why)) return t('not allowed in this session mode');
+        if (/^exit \d+$/.test(why)) return t('exit code ') + why.slice(5);
         return why;
     }
     // What the model received from a tool, measured by the companion agent:
@@ -2430,7 +2446,8 @@
         if (f.why === 'interrupted') setStepState(tool.details,'interrupted');
         else if (f.err) setStepState(tool.details,'error');
         const bytes = Number(f.b);
-        if (f.why && summary) summary.dataset.tip = (summary.dataset.tip || '') + '\n' + t('Error') + ': ' + f.why;
+        // The words of the system say more than ours only when the network failed.
+        if (f.why && summary) summary.dataset.tip = (summary.dataset.tip || '') + '\n' + t('Error') + ': ' + errorReason(f.why) + (/getaddrinfo|resolve|connect /i.test(f.why) ? ' · ' + f.why : '');
         if (bytes > 0 && summary) {
             const size = bytes < 1024 ? bytes + ' B' : decimal(bytes / 1024) + ' KB';
             summary.dataset.tip = (summary.dataset.tip || '') + '\n' + t('Sent to the model') + ': ' + size;
@@ -3845,6 +3862,7 @@
             case 'queueEdit': editQueued(data);break;
             case 'launchSettled': requestedModel=undefined;refreshControls();sendWaiting();break;
             case 'openMenu': showMenu(data.menu, true);break;
+            case 'openHistory': if ($('history-pop').hidden && !$('history').hidden) $('history').click(); break;
             case 'state':
                 if (data.profiles) profiles = data.profiles;
                 applyState(data.state,data.model);

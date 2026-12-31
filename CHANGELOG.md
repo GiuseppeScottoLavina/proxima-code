@@ -10,6 +10,11 @@
 - ■ no longer loses a queued message: the queue stops with the turn, and **Resume** sends it. It is there after a stop, an error or a restart of VS Code too.
 - `/clear`, `/compact` and the other commands that change the chat can wait in the queue as well.
 - **⏻** stays beside the model while it works. It stops the turn, saves the session and then stops the model: until now stopping a model in the middle of a turn left the session of that turn unsaved.
+- In Italian the whole panel is in Italian: errors, setup check, step names, session messages, dictation, the permission question for Chrome and the pages of **Get Started** still had sentences in English. The diagnostics log stays in English.
+- `/help` lists the commands in VS Code and runs the one you pick. It used to write in the chat, which cut a running reply in two.
+- `/history` opens the chat history, and so does saying "agent history": before, the list stayed closed. `/new` does what `/clear` does. A mistyped command gets a notice and costs no turn of the model.
+- **Proxima: Set Session Mode** in the command palette lists the modes, where it did nothing. **Stop the Model** and **Interrupt Turn** are in the palette only when there is something to stop, and what a command has to say appears as a notification when the panel is closed.
+- With Qwen, **Model settings** and the diagnostics show the prefill chunk the model really uses. They showed the size of its context.
 
 ## 1.4.0
 

@@ -46,7 +46,7 @@ Qwen and Mistral support optional SSD streaming: turn on **SSD streaming**, then
 
 ## Session modes
 
-Choose the mode under the message, press **Shift+Tab** in the message to go through Read, Plan and Edit, or run **Proxima: Set Session Mode** from the command palette. Each mode runs the agent in a macOS sandbox. **Full access** always asks first; from the command palette so does Edit. Changing mode restarts a running model, tries to restore its native snapshot and never submits a prompt for you.
+Choose the mode under the message, press **Shift+Tab** in the message to go through Read, Plan and Edit, or run **Proxima: Set Session Mode** from the command palette, which lists the four modes. Each mode runs the agent in a macOS sandbox. **Full access** always asks first; from the command palette so does Edit. Changing mode restarts a running model, tries to restore its native snapshot and never submits a prompt for you.
 
 | Mode | Use it to | What the agent can do |
 | --- | --- | --- |
@@ -133,15 +133,16 @@ Type `/`, or press the **/** button. The list searches the names and what the co
 | `/status` | Show model, phase, PID and project. **Details** writes the settings in use, the last turn and the memory to the diagnostics log |
 | `/diff` | Choose a changed file from the last turn, or review all changes |
 | `/file` | Attach files from your Mac |
-| `/model`, `/mode`, `/context` | Open that menu |
+| `/model`, `/mode`, `/context` | Open that menu. `/think` and `/power` open the one of the model |
+| `/history` | Open the chat history |
 | `/compact` | Summarize the older turns now, to free the context |
 | `/commit` | Commit the files from the last turn, using the prompt as the message |
 | `/rewind` | Take the files back to the start of any turn in this chat |
-| `/clear` | Start an empty chat; the model forgets the one before and stays loaded |
+| `/clear`, `/new` | Start an empty chat; the model forgets the one before and stays loaded |
 | `/reset` | Restart the model with a fresh chat |
-| `/help` | List these commands |
+| `/help` | List these commands, and run the one you pick. During a reply too: the list is not part of the chat |
 
-`/save`, `/switch` and the other native commands need the terminal interface. Choose **New native terminal**. There, `/connect` sends the conversation to a remote model: Edit mode blocks it, and the panel never uses it.
+The commands are the same with the three models. A word that starts with `/` and is not a command gets a notice, and the model does not receive it. `/save` is not needed, because Proxima saves the chat and its session by itself. `/steer`, `/strip` and the other native commands need the terminal interface: choose **New native terminal**. There, `/connect` sends the conversation to a remote model: Edit mode blocks it, and the panel never uses it.
 
 **/clear**, like **New chat**, ends with an empty chat, and the model forgets the one before. With the companion agent the model stays loaded; it starts again when its settings, the session mode or the project instructions have changed since it was started, and with an older agent. **/reset** always starts it again. **/clear** asks before it stops a turn that is still running, and changes nothing when you refuse.
 
@@ -209,7 +210,7 @@ Dictation needs macOS 26 or later. Earlier versions ask for speech recognition t
 
 | English | Italian | Effect |
 | --- | --- | --- |
-| “agent history” | “agente storico” | Open chat history |
+| “agent history” | “agente cronologia” | Open chat history |
 | “agent status” | “agente stato” | Show status |
 | “agent stop” | “agente stop” | Stop the model |
 

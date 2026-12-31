@@ -491,7 +491,7 @@ test('the settings say what the running model really uses', { skip }, async () =
         await send({ type: 'tuning', model: 'mistral', fields: fieldsFor('mistral'), values: { context: 65536, mtp: 0 },
             running: { model: 'mistral', chunk: 2048, values: { context: 131072, prefill: 0, power: 100, mtp: 1, effort: 1, streaming: 0 } } });
         const notes = () => page.evaluate('Object.fromEntries([...document.querySelectorAll(".setting-running:not([hidden])")].map(note => [note.id, note.textContent]))');
-        assert.deepEqual(await notes(), { 'tuning-context-running': 'In uso: 131.072', 'tuning-mtp-running': 'In uso: Attivata', 'tuning-prefill-running': 'Ora 2048' });
+        assert.deepEqual(await notes(), { 'tuning-context-running': 'In uso: 131.072', 'tuning-mtp-running': 'In uso: Attivo', 'tuning-prefill-running': 'Ora 2048' });
         assert.equal(await page.evaluate('document.getElementById("tuning-prefill").selectedOptions[0].textContent'), 'Automatico · predefinito');
         await page.evaluate('document.getElementById("tuning-context").value = "131072"; document.getElementById("tuning-context").dispatchEvent(new Event("change", { bubbles: true }))');
         assert.equal((await notes())['tuning-context-running'], undefined);
