@@ -183,11 +183,13 @@ function fakeAgent() {
   process.stdin.on('data', chunk => {
     for (const char of String(chunk)) {
       if (char === '\x03') {
+        if (process.env.FAKE_DEAF) continue;
         // The turn stops where it is: the agent acknowledges and waits again.
         if (pending) { clearTimeout(pending); pending = null; }
         tooling = false; asking = null; taken = []; buffer = '';
         marker('+PROXIMA_CANCEL_ACK');
         ready();
+        if (process.env.FAKE_SAVE_CUT) { marker('+PROXIMA_SAVING'); marker('+PROXIMA_SAVED ' + 'c'.repeat(40)); }
         continue;
       }
       if (char === '\x1a') { marker('+PROXIMA_COMPACTED 6420 910'); ready(); continue; }
@@ -681,6 +683,53 @@ async function run() {
       await call('selectModel', 'deepseek');
       await waitReady('deepseek', timeout);
       record('Stopping the model says whether the session was saved');
+
+      {
+        // A stop during a turn ends the turn first: the agent saves it then. A
+        // message that waits is held, one written meanwhile too.
+        const users = async () => (await call('transcript', false)).filter(e => e.role === 'user').map(e => e.text);
+        const slow = reply => call('prompt', JSON.stringify({ reply, slowReply: 8000 }));
+        const busyNow = () => waitFor('A turn to stop', timeout, async () => (await call('status', false)).phase === 'busy');
+        process.env.FAKE_SAVE_CUT = '1';
+        await call('restart');
+        await waitReady('deepseek', timeout);
+        let cut = slow('cut and saved');
+        await busyNow();
+        await call('prompt', 'not now');
+        await call('stop');
+        await cut;
+        const saved = await call('status', false);
+        assert.equal(saved.phase, 'stopped');
+        assert.match(saved.notice, /session saved|sessione salvata/, 'the turn ended in time for the save');
+        assert.deepEqual([(await call('messageQueue')).map(item => item.held), (await users()).includes('not now')], [[true], false]);
+        await call('messageQueue', 'queueRemove', (await call('messageQueue'))[0].id);
+        // The next start has it all in memory: nothing is told again.
+        await call('selectModel', 'deepseek');
+        await waitReady('deepseek', timeout);
+        clearLog();
+        await call('prompt', 'hello again');
+        await delay(500);
+        await waitReady('deepseek', timeout);
+        assert.doesNotMatch(promptLog(), /not in your memory|recent excerpt/);
+        delete process.env.FAKE_SAVE_CUT;
+        // One that does not end is not waited for by who asks twice.
+        process.env.FAKE_DEAF = '1';
+        await call('restart');
+        await waitReady('deepseek', timeout);
+        cut = slow('deaf');
+        await busyNow();
+        const asked = Date.now(), first = call('stop');
+        await delay(600);
+        assert.equal((await call('status', false)).phase, 'busy', 'the first one gives the turn its time');
+        await call('stop');
+        await Promise.all([first, cut]);
+        assert.ok(Date.now() - asked < 8000, 'the second one does not wait: ' + (Date.now() - asked) + ' ms');
+        assert.match((await call('status', false)).notice, /not saved|non è stata salvata/);
+        delete process.env.FAKE_DEAF;
+        await call('selectModel', 'deepseek');
+        await waitReady('deepseek', timeout);
+        record('A stop during a turn ends the turn first, and the session is saved');
+      }
 
       {
         // The messages written while the model works: theirs is the order, and

@@ -9,6 +9,7 @@
 - Sending a message takes you to the end of the chat, and **Back to activity** counts the messages in the queue.
 - ■ no longer loses a queued message: the queue stops with the turn, and **Resume** sends it. It is there after a stop, an error or a restart of VS Code too.
 - `/clear`, `/compact` and the other commands that change the chat can wait in the queue as well.
+- **⏻** stays beside the model while it works. It stops the turn, saves the session and then stops the model: until now stopping a model in the middle of a turn left the session of that turn unsaved.
 
 ## 1.4.0
 

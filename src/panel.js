@@ -46,7 +46,7 @@ function panelHtml(vscode, webview, mediaUri, language = 'en', preference = 'aut
             </div>
             <!-- The groups go from what a session uses most to what it needs
                  once. Stop is here too, far from the button beside the model:
-                 it is the way to turn off one that is in the middle of a turn. -->
+                 asked again, it does not wait for a turn that is ending. -->
             <div class="menu-group">
                 <div class="menu-header">${attribute(t("Chat"))}</div>
                 <button id="search-chat" type="button">${attribute(t('Search chat'))}</button>

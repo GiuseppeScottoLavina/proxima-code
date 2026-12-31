@@ -91,6 +91,7 @@ const italian = {
     "turn": "turno",
     "turns": "turni",
     "Stop model": "Ferma il modello",
+    "Stop the turn, then the model, and free its memory": "Ferma il turno, poi il modello, e libera la memoria",
     "Review every change in one multi-diff editor": "Rivedi tutte le modifiche in un unico editor di confronto",
     "Review changes": "Rivedi le modifiche",
     "Undo the turn: restore every file to its state before it": "Annulla il turno: riporta ogni file allo stato precedente",

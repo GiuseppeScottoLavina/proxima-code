@@ -88,7 +88,7 @@ Proxima reads a short instruction file from the project root and sends it with e
 | **Interrupt and send**, or `Cmd+Enter` during a turn | Interrupt the current turn, then submit the message, before the others in the queue |
 | Shift+Tab | Go through Read, Plan and Edit. The model restarts once, after the last press |
 | Stop (■, while a turn runs) | Cancel the turn at the next native polling point, keeping the model loaded. **Proxima: Interrupt Turn** in the palette runs the same action |
-| **▶** and **⏻** beside the model | Start the selected model, or stop the loaded one and free its memory. While a turn runs, ■ takes over: interrupt the turn first, or use **… → Stop model** |
+| **▶** and **⏻** beside the model | Start the selected model, or stop the loaded one and free its memory. While a turn runs, ⏻ stops the turn first, so the session is saved with what was done, and then the model. It waits up to 15 seconds for the turn; **… → Stop model**, pressed meanwhile, does not wait |
 | **… → Rewind** | Take the files back to the start of any turn in this chat |
 | **… → Export chat** | Save the open transcript as a Markdown file |
 | **… → Choose model file** | Pick the profile's GGUF file with a file picker; start the model again to use it |

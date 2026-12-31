@@ -194,7 +194,7 @@ test('with no model running a choice is taken at once, and Send starts the model
     });
 });
 
-test('one button starts the model and turns it off, and leaves a running turn to the square', { skip }, async () => {
+test('one button starts the model and turns it off, also during a turn', { skip }, async () => {
     await open(420, async ({ page, send, state, posted }) => {
         const shown = () => page.evaluate(`['power', 'interrupt'].filter(id => document.getElementById(id).checkVisibility()).map(id => { const b = document.getElementById(id); return b.getAttribute('aria-label') + (b.disabled ? ' (off)' : ''); })`);
         const press = detail => page.evaluate(`document.getElementById('power').dispatchEvent(new MouseEvent('click', { bubbles: true, detail: ${detail} }))`);
@@ -213,7 +213,12 @@ test('one button starts the model and turns it off, and leaves a running turn to
         await state({ ...ready, phase: 'stopping' });
         assert.deepEqual(await shown(), ['Ferma il modello (off)']);
         await state(busy);
-        assert.deepEqual(await shown(), ['Interrompi esecuzione'], 'one way to stop at a time');
+        assert.deepEqual(await shown(), ['Ferma il modello', 'Interrompi esecuzione'], 'it does not go away with a turn');
+        assert.match(await page.evaluate(`document.getElementById('power').title`), /^Ferma il turno, poi il modello/);
+        await press(1);
+        assert.deepEqual(await posted(), [{ type: 'stop' }]);
+        await state({ ...busy, closing: true });
+        assert.deepEqual(await shown(), ['Ferma il modello (off)', 'Interrompi esecuzione'], 'the turn is ending');
         // An agent that cannot interrupt a turn can still be stopped.
         await state({ ...busy, canCancel: false });
         assert.deepEqual(await shown(), ['Ferma il modello', 'Interrompi esecuzione (off)']);

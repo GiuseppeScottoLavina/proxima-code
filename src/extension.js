@@ -307,7 +307,7 @@ function activate(context) {
     const outbox = new Outbox(m => { if (viewReady && view && !disposed) void view.webview.postMessage(m); });
     const post = m => outbox.post(m);
     const state = () => {
-        const s = { ...(termState || session.state), selectedMode:mode, pending: Boolean(capturing || turn?.finishing), turns: turnStack.entries.length };
+        const s = { ...(termState || session.state), selectedMode:mode, pending: Boolean(capturing || turn?.finishing), closing: Boolean(endTurnNow), turns: turnStack.entries.length };
         // A reopened chat shows the context it was left with, and a model that
         // is not running has no sample of its own to answer with.
         if (!s.usage && memory?.usage) s.usage = { ...memory.usage, saved:true };
@@ -793,6 +793,8 @@ function activate(context) {
         }
         // Minutes spent on one long chat say nothing about the usual launch.
         if (s.phase!=='busy') compacting = undefined;
+        // Before the count: the row of an interruption is in what gets saved.
+        if (s.phase==='ready' && turn?.cancelRequested && !turn.interruptShown) { turn.interruptShown = true; flowEvent('interrupted'); }
         if (s.phase==='ready') covered = {chat:chatId, count:messages.length};
         if (s.phase==='ready' && launchWall) { if (!reread) launchTimes.add(s.model, Date.now()-launchWall); void pruneSystemCaches(); }
         if (s.phase!=='loading') { launchWall = 0; reread = undefined; }
@@ -808,7 +810,6 @@ function activate(context) {
             if (entering) enterChat();
             if (!goingOn) { line.back(); line.hold(); }
         }
-        if (s.phase==='ready' && turn?.cancelRequested && !turn.interruptShown) { turn.interruptShown = true; flowEvent('interrupted'); }
         if (s.phase==='error') log.appendLine(s.detail || 'Process error Proxima.');
         if (!disposed && turn && ['ready','error','stopped'].includes(s.phase)) void finishTurn();
         if (!disposed) updateState();
@@ -854,7 +855,7 @@ function activate(context) {
     // The first messages of the queue, for a model that waits for one.
     let sendingQueue=false, goingOn=false;
     function sendQueue() {
-        if (disposed || sendingQueue || terminal || session.state.phase!=='ready' || !line.next(true).length) return;
+        if (disposed || sendingQueue || endTurnNow || terminal || session.state.phase!=='ready' || !line.next(true).length) return;
         sendingQueue=true;
         void guarded(()=>queue(async()=>{
             try {
@@ -939,9 +940,33 @@ function activate(context) {
         if (turn) await finishTurn();
         await diffTask;
     }
+    // How long a turn has to stop by itself before its model is closed anyway:
+    // a piece of a long prompt that is being read cannot be cut in the middle.
+    const TURN_END = 15000;
+    let endTurnNow;
+    /**
+     * The turn ends before its model does, and what it did is saved with the
+     * session. Whoever asks a second time does not wait for it.
+     */
+    async function endTurn() {
+        if (endTurnNow) return endTurnNow();
+        if (session.state.phase!=='busy' || !session.state.canCancel) return;
+        const onState=s=>{ if (s.phase!=='busy') endTurnNow?.(); };
+        let timer;
+        try {
+            await new Promise(resolve=>{
+                endTurnNow=()=>resolve(undefined);
+                timer=setTimeout(endTurnNow,TURN_END);
+                session.on('state',onState);
+                interruptTurn();
+                updateState();
+            });
+        } finally { clearTimeout(timer); session.off('state',onState); endTurnNow=undefined; }
+    }
     // The user stopping the model, from the panel or the palette.
     async function stopModel() {
         const asked=++stopAsked, wasRunning=['loading','ready','busy','stopping'].includes(session.state.phase);
+        await endTurn();
         const midTurn=session.state.phase==='busy' || Boolean(turn && !turn.finishing);
         await stop();await saveChat();resumeText=resumeExcerpt();
         if (wasRunning && asked===stopAsked && session.state.phase==='stopped')
@@ -1108,7 +1133,7 @@ function activate(context) {
         line.add(text,now);
         post({type:'sent',text});
         // The model stopped a moment ago: its user decides what happens to it.
-        if (['stopped','stopping','error'].includes(session.state.phase)) line.hold();
+        if (endTurnNow || ['stopped','stopping','error'].includes(session.state.phase)) line.hold();
         else if (now) await stopForQueue();
         else sendQueue();
     }

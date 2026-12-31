@@ -1161,17 +1161,16 @@
         $('queue-follow-up').title = t('Queue message') + ' (↵)';
         $('interrupt-follow-up').title = t('Interrupt and send') + ' (⌘↵)';
         // A message written during a summary waits for it, like for a model that loads.
-        // One button beside the model: it starts a stopped one and turns off one
-        // that is loaded. While a turn can be interrupted it leaves that place to
-        // the square on the right, so the row never shows two ways to stop.
+        // One button beside the model, always there: it starts a stopped one and
+        // turns off one that is loaded, after its turn if there is one. The
+        // square on the right stops the turn alone.
         const on = !!requestedModel || active() || state.phase==='terminal', power = $('power');
-        power.hidden = runningTurn && (state.phase!=='busy' || !!state.canCancel);
-        power.disabled = state.phase==='stopping';
+        power.disabled = state.phase==='stopping' || !!state.closing;
         if (power.dataset.act !== (on ? 'stop' : 'start')) {
             power.dataset.act = on ? 'stop' : 'start';
             power.innerHTML = on ? POWER : PLAY;
         }
-        power.title = on ? t('Stop the model and free its memory') : t('Start the selected model');
+        power.title = !on ? t('Start the selected model') : state.phase==='busy' && state.canCancel ? t('Stop the turn, then the model, and free its memory') : t('Stop the model and free its memory');
         power.setAttribute('aria-label', on ? t('Stop model') : t('Start model'));
         $('send').hidden=runningTurn && !(state.compacting && hasDraft);
         $('interrupt').hidden=!runningTurn;
@@ -3343,7 +3342,7 @@
         gap.style.minWidth = room ? room + 'px' : '';
         const cut = () => row.scrollWidth > row.clientWidth || [...name.children].some(part => part.scrollWidth > part.clientWidth);
         row.className = 'compose-actions';
-        for (let step = 1; step < 8 && cut(); step++) row.classList.add('fit-'+step);
+        for (let step = 1; step < 10 && cut(); step++) row.classList.add('fit-'+step);
     }
 
     function pickMode(value) {

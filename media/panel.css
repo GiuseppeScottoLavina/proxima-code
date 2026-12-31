@@ -713,14 +713,16 @@ body.vscode-light .brand-star{fill:#ef5a36}body.vscode-light .brand-planet{fill:
 .compose-chip .short { display: none; }
 #interrupt:not([hidden]) ~ #send { margin-inline-start: 6px; }
 /* What a narrow row gives up, one step after the other until the rest fits whole
-   (fitRow): the name of the mode, the long name of the model, its dot and
-   chevron, the commands, which a "/" opens as well, dictation, the gauge and,
-   last, the reasoning. All of it stays in the tooltips or the menus. */
-.fit-1 #mode-chip :is(.long, .chev), .fit-2 #model-chip .long, .fit-3 #model-chip .chev, .fit-3 #engine-dot,
-.fit-4 #commands, .fit-5 #voice:not([aria-pressed=true]), .fit-6 #context-meter, .fit-7 #model-name .effort { display: none; }
+   (fitRow): the name of the mode, the long name of the model, the air between the
+   buttons, the dot and chevron of the model, the commands, which a "/" opens as
+   well, dictation, the gauge, the reasoning and, last, a part of the width of the
+   buttons. What is hidden stays in the tooltips or the menus. */
+.fit-1 #mode-chip :is(.long, .chev), .fit-2 #model-chip .long, .fit-4 #model-chip .chev, .fit-4 #engine-dot,
+.fit-5 #commands, .fit-6 #voice:not([aria-pressed=true]), .fit-7 #context-meter, .fit-8 #model-name .effort { display: none; }
 .fit-2 #model-chip .short { display: inline; }
 .compose-actions.fit-3 { gap: 0; }
 .fit-3 .compose-chip { padding: 0 4px; }
+.compose-actions.fit-9 :is(#files, #mode-chip, #power, #queue-follow-up, #interrupt-follow-up) { width: 24px; min-width: 24px; padding-inline: 2px; }
 #engine-dot[data-state="ready"], #engine-dot[data-state="busy"] { background: var(--vscode-testing-iconPassed, #73c991); }
 #engine-dot[data-state="warn"] { background: var(--vscode-editorWarning-foreground, #cca700); }
 #engine-dot[data-state="loading"] { background: var(--vscode-progressBar-background, #0078d4); animation: dot-pulse 1.2s ease-in-out infinite; }
