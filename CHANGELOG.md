@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.3.1
 
 **When you update, rebuild the companion agent** as the manual describes, together with DwarfStar: all of what follows is in the agent.
 
