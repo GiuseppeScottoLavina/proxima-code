@@ -37,6 +37,7 @@ const config = () => {
 };
 const {within,resolveReference,referenceIndex} = require('./references');
 const {PromptHistory} = require('./prompt-history');
+const {MessageQueue, isCommand, joined} = require('./message-queue');
 let deactivateAgent;
 
 const { resolveLanguage, translator } = require('./localization');
@@ -73,7 +74,7 @@ function activate(context) {
     const approvals = new AllowedKinds();
     // The running turn's lines so far, measured against its starting snapshot after each tool.
     let liveLines, liveTask, liveAgain = false;
-    let interruptDraft, sendingFollowUp=false, launchStarted;
+    let launchStarted;
     // Whether each profile accepts images: Qwen needs its separate encoder,
     // while Mistral's vision tower is embedded in its GGUF.
     const visionCache = { qwen: undefined, deepseek: undefined, mistral: true };
@@ -128,8 +129,15 @@ function activate(context) {
         }
         return [...found];
     }
-    /** The batch folders every saved chat still refers to. */
-    const citedBatches = () => new Set(history.flatMap(citedBy));
+    // The messages written while the model works, until it takes them.
+    const line = new MessageQueue(()=>{
+        post({type:'queue',items:line.view()});
+        void context.workspaceState.update('messageQueue',line.texts());
+    });
+    line.load(context.workspaceState.get('messageQueue'));
+    /** The batch folders every saved chat, or a message in the queue, still refers to. */
+    const citedBatches = () => new Set([...history.flatMap(citedBy),
+        ...attachmentsDir ? line.texts().flatMap(text=>batchesIn(text,attachmentsDir)) : []]);
     /**
      * The batches a chat can still reach, the open one included even when its
      * newest message has not reached its checkpoint yet. Two chats quoting the
@@ -299,7 +307,7 @@ function activate(context) {
     const outbox = new Outbox(m => { if (viewReady && view && !disposed) void view.webview.postMessage(m); });
     const post = m => outbox.post(m);
     const state = () => {
-        const s = { ...(termState || session.state), selectedMode:mode, pending: Boolean(capturing || turn?.finishing), followUpPending:Boolean(interruptDraft || sendingFollowUp), turns: turnStack.entries.length };
+        const s = { ...(termState || session.state), selectedMode:mode, pending: Boolean(capturing || turn?.finishing), turns: turnStack.entries.length };
         // A reopened chat shows the context it was left with, and a model that
         // is not running has no sample of its own to answer with.
         if (!s.usage && memory?.usage) s.usage = { ...memory.usage, saved:true };
@@ -334,7 +342,7 @@ function activate(context) {
     const addLines = (total, lines) => ({added: total.added + (lines?.added || 0), removed: total.removed + (lines?.removed || 0)});
     const lineTotals = () => addLines(changes.reduce(addLines, chatLines), liveLines);
     const postChanges = () => post({type:'changes', changes:shortChanges(), partial, lines:lineTotals()});
-    const sync = (scrollToEnd=false) => post({ type:'sync', activity:currentActivity(), system, setup:setupSteps(config()), scrollToEnd, dynamicRendering:config().get('dynamicRendering',true), maxResponseCharacters:config().get('maxResponseCharacters',0), state:state(), profiles:profileFacts(), model, messages:liveTranscript(), changes:shortChanges(), partial, lines:lineTotals(), named:chatNamed() });
+    const sync = (scrollToEnd=false) => post({ type:'sync', activity:currentActivity(), system, setup:setupSteps(config()), scrollToEnd, dynamicRendering:config().get('dynamicRendering',true), maxResponseCharacters:config().get('maxResponseCharacters',0), state:state(), profiles:profileFacts(), model, messages:liveTranscript(), changes:shortChanges(), partial, lines:lineTotals(), named:chatNamed(), queue:line.view() });
     const postSetup = () => post({type:'setup', setup:setupSteps(config())});
     // A download or a build may finish while VS Code is in the background.
     context.subscriptions.push(vscode.window.onDidChangeWindowState(state=>{ if (state.focused) postSetup(); }));
@@ -617,7 +625,7 @@ function activate(context) {
     // Long local turns: tell the user when one ends while they work elsewhere.
     function notifyDone(current) {
         const summary = lastSummary;
-        if (!summary || vscode.window.state.focused || !config().get('notifyWhenDone',true) || summary.duration < 15000) return;
+        if (!summary || line.next(true).length || vscode.window.state.focused || !config().get('notifyWhenDone',true) || summary.duration < 15000) return;
         const files = changes.length ? ' · '+changes.length+' '+t(changes.length===1 ? 'file changed' : 'files changed') : '';
         const text = (current.cancelRequested ? t('Turn interrupted') : t('Turn finished'))+' · '+Math.round(summary.duration/1000)+' s'+files;
         void vscode.window.showInformationMessage('Proxima · '+text, t('Show')).then(choice=>{ if (choice) void actions.open(); });
@@ -722,6 +730,7 @@ function activate(context) {
                 publishActivity();
                 // Reading and searching leave the files as they were.
                 if (activity.wrote) { activity.wrote = false; measureTurn(); }
+                handOver();
             }
             // Tell the renderer this reply carries live events, also when it is reopened later.
             const opening = assistantId===undefined && session.state.canEvents ? '\x1b]7770;events\x07' : '';
@@ -795,22 +804,114 @@ function activate(context) {
         }
         if (s.phase==='ready' && turn?.lastOutput && !turn.finishing)
             log.appendLine('Last output to ready: '+Math.round(performance.now()-turn.lastOutput)+' ms');
-        if (s.phase==='ready' && interruptDraft) {
-            const text=interruptDraft; interruptDraft=undefined; sendingFollowUp=true;
-            void guarded(()=>queue(async()=>{
-                try { await send(text); }
-                finally { sendingFollowUp=false;updateState(); }
-            }))();
-        }
-        if (['stopped','error','stopping'].includes(s.phase) && interruptDraft) {
-            interruptDraft=undefined;
-            showNotice(t('The follow-up was not sent. Your draft is still in the composer.'));
+        if (['stopped','error','stopping'].includes(s.phase)) {
+            if (entering) enterChat();
+            if (!goingOn) { line.back(); line.hold(); }
         }
         if (s.phase==='ready' && turn?.cancelRequested && !turn.interruptShown) { turn.interruptShown = true; flowEvent('interrupted'); }
         if (s.phase==='error') log.appendLine(s.detail || 'Process error Proxima.');
         if (!disposed && turn && ['ready','error','stopped'].includes(s.phase)) void finishTurn();
         if (!disposed) updateState();
+        if (s.phase==='ready') sendQueue();
     });
+    // The agent asks for the messages of the queue between the tools of a round
+    // and the next one: until then their user can still change them.
+    session.on('step', give=>{
+        const batch=line.next();
+        if (!turn || turn.finishing || !batch.length) return;
+        line.leave(batch);
+        give(modePrompt(joined(batch.map(item=>item.text))));
+    });
+    // An agent that does not ask gets them when a tool starts, in the queue of
+    // its own that it empties when the tools of the round are over.
+    function handOver() {
+        const { canStep, canQueue, canEvents, queued, phase } = session.state;
+        if (canStep || !canQueue || !canEvents || queued || phase!=='busy' || !activity.running || !turn || turn.cancelRequested) return;
+        const batch=line.next();
+        if (!batch.length) return;
+        session.enqueue(modePrompt(joined(batch.map(item=>item.text))));
+        line.leave(batch);
+    }
+    let entering;
+    // What the tools wrote comes on another pipe, and can be a moment late: the
+    // message goes below it, where the model reads it.
+    session.on('queueTaken', ()=>{
+        let tries=8;
+        const enter=()=>{ if (activity.running && tries--) entering=setTimeout(enter,50); else enterChat(); };
+        entering=setTimeout(enter,50);
+    });
+    session.on('queueLost', ()=>line.back());
+    /** What a row of the queue can ask. */
+    const queueActs = new Map(Object.entries({queueAdd:followUp,queueEdit:editQueued,queueRemove:dropQueued,queueNow:sendQueuedNow,queueResume:resumeQueue}));
+    /** The messages the model has just taken become part of the chat. */
+    function enterChat() {
+        clearTimeout(entering); entering=undefined;
+        const items=line.left();
+        if (!items.length) return;
+        assistantId=undefined;
+        void guarded(()=>recordPrompts(items.map(item=>item.text),true))();
+    }
+    // The first messages of the queue, for a model that waits for one.
+    let sendingQueue=false, goingOn=false;
+    function sendQueue() {
+        if (disposed || sendingQueue || terminal || session.state.phase!=='ready' || !line.next(true).length) return;
+        sendingQueue=true;
+        void guarded(()=>queue(async()=>{
+            try {
+                for (let batch; session.state.phase==='ready' && !terminal && (batch=line.next(true)).length;) {
+                    line.leave(batch);
+                    if (isCommand(batch[0].text)) {
+                        line.left();
+                        // What a command stops or empties is not a reason to hold the rest.
+                        goingOn=true;
+                        try { await handleInput(batch[0].text,true); } finally { goingOn=false; }
+                    } else {
+                        let sent=false;
+                        try { sent=await send(batch.map(item=>item.text),true); } finally { if (!sent) line.back(); }
+                        if (!sent) break;
+                    }
+                }
+            } catch(error) { line.hold(); throw error; }
+            finally { sendingQueue=false; }
+        }))();
+    }
+    /** Send this one now: the turn stops for it, and a model that is off starts. */
+    async function sendQueuedNow(id) {
+        if (!line.first(id)) return;
+        if (session.state.phase==='busy' && !session.state.compacting) cancelTurn();
+        await leaveNow();
+    }
+    async function resumeQueue() {
+        line.resume();
+        await leaveNow();
+    }
+    async function leaveNow() {
+        if (terminal) { line.hold(); throw Error(t('Start a model in the chat and wait for Ready.')); }
+        if (session.state.phase==='ready') return sendQueue();
+        if (!['stopped','error'].includes(session.state.phase)) return;
+        await queue(async()=>{
+            goingOn=true;
+            try { await launch(model); }
+            catch(error) { line.hold(); throw error; }
+            finally { goingOn=false; }
+        });
+    }
+    /** Back to the composer. A message that left a moment ago is not here any more. */
+    function editQueued(id) {
+        const item=line.take(id);
+        if (!item) return;
+        const {display,images,files,copies}=splitBlock(item.text);
+        const describe=image=>file=>({path:file,name:path.basename(file),image,uri:attachmentUri(file) || thumbUri(file),
+            copy:Boolean(copies && attachmentsDir && file.startsWith(attachmentsDir+path.sep)),
+            size:require('node:fs').statSync(file,{throwIfNoEntry:false})?.size || 0});
+        post({type:'queueEdit',text:display,items:[...images.map(describe(true)),...files.map(describe(false))]});
+    }
+    // A message taken away by mistake is still one press of the up arrow away.
+    async function dropQueued(id) {
+        const item=line.find(id);
+        if (!item || !line.remove(id)) return;
+        await keepPrompt(item.text);
+    }
     async function stopTerminal() {
         if (!terminal) return;
         const old=terminal;
@@ -846,6 +947,10 @@ function activate(context) {
     // The user asking to stop the running turn, from the panel button or from
     // the command palette: the same path, so both answer the same way.
     function interruptTurn() {
+        line.hold();
+        cancelTurn();
+    }
+    function cancelTurn() {
         if (capturing) cancelCapture = true;
         if (session.interrupt()) {
             if (turn) { turn.cancelRequested = true; turn.stopping = Date.now(); }
@@ -923,6 +1028,7 @@ function activate(context) {
         chatId=require('node:crypto').randomUUID();
         messages=[]; assistantId=undefined; resumeText=''; memory=undefined; covered=undefined; lastUsage=undefined;
         lastSummary=undefined; lastTurnPrompt=''; turnStack=emptyStack(); imageSaveNoticed=false; approvals.clear();
+        if (!goingOn) line.hold();
         clearDiffs(); chatLines=savedLines(); postChanges();
     }
     /**
@@ -971,38 +1077,37 @@ function activate(context) {
         publishActivity();
     }
     let cancelCapture=false;
-    async function recordPrompt(text) {
-        append('user',text);
+    /**
+     * The messages the model got become part of the chat, all at once: what it
+     * writes next goes below them. `queued`: they do not come from the composer,
+     * which has a text of its own.
+     */
+    async function recordPrompts(texts, queued=false) {
+        for (const text of texts) append('user',text);
+        if (!queued) post({type:'sent',text:texts[0]});
+        await saveChat();
+        for (const text of texts) await keepPrompt(text);
+    }
+    function keepPrompt(text) {
         rememberPrompt(text);
         post({type:'promptRecorded',text:promptHistory[0],length:promptHistory.length});
-        post({type:'sent',text});
-        await saveChat();
-        await context.workspaceState.update('promptHistory',promptHistory.slice());
+        return context.workspaceState.update('promptHistory',promptHistory.slice());
     }
     function validatePrompt(text) {
         if (typeof text!=='string' || !text.trim() || text.length>256*1024 || /[\0\x03\x1a\x1c-\x1f]/.test(text))
             throw Error(t('Enter a prompt between 1 and 262,144 characters.'));
     }
-    async function followUp(text, interrupt) {
+    // Commands that only open or show something: they do not wait for the model.
+    const ANY_TIME = ['/status','/diff','/help','/model','/mode','/context','/file'];
+    async function followUp(text, now) {
         validatePrompt(text);
-        if (session.state.phase==='ready') return send(text);
-        if (interrupt) {
-            if (interruptDraft || session.state.queued) throw Error(t('A follow-up is already queued.'));
-            interruptDraft=text;
-            try {
-                if (!session.interrupt()) throw Error(t('The turn is already stopping.'));
-            } catch(error) {
-                interruptDraft=undefined;
-                throw error;
-            }
-            if(turn) turn.cancelRequested=true;
-            updateState();
-            showNotice(t('Interrupting the turn, then sending your draft.'));
-        } else {
-            session.enqueue(modePrompt(text));
-            assistantId=undefined;
-            await recordPrompt(text);
-        }
+        if (ANY_TIME.includes(text.trim())) return handleInput(text);
+        const { id }=line.add(text,now);
+        post({type:'sent',text});
+        // The model stopped a moment ago: its user decides what happens to it.
+        if (['stopped','stopping','error'].includes(session.state.phase)) line.hold();
+        else if (now) await sendQueuedNow(id);
+        else sendQueue();
     }
     function modePrompt(text) {
         if (mode==='plan') return 'Plan mode: inspect the project and return a proposed implementation plan. Wait for approval before changes.\n\n'+text;
@@ -1031,25 +1136,32 @@ function activate(context) {
         updateState();
         if (wasRunning) await launch(model);
     }
-    async function send(text) {
-        const started=performance.now();
+    /**
+     * @param {string|string[]} text one message, or those of the queue that go together
+     * @param {boolean} [queued] whether they come from the queue
+     * @returns {Promise<boolean>} false when a stop came before the model had it
+     */
+    async function send(text, queued=false) {
+        const started=performance.now(), texts=Array.isArray(text) ? text : [text];
         await diffTask;
-        validatePrompt(text);
+        texts.forEach(validatePrompt);
         if (session.state.phase!=='ready' || terminal || session.state.mode!==mode) throw Error(t('Start a model in the chat and wait for Ready.'));
         cancelCapture=false; capturing=true; updateState();
         try {
             const uri=vscode.Uri.file(session.state.cwd);
             const snapshot=config().get('diffMode','full')==='full' ? await captureWorkspace(vscode,uri) : undefined;
-            if(cancelCapture){showNotice(t("Send canceled."));return;}
+            if(cancelCapture){showNotice(t("Send canceled."));return false;}
             if (session.state.phase!=='ready') throw Error(t('The session closed during preparation.'));
             log.appendLine('Prompt preparation: '+Math.round(performance.now()-started)+' ms');
-            clearDiffs(); liveLines=undefined; turn={uri,snapshot,submittedAt:performance.now(),prompt:text,messageCount:messages.length}; assistantId=undefined;
+            clearDiffs(); liveLines=undefined; turn={uri,snapshot,submittedAt:performance.now(),prompt:texts[0],messageCount:messages.length}; assistantId=undefined;
             lastSummary = undefined; activity.begin(savingSince ? 'waitingSave' : 'prefill'); publishActivity();
             turnSystem = system ? {read:system.read, peak:system.footprint, cpu:system.cpu, throttledCpu:system.throttledCpu} : undefined;
             const note = told===modeNow() ? '' : modeNote(mode,Boolean(engineRoot),runningVision);
             const earlier = resumeText && (memory ? 'The end of this conversation, which is not in your memory (excerpt):\n' : 'Previous conversation (recent excerpt):\n')+resumeText+'\n\nCurrent request:\n';
-            try {session.send(note+earlier+modePrompt(text)); resumeText=''; told=modeNow();} catch(e) {turn=undefined;throw e;}
-            await recordPrompt(text);
+            try {session.send(note+earlier+modePrompt(joined(texts))); resumeText=''; told=modeNow();} catch(e) {turn=undefined;throw e;}
+            if (queued) line.left();
+            await recordPrompts(texts,queued);
+            return true;
         } finally {capturing=false;updateState();}
     }
     const MAX_MATCHES = 1000;
@@ -1708,7 +1820,7 @@ function activate(context) {
         const files=await vscode.window.showOpenDialog({canSelectMany:true,canSelectFiles:true,canSelectFolders:false,openLabel:t('Attach to chat')});
         if(files?.length) await receivePaths(files.map(f=>f.fsPath), room);
     }
-    async function handleInput(text) {
+    async function handleInput(text, queued=false) {
         const slash=text.trim();
         const actions={
             '/status':()=>report(), '/diff':()=>showChanges(), '/file':()=>pickFiles(),
@@ -1717,11 +1829,13 @@ function activate(context) {
             '/compact':compactChat, '/commit':()=>commitTurn(), '/rewind':()=>rewindChat(),
             '/help':()=>append('system',SLASH_COMMANDS.map(([name])=>name).join(' · ')+'. '+t('Use the native terminal for /save and /switch.'))
         };
-        if(Object.hasOwn(actions,slash)) { await actions[slash](); post({type:'sent',text}); return; }
+        if(Object.hasOwn(actions,slash)) { await actions[slash](); if (!queued) post({type:'sent',text}); return; }
         if(/^\/(connect|local|save|list|quit|exit|new|power|think|steer|hints|loop-escaping|switch|del|strip|history)(?:\s|$)/.test(slash)) {
             showNotice(t('This command requires the terminal UI. Choose New native terminal to open an interactive session.')); return;
         }
-        return send(text);
+        // Another turn began meanwhile: this one waits for its place.
+        if (session.state.phase==='busy' && !terminal) return followUp(text,false);
+        await send(text);
     }
     function guarded(fn) {
         return (...args)=>Promise.resolve().then(()=>fn(...args)).catch(e=>{
@@ -1747,6 +1861,7 @@ function activate(context) {
         sendSelection:()=>attach(true), attachFile:()=>attach(false),
         prompt:async text=>{if(typeof text!=='string') text=await vscode.window.showInputBox({prompt:t('Prompt for Proxima')});if(text) return queue(()=>handleInput(text));},
         transcript:liveTranscript,
+        messageQueue:async(act,id)=>{ await queueActs.get(act)?.(id); return line.view(); },
         checkSetup:()=>setupCheck(),
         walkthrough:()=>vscode.commands.executeCommand('workbench.action.openWalkthrough','proxima.proxima-code#proxima.start',false),
         undoTurn:()=>queue(()=>revertAll()),
@@ -1841,7 +1956,8 @@ function activate(context) {
                     try { await actions.selectModel(m.model); }
                     finally { post({type:'launchSettled'}); }
                     break;
-                case 'followUp': await queue(()=>followUp(m.text,m.interrupt===true));break;
+                case 'followUp': await followUp(m.text,m.interrupt===true);break;
+                case 'queueEdit': case 'queueRemove': case 'queueNow': case 'queueResume': await actions.messageQueue(m.type,m.id);break;
                 case 'send': if(typeof m.text==='string') await actions.prompt(m.text);break;
                 case 'native': await actions.native(m.model || model);break;
                 case 'status': report();break;

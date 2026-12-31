@@ -29,6 +29,8 @@
     let preferred = null;
     let sentDraft = null;
     let outgoing = null;
+    // The messages the host keeps until the model takes them.
+    let queued = [];
     const svg = path => '<svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="'+path+'"/></svg>';
     // An attachment is a file the model can open: a path the user chose with
     // the + button or dropped from the Explorer, or a copy Proxima saved for a
@@ -635,6 +637,8 @@
         stop: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M9.5 9.5h5v5h-5z',
         unlock: 'M6 11h12a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1z M8 11V8a4 4 0 0 1 7.7-1.5',
         down: 'M6 9l6 6 6-6',
+        cross: 'M6.5 6.5l11 11 M17.5 6.5l-11 11',
+        clip: 'M19.5 11.5l-7.6 7.6a4.6 4.6 0 0 1-6.5-6.5l8-8a3 3 0 0 1 4.3 4.3l-8 8a1.5 1.5 0 0 1-2.1-2.1l7.2-7.2',
         shield: 'M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z',
         fold: 'M4 12h16 M12 3v5.5 M9.5 6l2.5 2.5L14.5 6 M12 21v-5.5 M9.5 18l2.5-2.5 2.5 2.5'
     };
@@ -1142,12 +1146,12 @@
         $('history').hidden = processing;
         if (processing && !$('history-pop').hidden) closeHistory();
         const hasDraft = Boolean(draft.value.trim() || attachments.some(item => item.path));
-        const canFollowUp = state.phase==='busy' && !state.compacting && !state.pending && !state.queued && !state.followUpPending && sentDraft===null && hasDraft && !saving;
-        followUpWays = canFollowUp ? [state.canQueue && 'queue', state.canCancel && 'interrupt'].filter(Boolean) : [];
+        const canFollowUp = state.phase==='busy' && !state.compacting && !state.pending && sentDraft===null && hasDraft && !saving;
+        followUpWays = canFollowUp ? ['queue', state.canCancel && 'interrupt'].filter(Boolean) : [];
         $('queue-follow-up').hidden = !followUpWays.includes('queue');
         $('interrupt-follow-up').hidden = !followUpWays.includes('interrupt');
         $('queue-follow-up').title = t('Queue message') + ' (↵)';
-        $('interrupt-follow-up').title = t('Interrupt and send') + (followUpWays[0]==='interrupt' ? ' (↵)' : ' (⌘↵)');
+        $('interrupt-follow-up').title = t('Interrupt and send') + ' (⌘↵)';
         // A message written during a summary waits for it, like for a model that loads.
         // One button beside the model: it starts a stopped one and turns off one
         // that is loaded. While a turn can be interrupted it leaves that place to
@@ -1175,6 +1179,7 @@
         $('send').title = waiting ? t('It is sent when the model is ready. Press to keep it here.') : state.compacting ? t('Send after the summary') : starts ? t('Start the model and send') : t('Send');
         $('send').setAttribute('aria-label', $('send').title);
         drawChips();
+        drawQueue();
         $('stop').disabled = state.phase === 'stopping';
         $('restart').disabled = state.phase === 'stopping';
         // Rewind works on any quiet moment of this chat, even after a stop.
@@ -2944,6 +2949,71 @@
         outgoing = [sentDraft, attachmentBlock()].filter(Boolean).join('\n\n');
         post(followUp?'followUp':'send', {text:outgoing,interrupt:followUp==='interrupt'});
     }
+    /** The rows over the box: what waits for the model, and what can be done with it. */
+    let drawnQueue = '';
+    function drawQueue() {
+        const box = $('queue'), held = queued.filter(item => item.held).length;
+        const busy = state.phase==='busy', now = queued.some(item => item.now);
+        // A turn stops for a message only when it can: otherwise the row has no such button.
+        const sendable = busy ? state.canCancel && !state.compacting : ['ready','stopped','error'].includes(state.phase);
+        const key = JSON.stringify([queued, busy, sendable]);
+        if (key===drawnQueue) return;
+        const atEnd = nearEnd(), first = box.hidden;
+        const focus = box.contains(document.activeElement) ? document.activeElement : null;
+        const row = focus?.closest('li'), at = row ? [...$('queue-list').children].indexOf(row) : -1, act = focus?.dataset.act, id = row?.dataset.id;
+        drawnQueue = key;
+        box.hidden = !queued.length;
+        $('queue-when').textContent = !held ? now ? t('leaves when the turn stops') : busy ? t('leaves after this step') : ''
+            : held===queued.length ? t('paused') : held + ' ' + t('paused');
+        $('queue-when').title = held ? '' : t('The model gets these messages after the tool it is using, or when the turn is over. Until then you can change them.');
+        $('queue-resume').hidden = !held;
+        $('queue-list').replaceChildren(...queued.map(item => {
+            const line = el('li'), text = el('span','queue-text');
+            line.dataset.id = String(item.id);
+            if (item.held) line.dataset.held = 'true';
+            text.textContent = text.title = item.text;
+            line.append(text);
+            if (item.attached) {
+                const files = el('span','queue-files');
+                files.innerHTML = glyph('clip');
+                files.append(String(item.attached));
+                files.title = item.attached + ' ' + t(item.attached===1 ? 'attachment' : 'attachments');
+                line.append(files);
+            }
+            const action = (act, icon, label) => {
+                const button = el('button','icon');
+                button.type = 'button'; button.dataset.act = act; button.innerHTML = glyph(icon);
+                button.title = label; button.disabled = item.leaving;
+                button.setAttribute('aria-label', label + ': ' + item.text.slice(0,60));
+                button.onclick = () => {
+                    if (act==='queueRemove') announce(t('Message removed from the queue'));
+                    post(act,{id:item.id});
+                };
+                line.append(button);
+            };
+            if (sendable && !item.now) action('queueNow', 'zap', busy ? t('Interrupt and send now') : t('Send now'));
+            action('queueEdit', 'edit', t('Edit'));
+            action('queueRemove', 'cross', t('Remove from the queue'));
+            return line;
+        }));
+        // The keyboard stays on the message it was on, or on the one that took its place.
+        if (focus) {
+            const rows = [...$('queue-list').children], next = rows.find(line => line.dataset.id===id) || rows[Math.min(at, rows.length - 1)];
+            (next?.querySelector('[data-act="'+act+'"]:enabled') || (!$('queue-resume').hidden && focus.id==='queue-resume' ? focus : draft)).focus({preventScroll:true});
+        }
+        if (first !== box.hidden) fitRow();
+        if (atEnd) requestFollow();
+    }
+    button('queue-resume', () => { post('queueResume'); draft.focus(); });
+    /** A message of the queue, back where it was written. What is there follows it. */
+    function editQueued({text, items}) {
+        const rest = draft.value.trim() ? '\n\n' + draft.value : '';
+        recalled = -1; waiting = false;
+        draft.value = text + rest;
+        draft.focus(); draft.setSelectionRange(text.length,text.length);
+        if (items?.length) addItems(items);
+        refreshControls(); persist();
+    }
     /** The message that waited for its model, once the model can take it. */
     function sendWaiting() {
         if (!waiting || requestedModel) return;
@@ -2958,8 +3028,12 @@
     function recallPrompt(event) {
         if (!['ArrowUp','ArrowDown'].includes(event.key) || event.isComposing || event.keyCode===229 ||
             event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
-            draft.selectionStart!==draft.selectionEnd || !prompts.length) return;
+            draft.selectionStart!==draft.selectionEnd) return;
         const older = event.key==='ArrowUp';
+        // The last message still in the queue is nearer than the ones already sent.
+        const last = older && recalled<0 && !draft.value && !attachments.length && queued.findLast(item => !item.leaving);
+        if (last) { event.preventDefault(); post('queueEdit',{id:last.id}); return; }
+        if (!prompts.length) return;
         const pos = draft.selectionStart;
         if (!older && recalled<0) return;
         // A newline proves there is another row. At the two outer paragraphs,
@@ -3726,6 +3800,7 @@
                 resetMessages();
                 profiles = data.profiles || {};
                 activity = data.activity || undefined;
+                queued = data.queue || [];
                 applyState(data.state,data.model);
                 setActivity(activity);
                 builtTogether(() => {
@@ -3746,6 +3821,14 @@
             }
             case 'tuning': populateTuning(data);break;
             case 'tuningSaved': tuningFields=[]; if(dialog.open)dialog.close();notice(t('Settings saved for ')+names[data.model]+t('. Changes take effect at the next start.'));break;
+            case 'queue': {
+                const more = data.items.length > queued.length;
+                queued = data.items;
+                drawQueue();
+                if (more && sentDraft!==null) announce(t('Message queued'));
+                break;
+            }
+            case 'queueEdit': editQueued(data);break;
             case 'launchSettled': requestedModel=undefined;refreshControls();sendWaiting();break;
             case 'openMenu': showMenu(data.menu, true);break;
             case 'state':
@@ -3797,7 +3880,7 @@
                 break;
             }
             case 'notice':
-                if (!state.followUpPending) sentDraft = null;
+                sentDraft = null;
                 notice(data.text);
                 refreshControls();
                 break;

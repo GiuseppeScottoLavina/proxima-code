@@ -39,6 +39,8 @@ const NEW_SUPPORTED = '+PROXIMA_NEW_SUPPORTED';
 const NEW_CHAT = '+PROXIMA_NEW';
 const NEW_FAILED = '+PROXIMA_NEW_FAILED';
 const ROUNDS_SUPPORTED = '+PROXIMA_ROUNDS_SUPPORTED';
+const STEPS_SUPPORTED = '+PROXIMA_STEPS_SUPPORTED';
+const STEP = '+PROXIMA_STEP';
 const LEGACY_WEB_APPROVAL = '+PROXIMA_WEB_APPROVAL';
 const APPROVAL = '+PROXIMA_APPROVAL ';
 const APPROVAL_PAYLOAD = /^[a-z][a-z0-9.-]{0,47} (?:[a-f0-9]{2}){1,255}$/;
@@ -57,7 +59,7 @@ const isNumbers = token => Object.entries(NUMBERS).some(([name, count]) => token
   new RegExp('^\\d{1,9}(?: \\d{1,9}){' + (count - 1) + '}$').test(token.slice(name.length)));
 const mayBeNumbers = line => Object.entries(NUMBERS).some(([name, count]) => name.startsWith(line) ||
   (line.startsWith(name) && line.length <= name.length + count * 10 && /^[\d ]*\r?$/.test(line.slice(name.length))));
-const markers = [WAITING, QUEUED, CANCEL_SUPPORTED, CANCEL_ACK, RESTORED, RESTORE_FAILED, SAVE_FAILED, SAVING, QUEUE_SUPPORTED, MODE_SUPPORTED, EVENTS_SUPPORTED, SUBMIT_SUPPORTED, NEW_SUPPORTED, NEW_CHAT, NEW_FAILED, ROUNDS_SUPPORTED, LEGACY_WEB_APPROVAL];
+const markers = [WAITING, QUEUED, CANCEL_SUPPORTED, CANCEL_ACK, RESTORED, RESTORE_FAILED, SAVE_FAILED, SAVING, QUEUE_SUPPORTED, MODE_SUPPORTED, EVENTS_SUPPORTED, SUBMIT_SUPPORTED, NEW_SUPPORTED, NEW_CHAT, NEW_FAILED, ROUNDS_SUPPORTED, STEPS_SUPPORTED, STEP, LEGACY_WEB_APPROVAL];
 
 // Preserve diagnostic chunks, including unterminated progress lines. Only buffer
 // a possible control marker at the beginning of a stderr line.
@@ -332,7 +334,7 @@ class AgentSession extends EventEmitter {
   _phase(phase, detail) {
     const { model, cwd, mode } = this.state;
     const pid = this.record?.child.pid || null;
-    this.state = { model, cwd, mode, pid, phase, canCancel:Boolean(this.record?.canCancel), canQueue:Boolean(this.record?.canQueue), canEvents:Boolean(this.record?.canEvents), canNew:Boolean(this.record?.canNew), compactFrom:this.record?.compactFrom, compacting:Boolean(this.record?.compacting), queued:Boolean(this.record?.queued), ...(this.record?.usage ? {usage:this.record.usage} : {}), ...(detail ? { detail } : {}) };
+    this.state = { model, cwd, mode, pid, phase, canCancel:Boolean(this.record?.canCancel), canQueue:Boolean(this.record?.canQueue), canEvents:Boolean(this.record?.canEvents), canNew:Boolean(this.record?.canNew), canStep:Boolean(this.record?.canStep), compactFrom:this.record?.compactFrom, compacting:Boolean(this.record?.compacting), queued:Boolean(this.record?.queued), ...(this.record?.usage ? {usage:this.record.usage} : {}), ...(detail ? { detail } : {}) };
     this.emit('state', this.state);
   }
 
@@ -380,7 +382,7 @@ class AgentSession extends EventEmitter {
         const cmd = launchCommand(executable, args, { protectedRoot, mode, cwd, readable });
         child = spawn(cmd.executable, cmd.args, {
           cwd, stdio: measureContext ? ['pipe','pipe','pipe','pipe'] : ['pipe','pipe','pipe'], detached: process.platform !== 'win32',
-          env: { ...process.env, ...env, PROXIMA_MODE:nativeMode, PROXIMA_APPROVALS:approvalsAllowed ? '1' : '', PROXIMA_WEB_APPROVAL:approvalsAllowed ? '1' : '', PROXIMA_SESSIONS:'1', PROXIMA_SNAPSHOT_CADENCE:String(({everyTurn:1,everyThreeTurns:3,onStop:0,off:-1})[snapshotFrequency] ?? 1), PROXIMA_RESTORE_SHA:nativeSession || '', TERM: 'dumb', NO_COLOR: '1' },
+          env: { ...process.env, ...env, PROXIMA_MODE:nativeMode, PROXIMA_APPROVALS:approvalsAllowed ? '1' : '', PROXIMA_WEB_APPROVAL:approvalsAllowed ? '1' : '', PROXIMA_SESSIONS:'1', PROXIMA_STEPS:'1', PROXIMA_SNAPSHOT_CADENCE:String(({everyTurn:1,everyThreeTurns:3,onStop:0,off:-1})[snapshotFrequency] ?? 1), PROXIMA_RESTORE_SHA:nativeSession || '', TERM: 'dumb', NO_COLOR: '1' },
         });
       } catch (err) {
         this._phase('error', err.message);
@@ -437,6 +439,8 @@ class AgentSession extends EventEmitter {
         if (record.stopping) return;
         if (token === ROUNDS_SUPPORTED) { record.canRounds = true; return; }
         if (token === NEW_SUPPORTED) { record.canNew = true; return; }
+        if (token === STEPS_SUPPORTED) { record.canStep = true; return; }
+        if (token === STEP) { this._step(record); return; }
         if (token.startsWith(COMPACT_FROM)) { record.compactFrom = Number(token.slice(COMPACT_FROM.length)); return; }
         if (token.startsWith(COMPACTED)) {
           const [before, after] = token.slice(COMPACTED.length).split(' ').map(Number);
@@ -478,9 +482,14 @@ class AgentSession extends EventEmitter {
           return;
         }
         if (token === CANCEL_SUPPORTED) { record.canCancel = true; return; }
-        if (token === CANCEL_ACK) { record.awaitingCancelAck = false; record.awaitingQueue = false; return; }
+        if (token === CANCEL_ACK) {
+          // The agent forgets the prompts it had not taken yet.
+          record.awaitingCancelAck = false;
+          if (record.awaitingQueue) { record.awaitingQueue = false; this.emit('queueLost'); }
+          return;
+        }
+        if (token === QUEUED && record.awaitingQueue) { record.awaitingQueue = false; this.emit('queueTaken'); }
         if (record.awaitingCancelAck) return;
-        if (token===QUEUED) record.awaitingQueue = false;
         if (token===WAITING) {
           if (['read','plan'].includes(mode) && !record.supportsModes) {
             record.failure = 'Read and Plan modes require the updated panel-enabled ds4-agent.';
@@ -551,6 +560,19 @@ class AgentSession extends EventEmitter {
     record.awaitingQueue = true;
     record.child.stdin.write(text + '\n' + (record.canSubmit ? '\x1d' : ''), 'utf8');
     this._phase('busy');
+  }
+
+  /**
+   * The tools of a round are over and the agent asks for the messages written
+   * meanwhile. Whoever listens to 'step' gives them at once, or nothing; then
+   * 'queueTaken' says that the agent has them, 'queueLost' that a stop came first.
+   */
+  _step(record) {
+    let text = '';
+    if (!record.cancelRequested && !record.awaitingQueue) this.emit('step', value => { text = value; });
+    if (typeof text !== 'string' || !text.trim() || INVALID_INPUT.test(text)) text = '';
+    if (text) record.awaitingQueue = true;
+    record.child.stdin.write((text && text + '\n') + '\x1d', 'utf8');
   }
 
   /**

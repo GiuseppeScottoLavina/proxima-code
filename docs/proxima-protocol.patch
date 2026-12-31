@@ -1630,7 +1630,7 @@
  }
  
  static int agent_read_stdin_available(agent_input_buf *in, bool *eof) {
-@@ -14088,11 +15055,97 @@
+@@ -14088,11 +15055,101 @@
   * stdin protocol: announce readiness on stderr, collect bytes until stdin has
   * been quiet for 200 ms, submit that buffer as one prompt, and keep reading so
   * later input can be queued while the model is still working. */
@@ -1714,6 +1714,9 @@
 +    bool panel_new_chat = false;
 +    bool panel_compact = false;
 +    int panel_compacting = -1; /* Tokens in the chat when its summary was asked for. */
++    const bool panel_steps = panel_sessions && getenv("PROXIMA_STEPS") != NULL;
++    bool panel_step = false; /* A round waits for the panel, until the deadline. */
++    double panel_step_deadline = 0;
 +    const char *approval_protocol = getenv("PROXIMA_APPROVALS");
 +    const bool structured_approvals = approval_protocol && !strcmp(approval_protocol, "1");
 +    if (panel_sessions) {
@@ -1723,12 +1726,13 @@
 +        agent_noninteractive_marker("+PROXIMA_SUBMIT_SUPPORTED");
 +        agent_noninteractive_marker("+PROXIMA_NEW_SUPPORTED");
 +        agent_noninteractive_marker("+PROXIMA_ROUNDS_SUPPORTED");
++        if (panel_steps) agent_noninteractive_marker("+PROXIMA_STEPS_SUPPORTED");
 +        agent_panel_files_init(&worker);
 +    }
      bool one_shot_submitted = false;
      bool stdin_eof = false;
      bool waiting_announced = false;
-@@ -14116,6 +15169,26 @@
+@@ -14116,6 +15173,26 @@
          bool initialized = worker_is_initialized(&worker, NULL);
          bool idle = worker_is_idle(&worker);
  
@@ -1755,7 +1759,7 @@
          if (one_shot && !one_shot_submitted && initialized) {
              if (worker_submit(&worker, cfg->gen.prompt))
                  one_shot_submitted = true;
-@@ -14136,7 +15209,24 @@
+@@ -14136,7 +15213,24 @@
          if (!one_shot && initialized && idle && !queue.len &&
              input.len == 0 && !stdin_eof && !waiting_announced)
          {
@@ -1780,7 +1784,20 @@
              waiting_announced = true;
          }
  
-@@ -14170,10 +15260,63 @@
+@@ -14144,6 +15238,12 @@
+         if (!one_shot && input.len > 0) {
+             double rem = quiet_deadline - now_sec();
+             timeout_ms = rem <= 0.0 ? 0 : (int)(rem * 1000.0) + 1;
++        }
++
++        if (panel_step) {
++            double rem = panel_step_deadline - now_sec();
++            int step_ms = rem <= 0.0 ? 0 : (int)(rem * 1000.0) + 1;
++            if (timeout_ms < 0 || step_ms < timeout_ms) timeout_ms = step_ms;
+         }
+ 
+         struct pollfd pfd[2];
+@@ -14170,10 +15270,65 @@
                  rc = 1;
                  break;
              }
@@ -1793,6 +1810,7 @@
 +                    worker_answer_web_approval(&worker, false, "interrupted");
 +                    approval_pending = false;
 +                }
++                panel_step_deadline = 0;
 +                agent_noninteractive_marker("+PROXIMA_CANCEL_ACK");
 +                waiting_announced = false;
 +            } else {
@@ -1840,11 +1858,12 @@
                  waiting_announced = false;
              }
 +            if (panel_submit_now && input.len > 0) quiet_deadline = now_sec();
++            else if (panel_submit_now) panel_step_deadline = 0; /* Nothing to add. */
 +            panel_submit_now = false;
          }
  
          char *out = NULL;
-@@ -14186,6 +15329,23 @@
+@@ -14186,7 +15341,30 @@
          }
          free(out);
  
@@ -1866,9 +1885,16 @@
 +        }
 +
          if (worker_take_queued_user_drain_request(&worker)) {
++            if (panel_steps && !queue.len && !stdin_eof && !worker_should_interrupt(&worker)) {
++                panel_step = true;
++                panel_step_deadline = now_sec() + 2.0;
++                agent_noninteractive_marker("+PROXIMA_STEP");
++                continue;
++            }
              char *queued = agent_prompt_queue_take_all(&queue);
              worker_answer_queued_user_drain(&worker, queued);
-@@ -14203,7 +15363,9 @@
+         }
+@@ -14203,7 +15381,9 @@
          {
              char *prompt = agent_input_buf_take(&input);
              if (worker_is_idle(&worker) && queue.len == 0) {
@@ -1879,8 +1905,17 @@
                      agent_prompt_queue_push(&queue, prompt);
                      agent_noninteractive_marker("+DWARFSTAR_QUEUED");
                  }
-@@ -14217,8 +15379,11 @@
+@@ -14215,10 +15395,20 @@
+             waiting_announced = false;
+         }
  
++        /* A panel that does not answer in time holds no turn: what it sends
++         * later waits in the queue for the next round. */
++        if (panel_step && (queue.len || stdin_eof || now_sec() >= panel_step_deadline)) {
++            panel_step = false;
++            worker_answer_queued_user_drain(&worker, agent_prompt_queue_take_all(&queue));
++        }
++
          if (one_shot && one_shot_submitted && worker_is_idle(&worker)) break;
          if (!one_shot && stdin_eof && input.len == 0 &&
 -            queue.len == 0 && worker_is_idle(&worker))

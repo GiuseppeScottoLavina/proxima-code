@@ -58,11 +58,11 @@ test('the manifest commands and the extension actions are the same set', () => {
     const actions = actionNames();
     assert.ok(actions.size > 20, 'the action table has ' + actions.size + ' entries');
     assert.deepEqual([...declared].filter(name => !actions.has(name)), [], 'commands the extension does not register');
-    // `transcript`, `history`, `attachBytes`, `attachPaths`, `saveTuning` and `quickTuning` are API commands
+    // `transcript`, `history`, `attachBytes`, `attachPaths`, `saveTuning`, `quickTuning` and `messageQueue` are API commands
     // for tests and other extensions, with no palette entry: the chat list and
     // the files of a message live in the webview, which talks to the host with
     // messages of its own.
-    const internal = new Set(['transcript', 'history', 'attachBytes', 'attachPaths', 'saveTuning', 'quickTuning']);
+    const internal = new Set(['transcript', 'history', 'attachBytes', 'attachPaths', 'saveTuning', 'quickTuning', 'messageQueue']);
     assert.deepEqual([...actions].filter(name => !declared.has(name) && !internal.has(name)), [], 'actions missing from the manifest');
     assert.ok(declared.size > 20, 'the manifest declares ' + declared.size + ' commands');
 });

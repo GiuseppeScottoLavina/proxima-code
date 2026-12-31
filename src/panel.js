@@ -138,6 +138,11 @@ function panelHtml(vscode, webview, mediaUri, language = 'en', preference = 'aut
 <div id="turn-stats" tabindex="0" aria-label="${attribute(t("Agent statistics"))}" hidden></div>
 <div id="announcer" class="sr-only" role="status" aria-live="polite"></div>
 <div id="launch-progress" hidden></div>
+<!-- The messages the model has not taken yet, on the edge of the box they come from. -->
+<section id="queue" aria-labelledby="queue-title" hidden>
+    <div class="queue-head"><strong id="queue-title">${attribute(t("Queued"))}</strong><span id="queue-when"></span><button id="queue-resume" class="link" type="button" hidden>${attribute(t("Resume"))}</button></div>
+    <ul id="queue-list"></ul>
+</section>
 <!-- Everything about a message is in one box: the text, and under it a row with
      what to attach and run on the left and what acts on the text on the right.
      The menus of the row open over the box, so none covers the text. -->

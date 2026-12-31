@@ -75,7 +75,7 @@ Proxima reads a short instruction file from the project root and sends it with e
 
 | Key or action | Effect |
 | --- | --- |
-| Enter | Send. While a turn runs with the panel-enabled binary, queue one follow-up |
+| Enter | Send. While a turn runs, put the message in the [queue](#messages-written-during-a-turn) |
 | Shift+Enter | New line |
 | ↑ on the first line, ↓ on the last line | Recall submitted prompts. Moving past the newest restores your draft |
 | `Cmd+Alt+O` | Open Proxima and focus the composer |
@@ -84,8 +84,8 @@ Proxima reads a short instruction file from the project root and sends it with e
 | Paste, or `Ctrl+V` | Attach the files on the clipboard. A paste of only text stays a paste of text |
 | Drop | Attach files from the Finder. From the Explorer or an editor tab, hold Shift while you drop |
 | **+** | Attach local file references |
-| **Queue message**, or Enter during a turn | Send the draft when the current turn ends |
-| **Interrupt and send**, or `Cmd+Enter` during a turn | Interrupt the current turn, then submit the draft when the agent is ready. |
+| **Queue message**, or Enter during a turn | Put the message in the [queue](#messages-written-during-a-turn): the model gets it after the tool it is using, or when the turn ends |
+| **Interrupt and send**, or `Cmd+Enter` during a turn | Interrupt the current turn, then submit the message, before the others in the queue |
 | Shift+Tab | Go through Read, Plan and Edit. The model restarts once, after the last press |
 | Stop (■, while a turn runs) | Cancel the turn at the next native polling point, keeping the model loaded. **Proxima: Interrupt Turn** in the palette runs the same action |
 | **▶** and **⏻** beside the model | Start the selected model, or stop the loaded one and free its memory. While a turn runs, ■ takes over: interrupt the turn first, or use **… → Stop model** |
@@ -107,6 +107,20 @@ Everything about a message is in one box: the text, and a row under it. On the l
 - **Context** shows the tokens in use. The agent summarizes the older turns by itself when the context is full. **Summarize now** does it earlier, for example before a new task in the same chat. It takes a minute or more, since the model writes the summary and then reads it, and the button is on once the chat is long enough to gain from it: about 32,000 tokens with Mistral 5 Nano and its default context. The messages stay in the panel, the model keeps their summary. **Stop** leaves the chat as it was, but the model has to read it again with your next message. A message written meanwhile is sent when the summary ends.
 
 Send works with the model stopped too: it starts the model and sends the message when it is ready. Press the button again, or go on writing, to keep the message in the composer.
+
+### Messages written during a turn
+
+While the model works, Enter puts the message in the queue: a list on the upper edge of the box, in the order you wrote it. It is still yours there, and the model has not seen it.
+
+- **✎** takes a message back to the box, with its attachments. When you queue it again it returns to its place. With an empty box, ↑ takes back the last one.
+- **✕** deletes it. If that was a mistake, ↑ finds it among the prompts you sent.
+- **⚡** interrupts the turn and sends that message alone; the others follow.
+
+The queue leaves together at the first useful moment: after the tools the model is using, before it goes on, or when the turn ends. The chat shows each message at the point where the model got it. A command such as `/clear` waits for the end of the turn and runs alone, so what you queue after it is for the new chat.
+
+**■** stops the queue with the turn. So do stopping the model, an error, opening another chat and closing VS Code. The messages stay in the list, **paused**, until you press **Resume** or **⚡** on one of them, which also start the model if it is off. A message you write after the stop is not paused.
+
+With an agent built before this version, the queue leaves when a tool starts instead, once for each turn, and an interruption just after that can lose it. With the stock agent it leaves when the turn ends.
 
 ### Commands in the composer
 

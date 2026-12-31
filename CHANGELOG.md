@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+**When you update, rebuild the companion agent** as the manual describes. With an older one a queued message leaves when a tool starts, and an interruption in the seconds that follow can still lose it.
+
+- Messages written while the model works wait in a list over the box, as many as you want. Until the model takes one you can edit it, delete it, or interrupt the turn and send it at once. The up arrow in an empty box takes back the last one.
+- The model gets them after the tool it is using, or when the turn ends. The chat shows a message where the model got it, not where you wrote it.
+- ■ no longer loses a queued message: the queue stops with the turn, and **Resume** sends it. It is there after a stop, an error or a restart of VS Code too.
+- `/clear`, `/compact` and the other commands that change the chat can wait in the queue as well.
+
 ## 1.4.0
 
 **When you update, rebuild the companion agent** as the manual describes: **Summarize now** needs it.

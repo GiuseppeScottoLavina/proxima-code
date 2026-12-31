@@ -40,6 +40,7 @@ if (process.env.PROXIMA_RESTORE_SHA) {
 }
 if (process.env.FAKE_NEW) stderr.write('+PROXIMA_NEW_SUPPORTED\n+PROXIMA_ROUNDS_SUPPORTED\n+PROXIMA_CHUNK 2048\n');
 if (process.env.FAKE_COMPACT) stderr.write('+PROXIMA_COMPACT_FROM 5000\n');
+if (process.env.PROXIMA_STEPS === '1' && process.env.FAKE_STEPS) stderr.write('+PROXIMA_STEPS_SUPPORTED\n');
 if (args.includes('--trace')) {
   // The context trace the panel reads for its ring, written on fd 3.
   const fs = require('node:fs');
@@ -50,6 +51,7 @@ if (args.includes('--trace')) {
 stderr.write('+DWARF');
 setTimeout(() => stderr.write('STAR_WAITING\r\n'), 15);
 process.stdin.setEncoding('utf8');
+let asking = false;
 process.stdin.on('data', text => {
   if (text.includes('\x1d')) { stderr.write('submit-now\n'); text = text.replace(/\x1d/g, ''); }
   if (text.includes('\x03')) {
@@ -102,6 +104,16 @@ process.stdin.on('data', text => {
     return;
   }
   if (text.startsWith('hold')) { stderr.write('holding\n'); return; }
+  if (text.startsWith('steps')) { asking = true; stderr.write('+PROXIMA_ST'); setTimeout(() => stderr.write('EP\n'), 15); return; }
+  if (asking) {
+    // The answer of the panel: a message, or nothing.
+    stderr.write('answer=' + JSON.stringify(text) + '\n');
+    asking = text.startsWith('one');
+    if (process.env.FAKE_STEPS === 'deaf') return;
+    if (text) stderr.write('+DWARFSTAR_QUEUED\n');
+    setTimeout(() => stderr.write(asking ? '+PROXIMA_STEP\n' : WAITING + '\n'), 15);
+    return;
+  }
   if (text.startsWith('escape')) {
     // A background command that outlives the agent and keeps its output pipes.
     const shell = require('node:child_process').spawn('/bin/sh', ['-c', 'sleep 30 & echo escaped=$! >&2'],
@@ -404,6 +416,39 @@ test('a busy session forwards one queued prompt and keeps the process alive', as
   const next = await stateWhen(session,s=>s.phase==='ready');
   assert.equal(next.queued,false);
   assert.equal(next.pid,ready.pid);
+});
+
+test('the agent asks for the queue between two rounds, and gets a message or nothing', async t => {
+  const {session,dir,cwd} = await setup(t);
+  let stderr = '';
+  session.on('output', ({stream,text}) => { if (stream === 'stderr') stderr += text; });
+  const seen = [], give = ['one\nof two lines', undefined];
+  session.on('queueTaken',()=>seen.push('taken'));
+  session.on('queueLost',()=>seen.push('lost'));
+  const asked = answer => { seen.push('asked'); const text = give.shift(); if (text) answer(text); };
+  session.on('step',asked);
+  const start = async kind => { await session.start({model:'qwen',launcherDir:dir,cwd,env:{FAKE_STEPS:kind}}); return stateWhen(session,s=>s.phase==='ready'); };
+  assert.equal((await start('ok')).canStep,true);
+  session.send('steps');
+  await stateWhen(session,s=>s.phase==='ready');
+  assert.deepEqual(seen.splice(0),['asked','taken','asked']);
+  assert.deepEqual([...stderr.matchAll(/answer=(.*)/g)].map(m=>JSON.parse(m[1])),['one\nof two lines\n','']);
+  // A stop that comes before the agent has the message: it goes back.
+  await start('deaf');
+  give.push('one, lost');
+  const holds = new Promise(resolve=>session.once('step',()=>setImmediate(resolve)));
+  session.send('steps');
+  await holds;
+  assert.equal(session.interrupt(),true);
+  await stateWhen(session,s=>s.phase==='ready');
+  assert.deepEqual(seen.splice(0),['asked','lost']);
+  // Nobody listens, or the text cannot be sent: the turn goes on all the same.
+  session.off('step',asked);
+  session.once('step',answer=>answer('bad \x1d byte'));
+  await start('ok');
+  session.send('steps');
+  await stateWhen(session,s=>s.phase==='ready');
+  assert.deepEqual(seen,[]);
 });
 
 test('prompts end with the immediate-submit byte when the agent supports it', {timeout:10000}, async t => {

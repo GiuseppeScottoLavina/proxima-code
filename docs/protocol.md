@@ -28,7 +28,7 @@ A prompt is the UTF-8 text the panel writes in one call, followed by `\n`. The s
 | `0x03` | Interrupt the current turn and drop queued prompts | `+PROXIMA_CANCEL_SUPPORTED` |
 | `0x1a` | Summarize the chat now, as the engine does by itself when the context is full. `0x03` stops it and leaves the chat as it was | `+PROXIMA_COMPACT_FROM`, and the agent idle |
 | `0x1c` | Start an empty chat in the loaded model. The agent saves the current one, stops its background commands and goes back to the system prompt | `+PROXIMA_NEW_SUPPORTED`, and the agent idle |
-| `0x1d` | End the prompt now instead of after 200 ms of quiet | `+PROXIMA_SUBMIT_SUPPORTED` |
+| `0x1d` | End the prompt now instead of after 200 ms of quiet. Alone, after `+PROXIMA_STEP`: nothing to add | `+PROXIMA_SUBMIT_SUPPORTED` |
 | `0x1f` | Allow the pending permission request | a pending `+PROXIMA_APPROVAL` |
 | `0x1e` | Deny the pending permission request | a pending `+PROXIMA_APPROVAL` |
 | EOF | Finish the current turn, save if configured, exit | — |
@@ -43,7 +43,9 @@ A marker is a complete line that matches exactly. The reader passes partial line
 | `+DWARFSTAR_QUEUED` | stock | Prompt accepted while busy, or submitted (*panel*) |
 | `+PROXIMA_CANCEL_SUPPORTED` | panel | `0x03` is honoured |
 | `+PROXIMA_CANCEL_ACK` | panel | Interrupt processed; `WAITING` follows |
-| `+PROXIMA_QUEUE_SUPPORTED` | panel | One follow-up may be queued while busy |
+| `+PROXIMA_QUEUE_SUPPORTED` | panel | A prompt sent while busy waits in the agent, until the tools of the round are over or the turn is |
+| `+PROXIMA_STEPS_SUPPORTED` | panel | The agent asks for the queue of the panel with the marker below. Sent when `PROXIMA_STEPS` is set |
+| `+PROXIMA_STEP` | panel | The tools of a round are over and the next one has not begun. The panel answers with a prompt and `0x1d`, or with `0x1d` alone. `QUEUED` says that the model has the prompt; if the answer to an interrupt comes first, it has not. After 2 seconds without an answer the turn goes on, and a late prompt waits for the next round |
 | `+PROXIMA_MODE_SUPPORTED` | panel | `PROXIMA_MODE` is enforced for tools |
 | `+PROXIMA_EVENTS_SUPPORTED` | panel | stdout carries the activity events below |
 | `+PROXIMA_SUBMIT_SUPPORTED` | panel | `0x1d` ends a prompt immediately |
@@ -72,6 +74,7 @@ A request that gets no answer within 30 seconds is denied. Interrupting or stopp
 | Variable | Values | Effect |
 | --- | --- | --- |
 | `PROXIMA_SESSIONS` | `1` | Enables the panel extensions above |
+| `PROXIMA_STEPS` | `1` | The panel answers `+PROXIMA_STEP`. Without it the agent never asks |
 | `PROXIMA_MODE` | `read`, `plan`, `edit` | `read` and `plan` allow only the `read`, `more`, `list` and `search` tools |
 | `PROXIMA_APPROVALS` | `1` or empty | Structured `+PROXIMA_APPROVAL` requests |
 | `PROXIMA_WEB_APPROVAL` | `1` or empty | Allows browser approval in non-interactive mode |

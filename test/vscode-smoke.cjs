@@ -93,6 +93,12 @@ function fakeAgent() {
   // A new chat without a new process, for an agent that knows how.
   if (process.env.FAKE_NEW) marker('+PROXIMA_NEW_SUPPORTED');
   if (process.env.FAKE_NEW) marker('+PROXIMA_COMPACT_FROM 5000');
+  // An agent with tools: the newer one asks the panel for its queue after them,
+  // the older one has a queue of its own that it empties at the same point.
+  if (process.env.FAKE_STEPS) marker('+PROXIMA_EVENTS_SUPPORTED');
+  const asks = process.env.FAKE_STEPS === 'ask' && process.env.PROXIMA_STEPS === '1';
+  if (asks) marker('+PROXIMA_STEPS_SUPPORTED');
+  let tooling = false, asking = null, taken = [];
   // The panel hands back the sha of a session it saved. Whether the engine has
   // it is what decides the context the ring may show, so a test can ask for the
   // restore to fail.
@@ -143,6 +149,29 @@ function fakeAgent() {
       return;
     }
     exitDelay = task.slowExit || 0;
+    if (task.tool) {
+      let left = task.rounds || 1;
+      const next = () => {
+        if (taken.length) fs.writeSync(prompts, 'TOOK ' + taken.join('\n') + '\n');
+        taken = [];
+        if (left--) return round();
+        pending = setTimeout(() => answer('Saved ' + task.reply), 300);
+      };
+      const round = () => {
+        process.stdout.write('\x1b]7770;run 1 bash\x07');
+        tooling = true;
+        pending = setTimeout(() => {
+          process.stdout.write('tool output\n\x1b]7770;done 1 b=12\x07');
+          tooling = false;
+          if (!asks) return next();
+          asking = next;
+          marker('+PROXIMA_STEP');
+        }, task.tool);
+      };
+      left--;
+      round();
+      return;
+    }
     // The context this turn filled, written the way the engine writes it: the
     // panel reads it as its own measurement of the chat.
     if (task.context) fs.writeSync(trace, '2026-11-25 12:00:00.003 prefill tool_round=0 transcript=' + task.context + '\n');
@@ -156,6 +185,7 @@ function fakeAgent() {
       if (char === '\x03') {
         // The turn stops where it is: the agent acknowledges and waits again.
         if (pending) { clearTimeout(pending); pending = null; }
+        tooling = false; asking = null; taken = []; buffer = '';
         marker('+PROXIMA_CANCEL_ACK');
         ready();
         continue;
@@ -164,7 +194,19 @@ function fakeAgent() {
       if (char === '\x1c') { marker(process.env.FAKE_NEW === 'fail' ? '+PROXIMA_NEW_FAILED' : '+PROXIMA_NEW'); ready(); continue; }
       // Submit and the approval answers are control bytes with no text in them.
       if (char === '\x1e' || char === '\x1f') fs.appendFileSync('smoke-answers.txt', char === '\x1f' ? 'y' : 'n');
+      if (char === '\x1d' && asking) {
+        const go = asking;
+        asking = null;
+        if (taken.length) marker('+DWARFSTAR_QUEUED');
+        go();
+        continue;
+      }
       if (char === '\x1d' || char === '\x1e' || char === '\x1f') continue;
+      if (char === '\n' && (tooling || asking)) {
+        taken.push(buffer); buffer = '';
+        if (tooling) marker('+DWARFSTAR_QUEUED');
+        continue;
+      }
       if (char === '\n') { const line = buffer; buffer = ''; handle(line); continue; }
       buffer += char;
     }
@@ -639,6 +681,94 @@ async function run() {
       await call('selectModel', 'deepseek');
       await waitReady('deepseek', timeout);
       record('Stopping the model says whether the session was saved');
+
+      {
+        // The messages written while the model works: theirs is the order, and
+        // the chat shows each one where the model gets it.
+        const users = async () => (await call('transcript', false)).filter(e => e.role === 'user').map(e => e.text);
+        const queued = async () => (await call('messageQueue')).map(item => item.text + (item.held ? ' (held)' : ''));
+        const last = (label, ...texts) => waitFor(label, timeout, async () => (await users()).slice(-texts.length).join('|') === texts.join('|'));
+        const work = (reply, more = {}) => call('prompt', JSON.stringify({ reply, tool: 700, ...more }));
+        process.env.FAKE_NEW = '1';
+        process.env.FAKE_STEPS = 'ask';
+        await call('restart');
+        await waitReady('deepseek', timeout);
+        clearLog();
+        await work('two rounds', { rounds: 2 });
+        for (const text of ['one', 'two', 'three', 'four']) await call('prompt', text);
+        const rows = await call('messageQueue');
+        assert.deepEqual(rows.map(item => item.text), ['one', 'two', 'three', 'four']);
+        await call('messageQueue', 'queueRemove', rows[2].id);
+        await call('messageQueue', 'queueEdit', rows[3].id);
+        assert.deepEqual(await queued(), ['one', 'two'], 'one deleted, one back in the box');
+        assert.equal((await users()).length, 1, 'the chat shows a message only when the model has it');
+        await waitReady('deepseek', timeout, () => assistantContains('Saved two rounds'));
+        assert.deepEqual((await users()).slice(1), ['one', 'two']);
+        assert.ok(promptLog().includes('TOOK Queued user message 1:\none\n\nQueued user message 2:\ntwo\n'), promptLog());
+        assert.ok(!/three|four/.test(promptLog()), 'the model never saw the others');
+        const flow = (await call('transcript', false)).slice(-4).map(e => [e.role, /done 1 /.test(e.text), /Saved/.test(e.text)]);
+        assert.deepEqual(flow, [['assistant', true, false], ['user', false, false], ['user', false, false], ['assistant', true, true]], 'after the tool of its round');
+        assert.deepEqual(await queued(), []);
+        // With no tool to come, the end of the turn is the moment.
+        const turnsBefore = (await call('status', false)).turns;
+        await call('prompt', JSON.stringify({ reply: 'no tools', slowReply: 500 }));
+        await call('prompt', 'after it');
+        await last('A turn of its own', 'after it');
+        await waitFor('Two turns', timeout, async () => (await call('status', false)).turns === turnsBefore + 2);
+        record('Queued messages reach the model after a tool, or at the end of the turn');
+
+        // The square stops the turn and holds the queue, also when the model goes.
+        await work('cut', { tool: 8000 });
+        await call('prompt', 'hold me');
+        await call('interrupt');
+        await waitReady('deepseek', timeout);
+        await delay(400);
+        assert.deepEqual([await queued(), (await users()).includes('hold me')], [['hold me (held)'], false]);
+        await call('prompt', JSON.stringify({ reply: 'something else', tool: 300 }));
+        await waitReady('deepseek', timeout, () => assistantContains('Saved something else'));
+        await call('stop');
+        assert.deepEqual(await queued(), ['hold me (held)'], 'it leaves only when asked');
+        await call('messageQueue', 'queueResume');
+        await last('The model starts for it', 'hold me');
+        await waitReady('deepseek', timeout);
+        assert.deepEqual(await queued(), []);
+        // One that cannot wait: the turn stops, it goes alone, the rest follows.
+        clearLog();
+        await work('never said', { tool: 8000 });
+        await call('prompt', 'later');
+        await call('prompt', 'hurry');
+        await call('messageQueue', 'queueNow', (await call('messageQueue'))[1].id);
+        await last('The hurried one, then the other', 'hurry', 'later');
+        await waitReady('deepseek', timeout);
+        assert.ok(!await assistantContains('Saved never said'));
+        assert.match(promptLog(), /\nhurry\nlater\n/);
+        record('A stop holds the queue, and a message can go before the others');
+
+        // A command waits for its turn, and what comes after it is for the new chat.
+        const chatBefore = (await call('status', false)).chatId;
+        await work('old chat');
+        await call('messageQueue', 'queueAdd', '/clear');
+        await call('messageQueue', 'queueAdd', 'fresh start');
+        await last('The first message of the new chat', 'fresh start');
+        assert.equal((await users()).length, 1);
+        assert.notEqual((await call('status', false)).chatId, chatBefore);
+        await waitReady('deepseek', timeout);
+        // An agent that does not ask has them when a tool starts.
+        process.env.FAKE_STEPS = 'old';
+        await call('restart');
+        await waitReady('deepseek', timeout);
+        clearLog();
+        await call('prompt', JSON.stringify({ reply: 'older agent', tool: 500, rounds: 2 }));
+        await delay(100);
+        await call('prompt', 'steer');
+        await waitReady('deepseek', timeout, () => assistantContains('Saved older agent'));
+        assert.deepEqual([(await users()).at(-1), /TOOK steer/.test(promptLog()), await queued()], ['steer', true, []]);
+        delete process.env.FAKE_STEPS;
+        delete process.env.FAKE_NEW;
+        await call('restart');
+        await waitReady('deepseek', timeout);
+        record('A command waits in the queue, and an older agent gets the queue too');
+      }
 
       // A delete while the model is still closing must not answer that Stop with
       // a new agent: the chat goes, and the model stays stopped.

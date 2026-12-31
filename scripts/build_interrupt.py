@@ -62,6 +62,7 @@ replace('            if (input.len != old_len) {', '''
                     worker_answer_web_approval(&worker, false, "interrupted");
                     approval_pending = false;
                 }
+                panel_step_deadline = 0;
                 agent_noninteractive_marker("+PROXIMA_CANCEL_ACK");
                 waiting_announced = false;
             } else {
@@ -114,7 +115,38 @@ replace('''                quiet_deadline = now_sec() + 0.200;
                 waiting_announced = false;
             }
             if (panel_submit_now && input.len > 0) quiet_deadline = now_sec();
+            else if (panel_submit_now) panel_step_deadline = 0; /* Nothing to add. */
             panel_submit_now = false;
+''')
+# The panel keeps the messages written during a turn, where their user can still
+# change them. After the tools of a round, where the agent empties its own queue,
+# it asks the panel for them: the answer is a prompt, or 0x1d alone for none.
+replace('''        struct pollfd pfd[2];
+        int nfds = 0;
+        int wake_idx = nfds;
+        pfd[nfds++] = (struct pollfd){.fd = worker.wake_fd[0], .events = POLLIN};
+        int stdin_idx = -1;
+        if (!one_shot && initialized && !stdin_eof) {''', '''        if (panel_step) {
+            double rem = panel_step_deadline - now_sec();
+            int step_ms = rem <= 0.0 ? 0 : (int)(rem * 1000.0) + 1;
+            if (timeout_ms < 0 || step_ms < timeout_ms) timeout_ms = step_ms;
+        }
+
+        struct pollfd pfd[2];
+        int nfds = 0;
+        int wake_idx = nfds;
+        pfd[nfds++] = (struct pollfd){.fd = worker.wake_fd[0], .events = POLLIN};
+        int stdin_idx = -1;
+        if (!one_shot && initialized && !stdin_eof) {''')
+replace('''        if (one_shot && one_shot_submitted && worker_is_idle(&worker)) break;
+''', '''        /* A panel that does not answer in time holds no turn: what it sends
+         * later waits in the queue for the next round. */
+        if (panel_step && (queue.len || stdin_eof || now_sec() >= panel_step_deadline)) {
+            panel_step = false;
+            worker_answer_queued_user_drain(&worker, agent_prompt_queue_take_all(&queue));
+        }
+
+        if (one_shot && one_shot_submitted && worker_is_idle(&worker)) break;
 ''')
 replace('    if (!strcmp(call->name, "read")) return agent_tool_read(w, call);',
         """    const char *panel_mode = getenv("PROXIMA_MODE");
@@ -211,6 +243,9 @@ replace('    bool one_shot_submitted = false;',
     bool panel_new_chat = false;
     bool panel_compact = false;
     int panel_compacting = -1; /* Tokens in the chat when its summary was asked for. */
+    const bool panel_steps = panel_sessions && getenv("PROXIMA_STEPS") != NULL;
+    bool panel_step = false; /* A round waits for the panel, until the deadline. */
+    double panel_step_deadline = 0;
     const char *approval_protocol = getenv("PROXIMA_APPROVALS");
     const bool structured_approvals = approval_protocol && !strcmp(approval_protocol, "1");
     if (panel_sessions) {
@@ -220,6 +255,7 @@ replace('    bool one_shot_submitted = false;',
         agent_noninteractive_marker("+PROXIMA_SUBMIT_SUPPORTED");
         agent_noninteractive_marker("+PROXIMA_NEW_SUPPORTED");
         agent_noninteractive_marker("+PROXIMA_ROUNDS_SUPPORTED");
+        if (panel_steps) agent_noninteractive_marker("+PROXIMA_STEPS_SUPPORTED");
         agent_panel_files_init(&worker);
     }
     bool one_shot_submitted = false;""")
@@ -283,6 +319,12 @@ replace('        if (worker_take_queued_user_drain_request(&worker)) {\n        
         }
 
         if (worker_take_queued_user_drain_request(&worker)) {
+            if (panel_steps && !queue.len && !stdin_eof && !worker_should_interrupt(&worker)) {
+                panel_step = true;
+                panel_step_deadline = now_sec() + 2.0;
+                agent_noninteractive_marker("+PROXIMA_STEP");
+                continue;
+            }
             char *queued = agent_prompt_queue_take_all(&queue);""")
 replace('                if (!worker_submit(&worker, prompt)) {',
         """                if (worker_submit(&worker, prompt)) {

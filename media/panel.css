@@ -529,6 +529,21 @@ label.menu-set { cursor: pointer; }
 #launch-progress .why { white-space: normal; }
 #launch-progress button { margin: 2px 0 2px 20px; min-height: 24px; border-radius: var(--radius-md); }
 body[data-quiet] #engine-dot { animation: none; }
+
+/* The queue sits on the upper edge of the box, narrower than it, as the pile
+   the box takes from. It appears and goes without moving: the model is working. */
+#queue { flex: none; margin: 4px 28px -4px; padding: 3px 4px 4px 10px; border: 1px solid var(--line); border-bottom: 0; border-radius: var(--radius-lg) var(--radius-lg) 0 0; background: color-mix(in srgb, var(--composer-surface) 55%, transparent); font-size: var(--text-sm); }
+.queue-head { display: flex; align-items: center; gap: 6px; min-height: 24px; padding-inline-end: 6px; color: var(--muted); white-space: nowrap; }
+.queue-head strong { flex: none; font-weight: 600; color: var(--vscode-foreground); }
+#queue-when { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#queue-resume { flex: none; margin-inline-start: auto; }
+#queue-list { list-style: none; margin: 0; padding: 0; max-height: 106px; overflow-y: auto; overscroll-behavior: contain; }
+#queue-list li { display: flex; align-items: center; gap: 1px; min-height: 26px; }
+#queue-list .queue-text { flex: 1; min-width: 0; margin-inline-end: 5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#queue-list li[data-held] .queue-text { color: var(--muted); }
+#queue-list .queue-files { flex: none; display: inline-flex; align-items: center; gap: 2px; margin-inline-end: 5px; color: var(--muted); font-size: var(--text-xs); }
+@media (max-width: 335px) { #queue { margin-inline: 18px; padding-inline-start: 8px; } }
+body.vscode-high-contrast #queue, body.vscode-high-contrast-light #queue { border-color: var(--vscode-contrastBorder); background: transparent; }
 .message details.thinking, .message details.tool { margin: 1px 0; }
 .message details.thinking > summary, .message details.tool > summary { cursor: pointer; color: var(--vscode-descriptionForeground); list-style-position: inside; }
 .message details.thinking .render-block { color: var(--vscode-descriptionForeground); }

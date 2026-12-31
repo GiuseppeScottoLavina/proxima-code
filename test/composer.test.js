@@ -255,11 +255,72 @@ test('a message for a model at work is queued, or interrupts it', { skip }, asyn
         assert.deepEqual(await posted(), [{ type: 'followUp', text: 'E i test', interrupt: true }]);
         await again(); await click('#interrupt-follow-up');
         assert.deepEqual(await posted(), [{ type: 'followUp', text: 'E i test', interrupt: true }]);
-        // An agent that cannot queue offers the one way it has.
-        await again(); await state({ ...busy, canQueue: false });
-        assert.deepEqual(await ways(), ['Interrompi e invia (↵)']);
-        await enter(false);
-        assert.deepEqual(await posted(), [{ type: 'followUp', text: 'E i test', interrupt: true }]);
+        // The queue is of the panel: an agent that cannot stop a turn has it too.
+        await again(); await state({ ...busy, canQueue: false, canCancel: false });
+        assert.deepEqual(await ways(), ['Accoda messaggio (↵)']);
+        await enter(true);
+        assert.deepEqual(await posted(), [{ type: 'followUp', text: 'E i test', interrupt: false }]);
+    });
+});
+
+const waiting = (id, text, more = {}) => ({ id, text, attached: 0, held: false, now: false, leaving: false, ...more });
+test('the queue shows each message with what can be done with it', { skip }, async () => {
+    for (const width of [240, 420]) await open(width, async ({ page, send, state, type, click, posted }) => {
+        const look = () => page.evaluate(`(() => { const box = document.getElementById('queue'), inside = document.querySelector('footer').getBoundingClientRect(), r = box.getBoundingClientRect();
+            return { shown: box.checkVisibility(), when: document.getElementById('queue-when').textContent, resume: document.getElementById('queue-resume').checkVisibility(), over: Math.abs(r.bottom - inside.top) < 1 && r.left >= inside.left && r.right <= inside.right,
+                rows: [...box.querySelectorAll('li')].map(li => [li.querySelector('.queue-text').textContent, ...[...li.querySelectorAll('button')].map(b => b.title + (b.disabled ? ' (no)' : ''))].join(' | ')),
+                small: [...box.querySelectorAll('button')].some(b => b.checkVisibility() && b.getBoundingClientRect().height < 24), wide: [...box.querySelectorAll('li')].some(li => li.scrollWidth > li.clientWidth) }; })()`);
+        assert.equal((await look()).shown, false, 'an empty queue takes no place');
+        await state(busy);
+        await send({ type: 'queue', items: [waiting(1, 'Aggiungi i test per il filtro del calendario'), waiting(2, 'schermata.png', { attached: 2 })] });
+        assert.deepEqual(await look(), { shown: true, when: 'parte dopo questo passo', resume: false, over: true, small: false, wide: false, rows: [
+            'Aggiungi i test per il filtro del calendario | Interrompi e invia subito | Modifica | Togli dalla coda', 'schermata.png | Interrompi e invia subito | Modifica | Togli dalla coda'] });
+        for (const act of ['queueNow', 'queueEdit', 'queueRemove']) await click('#queue-list li:last-child [data-act=' + act + ']');
+        assert.deepEqual(await posted(), [{ type: 'queueNow', id: 2 }, { type: 'queueEdit', id: 2 }, { type: 'queueRemove', id: 2 }]);
+        // The keyboard goes on from the message that took the place, then from the box.
+        await send({ type: 'queue', items: [waiting(1, 'Aggiungi i test')] });
+        assert.equal(await page.evaluate(`document.activeElement.closest('li').dataset.id + ' ' + document.activeElement.dataset.act`), '1 queueRemove');
+        await send({ type: 'queue', items: [waiting(1, 'Aggiungi i test', { leaving: true })] });
+        assert.deepEqual((await look()).rows, ['Aggiungi i test | Interrompi e invia subito (no) | Modifica (no) | Togli dalla coda (no)'], 'the model is taking it');
+        assert.equal(await page.evaluate('document.activeElement.id'), 'draft');
+        await send({ type: 'queue', items: [waiting(1, 'Aggiungi i test', { now: true })] });
+        assert.deepEqual([(await look()).when, (await look()).rows], ['parte appena il turno si ferma', ['Aggiungi i test | Modifica | Togli dalla coda']]);
+        // After a stop they wait for their user.
+        await state(ready);
+        await send({ type: 'queue', items: [waiting(1, 'Aggiungi i test', { held: true }), waiting(3, 'E il manuale', { held: true })] });
+        const held = await look();
+        assert.deepEqual([held.when, held.resume, held.rows[0]], ['in pausa', true, 'Aggiungi i test | Invia subito | Modifica | Togli dalla coda']);
+        await click('#queue-resume');
+        assert.deepEqual(await posted(), [{ type: 'queueResume' }]);
+        await send({ type: 'queue', items: [] });
+        assert.equal((await look()).shown, false);
+    });
+});
+
+test('a message of the queue goes back to the box, with the up arrow too', { skip }, async () => {
+    await open(420, async ({ page, send, state, type, posted }) => {
+        const box = () => page.evaluate(`({ text: document.getElementById('draft').value, at: document.getElementById('draft').selectionStart, files: [...document.querySelectorAll('#attachments .chip-remove')].length })`);
+        await state(busy);
+        await send({ type: 'promptHistory', items: ['Il primo messaggio'] });
+        await send({ type: 'queue', items: [waiting(1, 'Uno'), waiting(2, 'Due'), waiting(3, 'Tre', { leaving: true })] });
+        await type(''); await page.key('ArrowUp');
+        assert.deepEqual(await posted(), [{ type: 'queueEdit', id: 2 }], 'the last one that can still change');
+        await send({ type: 'queueEdit', text: 'Due', items: [{ path: '/tmp/a.png', name: 'a.png', image: true, uri: '', copy: true, size: 900 }] });
+        assert.deepEqual(await box(), { text: 'Due', at: 3, files: 1 });
+        await page.key('Enter');
+        const sent = await posted();
+        assert.equal(sent.length, 1);
+        assert.match(sent[0].text, /^Due\n\nAttached copies:[^]*"\/tmp\/a\.png"$/, 'the file goes with it again');
+        await send({ type: 'sent', text: sent[0].text });
+        assert.deepEqual(await box(), { text: '', at: 0, files: 0 });
+        // What was being written is not lost, and a sent queue does not touch it.
+        await type('Una bozza');
+        await send({ type: 'queueEdit', text: 'Uno', items: [] });
+        assert.deepEqual(await box(), { text: 'Uno\n\nUna bozza', at: 3, files: 0 });
+        // Without a queue the arrow brings back the prompts already sent.
+        await type(''); await send({ type: 'queue', items: [] }); await posted();
+        await page.key('ArrowUp');
+        assert.deepEqual([(await box()).text, await posted()], ['Il primo messaggio', []]);
     });
 });
 
