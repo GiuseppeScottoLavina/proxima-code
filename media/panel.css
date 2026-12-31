@@ -611,8 +611,6 @@ button.icon:hover:enabled { background: var(--hover); color: var(--vscode-foregr
 #turn-actions small { color: var(--muted); }
 
 
-.empty-start { display: inline-flex; align-items: center; gap: 8px; min-height: 34px; margin-top: 4px; padding: 0 16px; border-radius: var(--radius-xl); font-size: var(--text-md); font-weight: 500; letter-spacing: 0; }
-.empty-start::before { content: ""; width: 13px; height: 13px; background: var(--nova-fire, currentColor); clip-path: var(--nova-star, polygon(15% 5%, 95% 50%, 15% 95%)); }
 /* While a model loads the stars light with the stages of the engine. */
 .load-status { display: grid; justify-items: center; gap: 3px; margin-top: -8px; font-size: var(--text-md); font-weight: 400; letter-spacing: 0; }
 .load-facts { min-height: 1.48em; color: var(--muted); font-size: var(--text-sm); font-variant-numeric: tabular-nums; }
@@ -639,6 +637,7 @@ button.icon:hover:enabled { background: var(--hover); color: var(--vscode-foregr
 .message details.thinking, .message details.tool { min-width: 0; overflow-wrap: anywhere; }
 
 .empty-hero{display:flex;flex-direction:column;align-items:center;gap:14px}
+.empty-hint{margin:-6px 0 0;max-width:34ch;color:var(--vscode-descriptionForeground);font-size:var(--text-md);font-weight:400;letter-spacing:0;line-height:1.45;text-wrap:balance}
 .brand-mark{width:52px;height:52px;overflow:visible;filter:drop-shadow(0 0 10px rgba(255,110,64,.35))}
 .brand-mark stop:nth-child(1){stop-color:#ffd9bd}.brand-mark stop:nth-child(2){stop-color:#ff8a50}.brand-mark stop:nth-child(3){stop-color:#c2386a}
 .brand-star{fill:#ffc08a}.brand-planet{fill:#a9d2ff}
@@ -668,7 +667,6 @@ body.vscode-light .brand-star{fill:#ef5a36}body.vscode-light .brand-planet{fill:
 .stat.warn { color: var(--vscode-editorWarning-foreground); }
 .stat.warn .glyph { opacity: 1; }
 .spinner { width: 9px; height: 9px; flex: none; border: 1.6px solid var(--vscode-panel-border); border-top-color: var(--vscode-progressBar-background); border-radius: 50%; animation: agent-spin .8s linear infinite; }
-.dot { width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--vscode-testing-iconPassed, #73c991); }
 .spark svg { display: block; overflow: visible; }
 .spark polyline { fill: none; stroke: var(--vscode-charts-blue, #4daafc); stroke-width: 1.3; stroke-linejoin: round; }
 .spark circle { fill: var(--vscode-charts-blue, #4daafc); }

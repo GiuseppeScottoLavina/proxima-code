@@ -7,6 +7,7 @@
 - The box where you write keeps its place and its look, and has a button for the commands and the reasoning effort beside the model's name.
 - The mode, the model and the context gauge open a menu over the box, which says what each choice allows or costs. Reasoning effort, MTP and Qwen's images are there, with the writing speed of each model measured on your Mac.
 - The button beside the model starts it and, once it is loaded, stops it and frees its memory. While a turn runs it gives way to ■, which interrupts the turn, so only one of the two is in the row.
+- Each action has one place on the screen. An empty chat says that a message starts the model, in place of a second start button. **Clear chat** left the **…** menu: it did what **New chat** does, and `/clear` still works. **Restart** is there while a model is loaded, and the state of the model has one light, beside its name.
 - In a narrow panel the row under the text gives up one thing at a time, and never cuts a name in half.
 - Send starts a stopped model and sends the message when it is ready.
 - Shift+Tab goes through Read, Plan and Edit. During a turn Enter queues the message and Cmd+Enter interrupts the turn.

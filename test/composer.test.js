@@ -126,7 +126,7 @@ test('the model menu says what a change costs and asks for exactly that', { skip
         const foot = () => page.evaluate(`[document.querySelector('#model-menu .menu-foot > span')?.textContent || '', ...[...document.querySelectorAll('#model-menu .menu-foot button')].map(b => b.dataset.key)].join(' | ')`);
         await click('#model-chip');
         assert.match(await page.evaluate(`document.querySelector('#model-menu [data-key=mistral]').textContent`), /128K · immaginicirca 40 tok\/s/);
-        assert.equal(await foot(), ' | all | stop');
+        assert.equal(await foot(), ' | all', 'stopping has its button beside the model');
         // Reasoning is fixed when a chat begins.
         await click('#model-menu [data-key=effort-2]');
         assert.equal(await foot(), 'Una chat tiene il ragionamento con cui è iniziata. | later | fresh');
@@ -219,6 +219,24 @@ test('one button starts the model and turns it off, and leaves a running turn to
         assert.deepEqual(await shown(), ['Ferma il modello', 'Interrompi esecuzione (off)']);
         await state({ ...ready, phase: 'terminal' });
         assert.deepEqual(await shown(), ['Ferma il modello']);
+    });
+});
+
+test('an empty chat has one button that starts the model, and the options offer what applies', { skip }, async () => {
+    await open(420, async ({ page, send, state }) => {
+        const options = () => page.evaluate(`[...document.querySelectorAll('#tools .menu-group button')].filter(b => !b.hidden).map(b => b.id)`);
+        const lights = () => page.evaluate(`document.querySelectorAll('#turn-stats .dot, #engine-dot').length`);
+        const both = ['stop', 'restart'], has = list => both.filter(id => list.includes(id));
+        assert.deepEqual(has(await options()), both);
+        assert.equal((await options()).includes('clear'), false, 'New chat does the same');
+        assert.equal(await lights(), 1);
+        await send({ type: 'sync', model: 'mistral', setup: { agent: true, models: {} }, state: { ...ready, phase: 'stopped' }, messages: [], changes: [], profiles });
+        assert.deepEqual(has(await options()), [], 'there is nothing to stop or restart');
+        assert.deepEqual(await page.evaluate(`[document.querySelectorAll('#empty button').length, document.querySelector('.empty-hint').textContent, document.getElementById('power').getAttribute('aria-label')]`),
+            [0, 'Scrivi e invia: Mistral 5 Nano parte da solo.', 'Avvia modello']);
+        await state({ ...ready, phase: 'loading' });
+        assert.deepEqual(has(await options()), both);
+        assert.equal(await page.evaluate(`!!document.querySelector('.empty-hint')`), false);
     });
 });
 

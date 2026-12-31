@@ -97,13 +97,13 @@ test('finished steps stay readable while the agent writes', { skip }, async () =
     });
 });
 
-test('the empty chat walks through the setup and then offers to start', { skip }, async () => {
+test('the empty chat walks through the setup and then says how to start', { skip }, async () => {
     await withPage({ language: 'it', theme: 'dark', width: 280, height: 700 }, async page => {
         await page.waitFor('the chat', '!!document.querySelector("article[data-message]")');
         const sync = { type: 'sync', model: 'deepseek', state: { phase: 'stopped' }, messages: [], changes: [] };
         const look = () => page.evaluate(`(() => { const e = document.getElementById('empty'); return {
             steps: [...e.querySelectorAll('.setup-step')].map(n => n.dataset.state),
-            primary: [...e.querySelectorAll('button.primary')].map(n => n.textContent),
+            primary: [...e.querySelectorAll('button.primary, .empty-hint')].map(n => n.textContent),
             draft: document.getElementById('draft').placeholder, wide: e.scrollWidth <= e.clientWidth }; })()`);
         await send(page, { ...sync, setup: { agent: false, models: { deepseek: false } } });
         assert.deepEqual(await look(), { steps: ['now', 'todo', 'todo'], primary: ['Per iniziare'], draft: 'Completa la configurazione per iniziare una chat', wide: true });
@@ -113,7 +113,7 @@ test('the empty chat walks through the setup and then offers to start', { skip }
         assert.deepEqual((await look()).steps, ['done', 'now', 'todo']);
         assert.deepEqual((await look()).primary, ['Scegli il file del modello']);
         await send(page, { type: 'setup', setup: { agent: true, models: { deepseek: true } } });
-        assert.deepEqual(await look(), { steps: [], primary: ['Avvia DeepSeek V4 Flash'], draft: 'Chiedi a Proxima…', wide: true });
+        assert.deepEqual(await look(), { steps: [], primary: ['Scrivi e invia: DeepSeek V4 Flash parte da solo.'], draft: 'Chiedi a Proxima…', wide: true });
         await send(page, { type: 'state', state: { phase: 'ready', model: 'deepseek' } });
         assert.deepEqual((await look()).primary, []);
     });
@@ -187,16 +187,16 @@ test('a chat that is read again says why, how far it is and offers a new one', {
 test('a label in full view has no tooltip, and the main button has the colours of the panel', { skip }, async () => {
     await withPage({ language: 'en', theme: 'dark', width: 400, height: 700 }, async page => {
         await page.waitFor('the chat', '!!document.querySelector("article[data-message]")');
-        await send(page, { type: 'sync', model: 'deepseek', setup: { agent: true, models: {} }, state: { phase: 'stopped' }, messages: [], changes: [] });
+        await send(page, { type: 'sync', model: 'deepseek', setup: { agent: true, models: { deepseek: false } }, state: { phase: 'stopped' }, messages: [], changes: [] });
         const hover = async selector => {
             const at = await page.evaluate('(() => { const r = document.querySelector("' + selector + '").getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()');
             await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...at });
             await new Promise(done => setTimeout(done, 900));
             return page.evaluate('!document.getElementById("hover-tip").hidden');
         };
-        assert.equal(await hover('.empty-start'), false);
+        assert.equal(await hover('.setup-actions .primary'), false);
         assert.equal(await hover('#tune'), true, 'an icon still says its name');
-        const start = 'getComputedStyle(document.querySelector(".empty-start"))';
+        const start = 'getComputedStyle(document.querySelector(".setup-actions .primary"))';
         assert.match(await page.evaluate(start + '.backgroundImage'), /gradient/);
         await page.evaluate('document.body.classList.add("vscode-high-contrast")');
         assert.equal(await page.evaluate(start + '.backgroundImage'), 'none');

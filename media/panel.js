@@ -872,7 +872,7 @@
             else if (m?.stage==='prefill' && m.prefillTps>0) chips.push(chip('zap', pair(decimal(m.prefillTps), unit('tok/s')), t('Prefill ') + decimal(m.prefillTps) + ' tok/s' + '\n' + details.join('\n')));
         } else if (!busy && state.phase==='ready') {
             const ready = el('span','stat');
-            ready.append(el('span','dot ok'), t('Ready'));
+            ready.append(t('Ready'));
             ready.dataset.tip = [t('Ready') + (names[state.model] ? ' · ' + names[state.model] : ''), ...details, systemSummary()].filter(Boolean).join('\n');
             chips.push(ready);
             const sum = activity?.summary;
@@ -1124,7 +1124,7 @@
         renderUsage();
         const loadingModel=requestedModel || (state.phase==='loading' && state.model);
         renderProgress();
-        $('stop').hidden = !requestedModel && !active() && state.phase !== 'terminal';
+        $('stop').hidden = $('restart').hidden = !requestedModel && !active() && state.phase !== 'terminal';
         const runningTurn=state.phase==='busy' || sentDraft!==null;
         languageSelector.disabled = runningTurn || !!state.pending || !!loadingModel ||
             state.phase==='stopping' || $('voice').getAttribute('aria-pressed')==='true';
@@ -1246,8 +1246,11 @@
                 hero.append(status);
             }
             if (quiet) {
-                const start = button(t('Start ') + names[model], true, () => requestStart(model));
-                start.classList.add('empty-start'); hero.append(start);
+                // Starting has its button beside the model: here it is enough to say
+                // that nobody has to press it.
+                const hint = el('p','empty-hint');
+                hint.textContent = t('Write and send: ') + names[model] + t(' starts by itself.');
+                hero.append(hint);
             }
             empty.replaceChildren(hero);
             if (loading) renderProgress();
@@ -3366,7 +3369,7 @@
             menuButton('fresh', t('New chat now'), () => commit('fresh'), {kind:'main', disabled:working}));
         else if (Object.keys(running).length) foot = menuFoot(restartText(model), later, menuButton('apply', t('Apply now'), () => commit('apply'), {kind:'main', disabled:working}));
         else if (unsaved) foot = menuFoot('', all, later);
-        else foot = menuFoot('', all, menuButton('stop', t('Stop model'), () => { closeMenu(true); post('stop'); }));
+        else foot = menuFoot('', all);
         const line = settings.length && el('div','menu-line');
         fill($('model-menu'), radios(t('Model'), rows), line, ...settings, foot);
     }
@@ -3560,7 +3563,7 @@
     // host cuts the list where the message runs out of place and says so.
     button('files', () => post('files', { room: Math.max(0, PER_MESSAGE - attachments.length) }));
     button('native', () => post('native',{model:chipModel()}));
-    for (const id of ['attach','logs','status','clear','stop','restart']) button(id, () => post(id));
+    for (const id of ['attach','logs','status','stop','restart']) button(id, () => post(id));
 
     // Pasting and dropping. A screenshot from the clipboard has no path the
     // webview could know, so its bytes go to the host and the saved path comes

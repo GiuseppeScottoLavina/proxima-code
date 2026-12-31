@@ -1860,7 +1860,6 @@ function activate(context) {
                 case 'configure': case 'walkthrough': await actions[m.type]();break;
                 case 'diff': await showChanges(m.path);break;
                 case 'logs': actions.logs();break;
-                case 'clear': await queue(()=>handleInput('/clear'));break;
                 case 'attach': {const ed=vscode.window.activeTextEditor;await attach(Boolean(ed && !ed.selection.isEmpty));break;}
                 case 'interrupt': interruptTurn();break;
                 case 'stop': case 'restart': await actions[m.type]();break;

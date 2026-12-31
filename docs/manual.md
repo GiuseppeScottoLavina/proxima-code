@@ -94,7 +94,7 @@ Proxima reads a short instruction file from the project root and sends it with e
 | **… → Choose model file** | Pick the profile's GGUF file with a file picker; start the model again to use it |
 | Dot before the model name | Grey stopped, blue loading, green ready, yellow under memory pressure, throttled or hot |
 
-The **…** menu (**Session options**) shows the model's state as its title; hover it for the project folder. Its actions go from what a session uses most to what it needs once: **Chat** (search, attach, rewind, export, clear), **Model** (stop, restart, choose the file, new native terminal), **Preferences** (language) and **Diagnostics** (status, the diagnostics log, check setup). In a panel of usual height it fits without scrolling.
+The **…** menu (**Session options**) shows the model's state as its title; hover it for the project folder. Its actions go from what a session uses most to what it needs once: **Chat** (search, attach, rewind, export), **Model** (stop and restart while one is loaded, choose the file, new native terminal), **Preferences** (language) and **Diagnostics** (status, the diagnostics log, check setup). In a panel of usual height it fits without scrolling.
 
 The editor command **Attach Selection to Chat** inserts the active selection. A `@` reference is included in the prompt for the agent to read on demand. The search respects VS Code file exclusions and uses a bounded project index.
 

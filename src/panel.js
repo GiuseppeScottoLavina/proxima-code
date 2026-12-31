@@ -45,14 +45,14 @@ function panelHtml(vscode, webview, mediaUri, language = 'en', preference = 'aut
                 <button id="tools-close" type="button" aria-label="${attribute(t("Close"))}">${closeIcon}</button>
             </div>
             <!-- The groups go from what a session uses most to what it needs
-                 once; inside a group, what undoes or empties comes last. -->
+                 once. Stop is here too, far from the button beside the model:
+                 it is the way to turn off one that is in the middle of a turn. -->
             <div class="menu-group">
                 <div class="menu-header">${attribute(t("Chat"))}</div>
                 <button id="search-chat" type="button">${attribute(t('Search chat'))}</button>
                 <button id="attach" title="${attribute(t("Insert the active file or selection"))}">${attribute(t("Attach from editor"))}</button>
                 <button id="rewind" type="button" title="${attribute(t("Take the files back to the start of any turn in this chat"))}">${attribute(t("Rewind"))}</button>
                 <button id="export-chat" type="button" title="${attribute(t("Save this chat as a Markdown file"))}">${attribute(t("Export chat"))}</button>
-                <button id="clear" type="button" title="${attribute(t("Empty this chat and start the model again"))}">${attribute(t("Clear chat"))}</button>
             </div>
             <div class="menu-group">
                 <div class="menu-header">${attribute(t("Model"))}</div>
