@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 1.6.0
 
 **This version closes two ways out of the sandbox of Edit mode.** The agent could write a command in the Git configuration of the project, and Proxima or VS Code would run it outside the sandbox; and it could open an application, which macOS starts outside the sandbox. Update as soon as you can.
 
