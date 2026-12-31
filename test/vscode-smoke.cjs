@@ -736,13 +736,21 @@ async function run() {
         clearLog();
         await work('never said', { tool: 8000 });
         await call('prompt', 'later');
-        await call('prompt', 'hurry');
-        await call('messageQueue', 'queueNow', (await call('messageQueue'))[1].id);
+        await call('messageQueue', 'queueAdd', 'hurry', true);
         await last('The hurried one, then the other', 'hurry', 'later');
         await waitReady('deepseek', timeout);
         assert.ok(!await assistantContains('Saved never said'));
         assert.match(promptLog(), /\nhurry\nlater\n/);
-        record('A stop holds the queue, and a message can go before the others');
+        // All of them now: the turn stops, and they are one prompt.
+        clearLog();
+        await work('cut again', { tool: 8000 });
+        for (const text of ['this', 'and that']) await call('prompt', text);
+        await call('messageQueue', 'queueNow');
+        await last('Both at once', 'this', 'and that');
+        await waitReady('deepseek', timeout);
+        assert.ok(!await assistantContains('Saved cut again'));
+        assert.ok(promptLog().includes('Queued user message 1:\nthis\n\nQueued user message 2:\nand that\n'), promptLog());
+        record('A stop holds the queue, and messages can go before the turn is over');
 
         // A command waits for its turn, and what comes after it is for the new chat.
         const chatBefore = (await call('status', false)).chatId;

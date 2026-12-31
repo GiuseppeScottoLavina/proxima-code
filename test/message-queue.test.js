@@ -43,16 +43,22 @@ test('a message taken back to be edited returns to its place', () => {
     assert.equal(line.remove(99), false);
 });
 
-test('one that cannot wait goes first, and alone', () => {
+test('one that cannot wait goes first, and without the others', () => {
     const line = queue('one', 'two');
     line.add('now', true);
+    assert.deepEqual(line.texts(), ['now', 'one', 'two']);
     assert.deepEqual(texts(line.next()), ['now']);
-    line.first(line.items[2].id);
-    assert.deepEqual(line.texts(), ['two', 'now', 'one']);
     line.leave(line.next());
-    assert.equal(line.first(line.items[0].id), undefined, 'the model is taking it');
-    assert.equal(line.take(line.items[0].id), undefined);
+    assert.equal(line.take(line.items[0].id), undefined, 'the model is taking it');
     assert.equal(line.remove(line.items[0].id), false);
+    line.left();
+    // All of them at once: one prompt, up to a command.
+    assert.equal(line.hurry(), true);
+    assert.deepEqual(texts(line.next()), ['one', 'two']);
+    line.add('/clear'); line.add('three');
+    assert.deepEqual(texts(line.next()), ['one', 'two'], 'what is written later does not join them');
+    line.hold();
+    assert.deepEqual([line.hurry(), line.next(true)], [false, []], 'a paused one leaves only when resumed');
 });
 
 test('a stop holds what waits: it leaves when its user says so', () => {
@@ -66,10 +72,8 @@ test('a stop holds what waits: it leaves when its user says so', () => {
     line.add('four');
     assert.deepEqual(texts(line.next()), ['four'], 'a message written after the stop goes as usual');
     line.left();
-    line.first(line.items[1].id);
-    assert.deepEqual(texts(line.next()), ['two']);
     line.resume();
-    assert.deepEqual(line.items.map(item => item.held), [false, false, false, false]);
+    assert.deepEqual(line.items.map(item => [item.held, item.now]), Array(4).fill([false, false]));
 });
 
 test('the queue of an earlier session comes back held, and says when it changes', () => {
@@ -83,9 +87,10 @@ test('the queue of an earlier session comes back held, and says when it changes'
     assert.equal(changes, 3);
 });
 
-test('a row shows enough to recognize a message', () => {
+test('the chat gets the start of a message, and its files', () => {
     const line = queue('Look at\n  this', 'x'.repeat(900),
         'Attached images (open each one with view_image before answering):\n"/tmp/one.png"\n\nAttached local files (read from disk):\n"/tmp/two.txt"');
-    assert.deepEqual(line.view().map(({ text, attached }) => [text.slice(0, 20), text.length, attached]),
-        [['Look at this', 12, 0], ['x'.repeat(20), 240, 0], ['one.png', 7, 2]]);
+    assert.deepEqual(line.view().map(({ text, images, files }) => [text.slice(0, 20), text.length, images, files]),
+        [['Look at\n  this', 14, [], []], ['x'.repeat(20), 600, [], []], ['', 0, ['/tmp/one.png'], ['/tmp/two.txt']]]);
+    assert.deepEqual(line.view(names => names.length).at(-1).images, 1, 'what the panel needs of a file');
 });

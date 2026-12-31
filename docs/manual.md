@@ -110,15 +110,17 @@ Send works with the model stopped too: it starts the model and sends the message
 
 ### Messages written during a turn
 
-While the model works, Enter puts the message in the queue: a list on the upper edge of the box, in the order you wrote it. It is still yours there, and the model has not seen it.
+While the model works, Enter puts the message in the queue. It is already at the end of the chat, with a dashed edge and the word **Queued** beside it: it is still yours, and the model has not seen it. Put the pointer on it, or reach it with Tab, and the word gives its place to the buttons.
 
-- **✎** takes a message back to the box, with its attachments. When you queue it again it returns to its place. With an empty box, ↑ takes back the last one.
-- **✕** deletes it. If that was a mistake, ↑ finds it among the prompts you sent.
-- **⚡** interrupts the turn and sends that message alone; the others follow.
+- **Edit** takes a message back to the box, with its attachments. When you queue it again it returns to its place. With an empty box, ↑ takes back the last one.
+- **Remove from the queue** deletes it. If that was a mistake, ↑ finds it among the prompts you sent.
+- The arrow, beside the last message, interrupts the turn and sends everything that waits. To send one message before the others, write it and press `Cmd+Enter`.
 
-The queue leaves together at the first useful moment: after the tools the model is using, before it goes on, or when the turn ends. The chat shows each message at the point where the model got it. A command such as `/clear` waits for the end of the turn and runs alone, so what you queue after it is for the new chat.
+If you scroll up while the model works, **Back to activity** says how many messages are queued.
 
-**■** stops the queue with the turn. So do stopping the model, an error, opening another chat and closing VS Code. The messages stay in the list, **paused**, until you press **Resume** or **⚡** on one of them, which also start the model if it is off. A message you write after the stop is not paused.
+The queue leaves together at the first useful moment: after the tools the model is using, before it goes on, or when the turn ends. A message then loses its dashed edge and stays in the chat at the point where the model got it. A command such as `/clear` waits for the end of the turn and runs alone, so what you queue after it is for the new chat.
+
+**■** stops the queue with the turn. So do stopping the model, an error, opening another chat and closing VS Code. The messages stay in the chat, **Paused**, until you press **Resume** under them, which also starts the model if it is off. A message you write after the stop is not paused.
 
 With an agent built before this version, the queue leaves when a tool starts instead, once for each turn, and an interruption just after that can lose it. With the stock agent it leaves when the turn ends.
 

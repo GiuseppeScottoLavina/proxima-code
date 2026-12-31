@@ -132,6 +132,15 @@
         tile.append(open);
         return tile;
     }
+    /** The files of a message, above its bubble. */
+    function messageFiles(entries) {
+        const row = el('div', 'message-files');
+        row.dataset.count = entries.length;
+        row.setAttribute('role', 'group');
+        row.setAttribute('aria-label', t('Attachments'));
+        row.append(...entries.map(entry => fileTile(entry, () => entries)));
+        return row;
+    }
     // The picture, as large as the panel allows. It grows out of the square it
     // was opened from; the arrows go through the pictures of the same message.
     function showPicture(pictures, item, from) {
@@ -637,8 +646,7 @@
         stop: 'M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M9.5 9.5h5v5h-5z',
         unlock: 'M6 11h12a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-7a1 1 0 0 1 1-1z M8 11V8a4 4 0 0 1 7.7-1.5',
         down: 'M6 9l6 6 6-6',
-        cross: 'M6.5 6.5l11 11 M17.5 6.5l-11 11',
-        clip: 'M19.5 11.5l-7.6 7.6a4.6 4.6 0 0 1-6.5-6.5l8-8a3 3 0 0 1 4.3 4.3l-8 8a1.5 1.5 0 0 1-2.1-2.1l7.2-7.2',
+        up: 'M12 19V5 M5.5 11.5 12 5l6.5 6.5',
         shield: 'M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z',
         fold: 'M4 12h16 M12 3v5.5 M9.5 6l2.5 2.5L14.5 6 M12 21v-5.5 M9.5 18l2.5-2.5 2.5 2.5'
     };
@@ -2718,16 +2726,12 @@
             // Above the bubble, not in it: the bubble stays in view over its
             // reply and is capped, and the files would be cut with it. Here all
             // of them are in sight, and they scroll away with the chat.
-            const row = record.fileRow = el('div', 'message-files');
             const entries = [['images', true], ['files', false]].flatMap(([list, image]) => (item[list] || []).map(entry => {
                 const path = typeof entry === 'string' ? entry : entry.path;
                 return { path, name: baseName(path), image, uri: typeof entry === 'string' ? '' : entry.uri || '' };
             }));
-            row.dataset.count = entries.length;
-            row.setAttribute('role', 'group');
-            row.setAttribute('aria-label', t('Attachments'));
-            row.append(...entries.map(entry => fileTile(entry, () => entries)));
-            record.article.before(row);
+            record.fileRow = messageFiles(entries);
+            record.article.before(record.fileRow);
             // A message made only of files has no bubble to show.
             record.article.classList.toggle('bare', !shown.trim());
         }
@@ -2949,60 +2953,69 @@
         outgoing = [sentDraft, attachmentBlock()].filter(Boolean).join('\n\n');
         post(followUp?'followUp':'send', {text:outgoing,interrupt:followUp==='interrupt'});
     }
-    /** The rows over the box: what waits for the model, and what can be done with it. */
+    /**
+     * The messages that wait for the model, already in the chat and in the shape
+     * they will have in it. What can be done with one is beside it, in the place
+     * of the word that says it waits.
+     */
     let drawnQueue = '';
     function drawQueue() {
-        const box = $('queue'), held = queued.filter(item => item.held).length;
-        const busy = state.phase==='busy', now = queued.some(item => item.now);
-        // A turn stops for a message only when it can: otherwise the row has no such button.
-        const sendable = busy ? state.canCancel && !state.compacting : ['ready','stopped','error'].includes(state.phase);
-        const key = JSON.stringify([queued, busy, sendable]);
+        const box = $('queue'), list = $('queue-list'), waiting = queued.filter(item => !item.held && !item.leaving);
+        // A turn stops for a message only when it can: otherwise there is no such button.
+        const last = state.phase==='busy' && state.canCancel && !state.compacting && !waiting.some(item => item.now) ? waiting.at(-1) : undefined;
+        const key = JSON.stringify([queued, last?.id]);
         if (key===drawnQueue) return;
-        const atEnd = nearEnd(), first = box.hidden;
-        const focus = box.contains(document.activeElement) ? document.activeElement : null;
-        const row = focus?.closest('li'), at = row ? [...$('queue-list').children].indexOf(row) : -1, act = focus?.dataset.act, id = row?.dataset.id;
         drawnQueue = key;
-        box.hidden = !queued.length;
-        $('queue-when').textContent = !held ? now ? t('leaves when the turn stops') : busy ? t('leaves after this step') : ''
-            : held===queued.length ? t('paused') : held + ' ' + t('paused');
-        $('queue-when').title = held ? '' : t('The model gets these messages after the tool it is using, or when the turn is over. Until then you can change them.');
-        $('queue-resume').hidden = !held;
-        $('queue-list').replaceChildren(...queued.map(item => {
-            const line = el('li'), text = el('span','queue-text');
+        const focus = list.contains(document.activeElement) ? document.activeElement : null;
+        const row = focus?.closest('li'), at = row ? [...list.children].indexOf(row) : -1, act = focus?.dataset.act, id = row?.dataset.id;
+        const words = queued.map(item => item.held ? '' : item.now || item.leaving ? t('Sending…') : t('Queued'));
+        list.replaceChildren(...queued.map((item, index) => {
+            const line = el('li'), row = el('div','queue-row'), side = el('div','queue-side');
             line.dataset.id = String(item.id);
-            if (item.held) line.dataset.held = 'true';
-            text.textContent = text.title = item.text;
-            line.append(text);
-            if (item.attached) {
-                const files = el('span','queue-files');
-                files.innerHTML = glyph('clip');
-                files.append(String(item.attached));
-                files.title = item.attached + ' ' + t(item.attached===1 ? 'attachment' : 'attachments');
-                line.append(files);
+            const files = [...(item.images || []).map(file => ({...file, image:true})), ...(item.files || []).map(file => ({...file, image:false}))]
+                .map(file => ({...file, name:baseName(file.path)}));
+            if (files.length) line.append(messageFiles(files));
+            if (item.text) {
+                const text = el('div','queue-text'), lines = el('div');
+                lines.textContent = item.text;
+                if (item.text.length>120) text.title = item.text;
+                text.append(lines);
+                row.append(text);
             }
-            const action = (act, icon, label) => {
-                const button = el('button','icon');
-                button.type = 'button'; button.dataset.act = act; button.innerHTML = glyph(icon);
-                button.title = label; button.disabled = item.leaving;
-                button.setAttribute('aria-label', label + ': ' + item.text.slice(0,60));
-                button.onclick = () => {
-                    if (act==='queueRemove') announce(t('Message removed from the queue'));
-                    post(act,{id:item.id});
+            // One word for the messages in the same state, by the last of them.
+            const word = el('span','queue-word');
+            word.textContent = words[index]===words[index + 1] ? '' : words[index];
+            side.append(word);
+            if (!item.leaving) {
+                const about = ': ' + (item.text || files[0]?.name || '').slice(0,60), actions = el('div','queue-actions');
+                const action = (act, icon, label) => {
+                    const button = el('button','icon');
+                    button.type = 'button'; button.dataset.act = act; button.innerHTML = glyph(icon);
+                    button.title = label; button.setAttribute('aria-label', label + (act==='queueNow' ? '' : about));
+                    button.onclick = () => {
+                        if (act==='queueRemove') announce(t('Message removed from the queue'));
+                        post(act,act==='queueNow' ? {} : {id:item.id});
+                    };
+                    actions.append(button);
                 };
-                line.append(button);
-            };
-            if (sendable && !item.now) action('queueNow', 'zap', busy ? t('Interrupt and send now') : t('Send now'));
-            action('queueEdit', 'edit', t('Edit'));
-            action('queueRemove', 'cross', t('Remove from the queue'));
+                action('queueRemove', 'trash', t('Remove from the queue'));
+                action('queueEdit', 'edit', t('Edit'));
+                if (item===last) action('queueNow', 'up', waiting.length>1 ? t('Interrupt and send all now') : t('Interrupt and send now'));
+                side.append(actions);
+            }
+            row.append(side);
+            line.append(row);
             return line;
         }));
+        box.hidden = !queued.length;
+        $('queue-held').hidden = !queued.some(item => item.held);
+        $('return-queued').textContent = queued.length ? '· ' + queued.length + ' ' + t('queued') : '';
         // The keyboard stays on the message it was on, or on the one that took its place.
         if (focus) {
-            const rows = [...$('queue-list').children], next = rows.find(line => line.dataset.id===id) || rows[Math.min(at, rows.length - 1)];
-            (next?.querySelector('[data-act="'+act+'"]:enabled') || (!$('queue-resume').hidden && focus.id==='queue-resume' ? focus : draft)).focus({preventScroll:true});
+            const rows = [...list.children], next = rows.find(line => line.dataset.id===id) || rows[Math.min(at, rows.length - 1)];
+            (next?.querySelector('[data-act="'+act+'"]') || draft).focus({preventScroll:true});
         }
-        if (first !== box.hidden) fitRow();
-        if (atEnd) requestFollow();
+        requestFollow();
     }
     button('queue-resume', () => { post('queueResume'); draft.focus(); });
     /** A message of the queue, back where it was written. What is there follows it. */
@@ -3822,9 +3835,11 @@
             case 'tuning': populateTuning(data);break;
             case 'tuningSaved': tuningFields=[]; if(dialog.open)dialog.close();notice(t('Settings saved for ')+names[data.model]+t('. Changes take effect at the next start.'));break;
             case 'queue': {
-                const more = data.items.length > queued.length;
+                const more = data.items.length > queued.length, fewer = data.items.length < queued.length;
                 queued = data.items;
-                drawQueue();
+                // One the model has taken comes back as a message of the chat a
+                // moment later: both in one frame, or it would blink on the way.
+                if (fewer) requestAnimationFrame(drawQueue); else drawQueue();
                 if (more && sentDraft!==null) announce(t('Message queued'));
                 break;
             }
@@ -3924,6 +3939,8 @@
                     draft.value = '';
                 }
                 sentDraft = null;
+                // Whoever sends a message wants to see it, wherever they were reading.
+                followScroll = true; updateReturnButton(); requestFollow();
                 notice('');
                 refreshControls();
                 persist();

@@ -263,37 +263,97 @@ test('a message for a model at work is queued, or interrupts it', { skip }, asyn
     });
 });
 
-const waiting = (id, text, more = {}) => ({ id, text, attached: 0, held: false, now: false, leaving: false, ...more });
-test('the queue shows each message with what can be done with it', { skip }, async () => {
+const waiting = (id, text, more = {}) => ({ id, text, images: [], files: [], held: false, now: false, leaving: false, ...more });
+test('a message in the queue is in the chat, with what can be done with it', { skip }, async () => {
+    const REMOVE = 'Togli dalla coda', EDIT = 'Modifica', ALL = 'Interrompi e invia tutti subito', NOW = 'Interrompi e invia subito';
     for (const width of [240, 420]) await open(width, async ({ page, send, state, type, click, posted }) => {
-        const look = () => page.evaluate(`(() => { const box = document.getElementById('queue'), inside = document.querySelector('footer').getBoundingClientRect(), r = box.getBoundingClientRect();
-            return { shown: box.checkVisibility(), when: document.getElementById('queue-when').textContent, resume: document.getElementById('queue-resume').checkVisibility(), over: Math.abs(r.bottom - inside.top) < 1 && r.left >= inside.left && r.right <= inside.right,
-                rows: [...box.querySelectorAll('li')].map(li => [li.querySelector('.queue-text').textContent, ...[...li.querySelectorAll('button')].map(b => b.title + (b.disabled ? ' (no)' : ''))].join(' | ')),
-                small: [...box.querySelectorAll('button')].some(b => b.checkVisibility() && b.getBoundingClientRect().height < 24), wide: [...box.querySelectorAll('li')].some(li => li.scrollWidth > li.clientWidth) }; })()`);
-        assert.equal((await look()).shown, false, 'an empty queue takes no place');
+        // What each message says, its state, and its buttons.
+        const rows = () => page.evaluate(`[...document.querySelectorAll('#queue-list li')].map(li => [li.querySelector('.queue-text')?.textContent || '', li.querySelector('.queue-word').textContent, ...[...li.querySelectorAll('.queue-actions button')].map(b => b.title)])`);
+        const place = () => page.evaluate(`(() => { const chat = document.getElementById('conversation'), box = document.getElementById('queue'), view = chat.getBoundingClientRect(), r = box.getBoundingClientRect(), all = [...box.querySelectorAll('.queue-text, button, .chip')].map(n => n.getBoundingClientRect());
+            return { shown: box.checkVisibility(), after: chat.contains(box) && r.top >= document.getElementById('messages').getBoundingClientRect().bottom - 1, seen: r.bottom <= view.bottom + 1, inside: all.every(n => n.left >= view.left && n.right <= view.right),
+                right: [...box.querySelectorAll('.queue-text')].every(n => Math.abs(n.getBoundingClientRect().right - r.right) < 1), small: [...box.querySelectorAll('.queue-actions button')].some(n => n.getBoundingClientRect().height < 24 || n.getBoundingClientRect().width < 24) }; })()`);
+        assert.equal((await place()).shown, false, 'an empty queue takes no place');
         await state(busy);
-        await send({ type: 'queue', items: [waiting(1, 'Aggiungi i test per il filtro del calendario'), waiting(2, 'schermata.png', { attached: 2 })] });
-        assert.deepEqual(await look(), { shown: true, when: 'parte dopo questo passo', resume: false, over: true, small: false, wide: false, rows: [
-            'Aggiungi i test per il filtro del calendario | Interrompi e invia subito | Modifica | Togli dalla coda', 'schermata.png | Interrompi e invia subito | Modifica | Togli dalla coda'] });
+        await send({ type: 'queue', items: [waiting(1, 'Aggiungi i test per il filtro del calendario'), waiting(2, '', { images: [{ path: '/tmp/schermata.png', uri: '' }], files: [{ path: '/tmp/note.md', uri: '' }] })] });
+        await page.waitFor('the queue in sight', `(c => Math.abs(c.scrollTop + c.clientHeight - c.scrollHeight) < 2)(document.getElementById('conversation'))`);
+        assert.deepEqual(await place(), { shown: true, after: true, seen: true, inside: true, right: true, small: false });
+        assert.deepEqual(await rows(), [['Aggiungi i test per il filtro del calendario', '', REMOVE, EDIT], ['', 'In coda', REMOVE, EDIT, ALL]], 'the last one says it for all');
+        assert.deepEqual(await page.evaluate(`[...document.querySelectorAll('#queue-list li:last-child .chip')].map(n => n.dataset.kind)`), ['image', 'file']);
         for (const act of ['queueNow', 'queueEdit', 'queueRemove']) await click('#queue-list li:last-child [data-act=' + act + ']');
-        assert.deepEqual(await posted(), [{ type: 'queueNow', id: 2 }, { type: 'queueEdit', id: 2 }, { type: 'queueRemove', id: 2 }]);
+        assert.deepEqual(await posted(), [{ type: 'queueNow' }, { type: 'queueEdit', id: 2 }, { type: 'queueRemove', id: 2 }]);
         // The keyboard goes on from the message that took the place, then from the box.
         await send({ type: 'queue', items: [waiting(1, 'Aggiungi i test')] });
+        await page.settled();
         assert.equal(await page.evaluate(`document.activeElement.closest('li').dataset.id + ' ' + document.activeElement.dataset.act`), '1 queueRemove');
+        assert.deepEqual(await rows(), [['Aggiungi i test', 'In coda', REMOVE, EDIT, NOW]]);
         await send({ type: 'queue', items: [waiting(1, 'Aggiungi i test', { leaving: true })] });
-        assert.deepEqual((await look()).rows, ['Aggiungi i test | Interrompi e invia subito (no) | Modifica (no) | Togli dalla coda (no)'], 'the model is taking it');
+        assert.deepEqual(await rows(), [['Aggiungi i test', 'Invio…']], 'the model is taking it');
         assert.equal(await page.evaluate('document.activeElement.id'), 'draft');
         await send({ type: 'queue', items: [waiting(1, 'Aggiungi i test', { now: true })] });
-        assert.deepEqual([(await look()).when, (await look()).rows], ['parte appena il turno si ferma', ['Aggiungi i test | Modifica | Togli dalla coda']]);
-        // After a stop they wait for their user.
+        assert.deepEqual(await rows(), [['Aggiungi i test', 'Invio…', REMOVE, EDIT]]);
+        await state({ ...busy, canCancel: false });
+        await send({ type: 'queue', items: [waiting(1, 'Aggiungi i test')] });
+        assert.deepEqual(await rows(), [['Aggiungi i test', 'In coda', REMOVE, EDIT]], 'a turn that cannot stop');
+        // After a stop they wait for their user, and say so without a pointer over them.
+        const held = () => page.evaluate(`document.getElementById('queue-held').checkVisibility() && document.getElementById('queue-held').innerText.replace(/\\s+/g, ' ')`);
+        assert.equal(await held(), false);
         await state(ready);
         await send({ type: 'queue', items: [waiting(1, 'Aggiungi i test', { held: true }), waiting(3, 'E il manuale', { held: true })] });
-        const held = await look();
-        assert.deepEqual([held.when, held.resume, held.rows[0]], ['in pausa', true, 'Aggiungi i test | Invia subito | Modifica | Togli dalla coda']);
+        assert.deepEqual([await held(), await rows()], ['In pausa Riprendi', [['Aggiungi i test', '', REMOVE, EDIT], ['E il manuale', '', REMOVE, EDIT]]]);
         await click('#queue-resume');
         assert.deepEqual(await posted(), [{ type: 'queueResume' }]);
         await send({ type: 'queue', items: [] });
-        assert.equal((await look()).shown, false);
+        await page.settled();
+        assert.equal((await place()).shown, false);
+    });
+});
+
+test('the buttons of a queued message take the place of its word, and nothing moves', { skip }, async () => {
+    await open(420, async ({ page, send, state }) => {
+        await state(busy);
+        await send({ type: 'queue', items: [waiting(1, 'Uno'), waiting(2, 'Una richiesta lunga '.repeat(30))] });
+        await page.settled();
+        const look = () => page.evaluate(`(() => { const li = document.querySelector('#queue-list li:last-child'), text = li.querySelector('.queue-text'), r = text.getBoundingClientRect(), shown = n => getComputedStyle(n).opacity === '1';
+            return { word: shown(li.querySelector('.queue-word')), actions: shown(li.querySelector('.queue-actions')), box: [r.left, r.top, r.width, r.height].map(Math.round).join(), over: li.querySelector('.queue-actions').getBoundingClientRect().right > r.left, lines: Math.round((r.height - 16) / parseFloat(getComputedStyle(text.firstChild).lineHeight)) }; })()`);
+        const rest = await look();
+        assert.deepEqual([rest.word, rest.actions, rest.over, rest.lines], [true, false, false, 3]);
+        await page.evaluate(`document.querySelector('#queue-list li:last-child [data-act=queueEdit]').focus()`);
+        assert.deepEqual(await look(), { ...rest, word: false, actions: true });
+        await page.evaluate(`document.getElementById('draft').focus()`);
+        assert.deepEqual(await look(), rest);
+    });
+});
+
+test('a queued message brings its reader to the end, and is counted when they leave it', { skip }, async () => {
+    await open(420, async ({ page, send, state, type }) => {
+        const chat = `document.getElementById('conversation')`, atEnd = `Math.abs(${chat}.scrollTop + ${chat}.clientHeight - ${chat}.scrollHeight) < 2`;
+        await state(busy);
+        await send({ type: 'append', id: 90, role: 'assistant', text: 'Riga\n\n'.repeat(80) });
+        await page.waitFor('the end of the chat', atEnd);
+        await page.evaluate(chat + '.scrollTop = 0');
+        await page.waitFor('the way back', `!document.getElementById('return-live').hidden`);
+        await send({ type: 'append', id: 90, role: 'assistant', text: 'Altro\n' });
+        await page.settled();
+        assert.equal(await page.evaluate(chat + '.scrollTop'), 0, 'the model does not move the reader');
+        await type('E i test'); await page.key('Enter');
+        await send({ type: 'queue', items: [waiting(1, 'E i test')] });
+        await send({ type: 'sent', text: 'E i test' });
+        await page.waitFor('the message in sight', atEnd);
+        await page.evaluate(chat + '.scrollTop = 0');
+        await page.waitFor('the way back, with the queue', `!document.getElementById('return-live').hidden && document.getElementById('return-live').innerText.includes('1 in coda')`);
+    });
+});
+
+test('a message the model takes goes from the queue to the chat in one frame', { skip }, async () => {
+    await open(420, async ({ page, send, state }) => {
+        await state(busy);
+        await send({ type: 'queue', items: [waiting(1, 'E i test')] });
+        await page.settled();
+        const seen = await page.evaluate(`new Promise(done => { const count = () => [...document.querySelectorAll('#queue-list li, #messages article[data-role=user]')].filter(n => n.textContent.includes('E i test')).length, seen = [];
+            const post = data => window.dispatchEvent(new MessageEvent('message', { data }));
+            const frame = () => { seen.push(count()); if (seen.length < 4) requestAnimationFrame(frame); else done(seen); };
+            requestAnimationFrame(() => { post({ type: 'queue', items: [] }); post({ type: 'append', id: 91, role: 'user', text: 'E i test' }); requestAnimationFrame(frame); }); })`);
+        assert.deepEqual(seen, [1, 1, 1, 1]);
     });
 });
 

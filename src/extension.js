@@ -131,7 +131,7 @@ function activate(context) {
     }
     // The messages written while the model works, until it takes them.
     const line = new MessageQueue(()=>{
-        post({type:'queue',items:line.view()});
+        post({type:'queue',items:line.view(shownFiles)});
         void context.workspaceState.update('messageQueue',line.texts());
     });
     line.load(context.workspaceState.get('messageQueue'));
@@ -206,6 +206,7 @@ function activate(context) {
         .then(gone=>{ if(gone?.length) log.appendLine('Removed '+gone.length+' old attachment folder(s).'); })
         .catch(()=>{});
     const readMessage = message => messageText(historyDir,chatId,message);
+    const shownFiles = names => names.map(file=>({path:file,uri:attachmentUri(file) || thumbUri(file)}));
     /** What the panel needs of one message: the text the model reads, the text
         a reader sees instead of it, and the files between the two as thumbnails
         the webview can show. The same fields go with a live message, so a chat
@@ -213,8 +214,7 @@ function activate(context) {
     const messageFields = message => {
         const text=readMessage(message);
         const {display,images,files}=splitBlock(text);
-        const list = names => names.map(file=>({path:file,uri:attachmentUri(file) || thumbUri(file)}));
-        return {text,display,images:list(images),files:list(files)};
+        return {text,display,images:shownFiles(images),files:shownFiles(files)};
     };
     const liveTranscript = () => messages.map(message=>({id:message.id,role:message.role,...messageFields(message)}));
     const resumeExcerpt = (from=0) => recentTranscript(messages.slice(from),6000,message=>
@@ -342,7 +342,7 @@ function activate(context) {
     const addLines = (total, lines) => ({added: total.added + (lines?.added || 0), removed: total.removed + (lines?.removed || 0)});
     const lineTotals = () => addLines(changes.reduce(addLines, chatLines), liveLines);
     const postChanges = () => post({type:'changes', changes:shortChanges(), partial, lines:lineTotals()});
-    const sync = (scrollToEnd=false) => post({ type:'sync', activity:currentActivity(), system, setup:setupSteps(config()), scrollToEnd, dynamicRendering:config().get('dynamicRendering',true), maxResponseCharacters:config().get('maxResponseCharacters',0), state:state(), profiles:profileFacts(), model, messages:liveTranscript(), changes:shortChanges(), partial, lines:lineTotals(), named:chatNamed(), queue:line.view() });
+    const sync = (scrollToEnd=false) => post({ type:'sync', activity:currentActivity(), system, setup:setupSteps(config()), scrollToEnd, dynamicRendering:config().get('dynamicRendering',true), maxResponseCharacters:config().get('maxResponseCharacters',0), state:state(), profiles:profileFacts(), model, messages:liveTranscript(), changes:shortChanges(), partial, lines:lineTotals(), named:chatNamed(), queue:line.view(shownFiles) });
     const postSetup = () => post({type:'setup', setup:setupSteps(config())});
     // A download or a build may finish while VS Code is in the background.
     context.subscriptions.push(vscode.window.onDidChangeWindowState(state=>{ if (state.focused) postSetup(); }));
@@ -841,8 +841,8 @@ function activate(context) {
         entering=setTimeout(enter,50);
     });
     session.on('queueLost', ()=>line.back());
-    /** What a row of the queue can ask. */
-    const queueActs = new Map(Object.entries({queueAdd:followUp,queueEdit:editQueued,queueRemove:dropQueued,queueNow:sendQueuedNow,queueResume:resumeQueue}));
+    /** What can be asked of the queue. */
+    const queueActs = new Map(Object.entries({queueAdd:followUp,queueEdit:editQueued,queueRemove:dropQueued,queueNow:sendQueueNow,queueResume:resumeQueue}));
     /** The messages the model has just taken become part of the chat. */
     function enterChat() {
         clearTimeout(entering); entering=undefined;
@@ -875,12 +875,15 @@ function activate(context) {
             finally { sendingQueue=false; }
         }))();
     }
-    /** Send this one now: the turn stops for it, and a model that is off starts. */
-    async function sendQueuedNow(id) {
-        if (!line.first(id)) return;
+    /** What waits goes now, and the turn stops for it. */
+    async function sendQueueNow() {
+        if (line.hurry()) await stopForQueue();
+    }
+    async function stopForQueue() {
         if (session.state.phase==='busy' && !session.state.compacting) cancelTurn();
         await leaveNow();
     }
+    /** What a stop held goes on, and a model that is off starts for it. */
     async function resumeQueue() {
         line.resume();
         await leaveNow();
@@ -1102,11 +1105,11 @@ function activate(context) {
     async function followUp(text, now) {
         validatePrompt(text);
         if (ANY_TIME.includes(text.trim())) return handleInput(text);
-        const { id }=line.add(text,now);
+        line.add(text,now);
         post({type:'sent',text});
         // The model stopped a moment ago: its user decides what happens to it.
         if (['stopped','stopping','error'].includes(session.state.phase)) line.hold();
-        else if (now) await sendQueuedNow(id);
+        else if (now) await stopForQueue();
         else sendQueue();
     }
     function modePrompt(text) {
@@ -1861,7 +1864,7 @@ function activate(context) {
         sendSelection:()=>attach(true), attachFile:()=>attach(false),
         prompt:async text=>{if(typeof text!=='string') text=await vscode.window.showInputBox({prompt:t('Prompt for Proxima')});if(text) return queue(()=>handleInput(text));},
         transcript:liveTranscript,
-        messageQueue:async(act,id)=>{ await queueActs.get(act)?.(id); return line.view(); },
+        messageQueue:async(act,...facts)=>{ await queueActs.get(act)?.(...facts); return line.view(); },
         checkSetup:()=>setupCheck(),
         walkthrough:()=>vscode.commands.executeCommand('workbench.action.openWalkthrough','proxima.proxima-code#proxima.start',false),
         undoTurn:()=>queue(()=>revertAll()),

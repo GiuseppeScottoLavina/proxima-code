@@ -7,7 +7,8 @@
 const { splitBlock } = require('./attachments');
 const { SLASH_COMMANDS } = require('./slash-commands');
 
-const PREVIEW = 240;
+// The chat shows three lines of a message: this fills them in a wide panel.
+const PREVIEW = 600;
 const isCommand = text => SLASH_COMMANDS.some(([name]) => name === text.trim());
 
 /** Several messages in one prompt, in the words the agent uses for its own queue. */
@@ -65,14 +66,12 @@ class MessageQueue {
         return true;
     }
 
-    /** This one goes before the others, as soon as the model can take it. */
-    first(id) {
-        const item = this.find(id);
-        if (!item || item.leaving) return undefined;
-        Object.assign(item, { now: true, held: false });
-        this.items = [item, ...this.items.filter(other => other !== item)];
-        this.changed();
-        return item;
+    /** Whatever waits goes as soon as the model can take it, and together. */
+    hurry() {
+        const waiting = this.items.filter(item => !item.held && !item.leaving);
+        for (const item of waiting) item.now = true;
+        if (waiting.length) this.changed();
+        return waiting.length > 0;
     }
 
     /** The work stopped: whoever still waits here goes on waiting. */
@@ -88,8 +87,9 @@ class MessageQueue {
     }
 
     /**
-     * What the model gets next: a message sent before the others goes alone, a
-     * command of the panel too, and the rest goes together in its order.
+     * What the model gets next: the messages that cannot wait go without the
+     * others, a command of the panel goes alone, and the rest goes together in
+     * its order.
      * @param {boolean} [commands] whether a command can run now
      * @returns {Queued[]}
      */
@@ -97,9 +97,9 @@ class MessageQueue {
         if (this.items.some(item => item.leaving)) return [];
         const waiting = this.items.filter(item => !item.held);
         if (!waiting.length) return [];
+        const { now } = waiting[0];
         if (isCommand(waiting[0].text)) return commands ? [waiting[0]] : [];
-        if (waiting[0].now) return [waiting[0]];
-        const stop = waiting.findIndex(item => isCommand(item.text));
+        const stop = waiting.findIndex(item => isCommand(item.text) || item.now !== now);
         return stop < 0 ? waiting : waiting.slice(0, stop);
     }
 
@@ -124,13 +124,14 @@ class MessageQueue {
         return gone;
     }
 
-    /** The rows of the panel: enough to recognize a message, not all of it. */
-    view() {
+    /**
+     * What the chat shows of each message: the start of its text, and its files.
+     * @param {(names:string[]) => any[]} [files] what the panel needs of a file
+     */
+    view(files = names => names) {
         return this.items.map(({ id, text, held, now, leaving }) => {
-            const { display, images, files } = splitBlock(text);
-            const name = [...images, ...files][0]?.split('/').pop() || '';
-            return { id, text: (display.replace(/\s+/g, ' ').trim() || name).slice(0, PREVIEW),
-                attached: images.length + files.length, held, now, leaving };
+            const shown = splitBlock(text);
+            return { id, text: shown.display.trim().slice(0, PREVIEW), images: files(shown.images), files: files(shown.files), held, now, leaving };
         });
     }
 }

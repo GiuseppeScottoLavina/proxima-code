@@ -111,6 +111,11 @@ function panelHtml(vscode, webview, mediaUri, language = 'en', preference = 'aut
 <main id="conversation" tabindex="0" aria-label="${attribute(t("Conversation"))}">
     <div id="empty">${attribute(t("Start a model to work in this folder."))}</div>
     <div id="messages" role="log" aria-live="off" aria-label="${attribute(t("Messages"))}"></div>
+    <!-- The messages the model has not taken yet, at the end of the chat they are going to. -->
+    <section id="queue" aria-label="${attribute(t("Queued messages"))}" hidden>
+        <ul id="queue-list"></ul>
+        <div id="queue-held" hidden><span>${attribute(t("Paused"))}</span><button id="queue-resume" class="link" type="button">${attribute(t("Resume"))}</button></div>
+    </section>
     <div id="notice" role="status" hidden></div>
     <section id="issue" aria-labelledby="issue-title" hidden>
         <div class="issue-heading">${icon('M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18z M12 11.5v5 M12 7.8h.01')}<strong id="issue-title"></strong><button id="issue-close" class="icon" type="button" title="${attribute(t("Dismiss alert"))}" aria-label="${attribute(t("Dismiss alert"))}">${closeIcon}</button></div>
@@ -118,7 +123,7 @@ function panelHtml(vscode, webview, mediaUri, language = 'en', preference = 'aut
         <div class="issue-actions"><button id="issue-retry" hidden>${attribute(t("Retry"))}</button><button id="issue-logs">${attribute(t("Open Diagnostics"))}</button></div>
     </section>
 </main>
-<div class="return-anchor"><button id="return-live" type="button" aria-controls="conversation" hidden><span aria-hidden="true"></span>${attribute(t("Back to activity"))}${icon('M12 4v16m-6-6 6 6 6-6')}</button></div>
+<div class="return-anchor"><button id="return-live" type="button" aria-controls="conversation" hidden><span aria-hidden="true"></span>${attribute(t("Back to activity"))}<small id="return-queued"></small>${icon('M12 4v16m-6-6 6 6 6-6')}</button></div>
 <section id="review" hidden>
     <div class="changes-head">
         <button id="changes-toggle" type="button" aria-expanded="false" aria-controls="change-list"><span class="chev" aria-hidden="true"></span><span id="change-title"></span><span id="change-stats" class="diffbar"></span></button>
@@ -138,11 +143,6 @@ function panelHtml(vscode, webview, mediaUri, language = 'en', preference = 'aut
 <div id="turn-stats" tabindex="0" aria-label="${attribute(t("Agent statistics"))}" hidden></div>
 <div id="announcer" class="sr-only" role="status" aria-live="polite"></div>
 <div id="launch-progress" hidden></div>
-<!-- The messages the model has not taken yet, on the edge of the box they come from. -->
-<section id="queue" aria-labelledby="queue-title" hidden>
-    <div class="queue-head"><strong id="queue-title">${attribute(t("Queued"))}</strong><span id="queue-when"></span><button id="queue-resume" class="link" type="button" hidden>${attribute(t("Resume"))}</button></div>
-    <ul id="queue-list"></ul>
-</section>
 <!-- Everything about a message is in one box: the text, and under it a row with
      what to attach and run on the left and what acts on the text on the right.
      The menus of the row open over the box, so none covers the text. -->
