@@ -12,6 +12,7 @@ const {watchProcess}=require('./monitor');
 const {Outbox}=require('./outbox');
 const {fieldsFor,overrides,readSaved,settingOf,modelArgs}=require('./tuning');
 const {SLASH_COMMANDS}=require('./slash-commands');
+const {startDictation}=require('./dictation');
 const { launchCommand, AgentSession, MODES, PROFILES, modeNote, pruneSystemCaches, removeNativeSession, resolveLauncher } = require('./runtime');
 const { captureWorkspace, compareWorkspace, lineStats } = require('./diffs');
 const { panelHtml } = require('./panel');
@@ -274,24 +275,25 @@ function activate(context) {
         sync(true);showNotice(t('Chat reopened. Start the model to continue this conversation.'));
     }
     async function toggleVoice() {
-        if(voice){voice.stdin.end('\n');return;}
-        const child=require('node:child_process').spawn(path.join(context.extensionPath,'voice','dictate'),[language],{stdio:'pipe'});
-        voice=child;post({type:'voice',active:true});
-        let text='',err='';
-        child.stdout.setEncoding('utf8'); child.stderr.setEncoding('utf8');
-        child.stdout.on('data',v=>text+=v);child.stderr.on('data',v=>err+=v);
-        child.stdin.on('error',()=>{});
-        child.on('error',e=>showNotice(e.message));
-        child.on('close',guarded(async code=>{
-            if(voice===child) voice=undefined;
-            post({type:'voice',active:false});if(disposed)return;
-            if(code!==0) return showNotice(err.trim() || t('Dictation interrupted.'));
-            const phrase=text.trim();if(!phrase)return;
-            const command=phrase.toLowerCase().replace(/[.!?]+$/,'');
-            const spoken={'agent stop':actions.stop,'agent history':()=>queue(historyAction),'agent status':actions.status, 'agente stop':actions.stop, 'agente storico':()=>queue(historyAction), 'agente stato':actions.status};
-            if(Object.hasOwn(spoken,command)) await spoken[command](); else insert(phrase);
-        }));
-        showNotice(t('Speak in English, then select Finish dictation. Voice commands include “agent stop”, “agent history” and “agent status”.'));
+        if(voice){voice.finish();return;}
+        // The microphone opens a moment after the program, and much later the first
+        // time, when macOS downloads its speech model: the program says when to speak.
+        const steps={download:t('macOS is downloading its speech model for English. It happens once: speak when the message changes.'),
+            listening:t('Speak in English, then select Finish dictation. Voice commands include “agent stop”, “agent history” and “agent status”.')};
+        const mine=voice=startDictation(path.join(context.extensionPath,'voice','dictate'),language,{
+            step:name=>{ if(voice===mine && Object.hasOwn(steps,name)) showNotice(steps[name]); },
+            done:guarded(async({text,error,refused})=>{
+                if(voice===mine) voice=undefined;
+                post({type:'voice',active:false});if(disposed)return;
+                if(refused) return showNotice(t('macOS stopped dictation: it does not let VS Code ask for speech recognition. From macOS 26 dictation does not need it.'));
+                if(error) return showNotice(t(error));
+                if(Object.values(steps).includes(lastNotice)) showNotice('');
+                if(!text) return;
+                const command=text.toLowerCase().replace(/[.!?]+$/,'');
+                const spoken={'agent stop':actions.stop,'agent history':()=>queue(historyAction),'agent status':actions.status, 'agente stop':actions.stop, 'agente storico':()=>queue(historyAction), 'agente stato':actions.status};
+                if(Object.hasOwn(spoken,command)) await spoken[command](); else insert(text);
+            })});
+        post({type:'voice',active:true});
     }
     const inserts = [], docs = new Map();
     const outbox = new Outbox(m => { if (viewReady && view && !disposed) void view.webview.postMessage(m); });

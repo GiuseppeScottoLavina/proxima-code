@@ -14,6 +14,7 @@
 - **Summarize now** in the context menu, or `/compact`, makes room in the context without waiting until it is full. It needs the companion agent of this version. A message written meanwhile is sent when the summary ends.
 - Commands run with one Enter and are found by what they do. `/model`, `/mode` and `/context` open the menus; `/file` attaches files from your Mac, as its description said.
 - **Choose model file** in the setup sets the file of the profile you picked, not of the one that ran last.
+- Dictation works again on macOS 26 and later, where it stopped at once: it asked for a permission that macOS refuses to programs started by VS Code, and that the newer recognition does not need. The first time in a language macOS downloads its speech model, and the panel says when to speak.
 
 ## 1.3.1
 

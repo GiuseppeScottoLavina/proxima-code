@@ -414,6 +414,8 @@ const italian = {
     "Streaming saves RAM. Disk reads can slow generation.": "Lo streaming riduce l’uso di RAM. Le letture da disco possono rallentare la generazione.",
     "DSpark needs a matching support GGUF.": "DSpark richiede un GGUF di supporto compatibile.",
     "Settings saved for ": "Parametri salvati per ",
+    "macOS is downloading its speech model for English. It happens once: speak when the message changes.": "macOS sta scaricando il suo modello vocale per l’italiano. Succede una volta sola: parla quando cambia il messaggio.",
+    "macOS stopped dictation: it does not let VS Code ask for speech recognition. From macOS 26 dictation does not need it.": "macOS ha fermato la dettatura: non permette a VS Code di chiedere il riconoscimento vocale. Da macOS 26 la dettatura non ne ha bisogno.",
     "Speak in English, then select Finish dictation. Voice commands include “agent stop”, “agent history” and “agent status”.": "Parla in italiano, poi premi Fine. Comandi: “agente stop”, “agente storico” e “agente stato”.",
     "Start a model in the chat and wait for Ready.": "Avvia un modello nella chat e attendi lo stato Pronto.",
     "Start a model to work in this folder.": "Avvia un modello per lavorare nella cartella aperta.",

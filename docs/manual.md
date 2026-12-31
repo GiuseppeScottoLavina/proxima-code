@@ -187,7 +187,9 @@ The prompt gets the paths, with the images apart from the files to read from dis
 
 ### Dictation
 
-Select the microphone to dictate in the panel language, Italian or English (US), and select it again to finish. A session lasts up to five minutes. On macOS 26 and later the extension uses the new on-device speech analyzer; earlier versions use on-device speech recognition. macOS asks for microphone and speech recognition permission the first time.
+Select the microphone to dictate in the panel language, Italian or English (US), and select it again to finish. A session lasts up to five minutes. Start to speak when the panel says so: the first time in each language macOS downloads its speech model, which takes about 20 seconds. The words are recognized on your Mac. macOS asks once for the microphone, on behalf of VS Code.
+
+Dictation needs macOS 26 or later. Earlier versions ask for speech recognition too, and macOS refuses that to a program started by VS Code, which does not declare it.
 
 | English | Italian | Effect |
 | --- | --- | --- |
@@ -243,7 +245,7 @@ Prompt recall keeps up to 100 submissions within a per-workspace character budge
 | Generation slows down, yellow memory item in the status | macOS is short of memory. Close other apps, or lower the context or the expert cache in **Model settings**, then restart the model. **Diagnostics** logs SSD reads and peak memory per turn. |
 | Context fills too quickly | Check the ring. Increase the context within model and memory limits, then restart. |
 | Diff labelled partial | The project exceeds the scan limits or contains large untracked files. In a Git repository, add generated files to `.gitignore`. |
-| No speech input | Check on-device speech recognition for your panel language and microphone permission in macOS Privacy & Security. |
+| No speech input | Check that VS Code may use the microphone in macOS Privacy & Security. Dictation needs macOS 26 or later. |
 | View is hidden | Run **Proxima: Open Chat** with a trusted local project open. |
 
 The **Diagnostics** channel reports prompt preparation, time to first output, time from last output to ready, launch or restore time and diff finalization. These are elapsed times around the agent and the editor, measured separately from decode speed.
