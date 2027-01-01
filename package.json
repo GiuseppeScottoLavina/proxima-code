@@ -442,10 +442,10 @@
   },
   "icon": "media/icon.png",
   "devDependencies": {
-    "@types/node": "^22.20.7",
+    "@types/node": "^22.20.8",
     "@types/vscode": "1.146",
-    "@vscode/test-electron": "^3.1.0",
-    "typescript": "^7.0.2"
+    "@vscode/test-electron": "^4.0.0",
+    "typescript": "^7.1.2"
   },
   "keywords": [
     "ai",
